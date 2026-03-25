@@ -1,40 +1,54 @@
-# RL Quant Trading
+﻿# Quant Research Workspace
 
-一个面向“强化学习 + 股票量化交易”的起始仓库，适合从单资产日频实验逐步扩展到多资产组合研究。
+This repository now uses one codebase for three product directions:
 
-## 目标
+1. Traditional rule-based quant strategies
+2. Reinforcement learning for US equities
+3. Reinforcement learning for A-share equities
 
-- 建立可复现的强化学习量化研究流程
-- 从最小可运行基线开始，逐步加入特征工程、交易成本和回测评估
-- 让数据、环境、训练、实验配置彼此解耦，便于后续扩展
+The goal is to share data loading, feature engineering, evaluation, and experiment structure while keeping each research track isolated through configs and modules instead of long-lived Git branches.
 
-## 当前包含
+## Repository Layout
 
-- `configs/`：实验配置
-- `scripts/`：下载数据和训练入口
-- `src/rl_quant_trading/`：核心代码
-- `tests/`：基础 smoke test
-- `docs/`：研究路线图
+- `configs/rule_based/`: configs for human-designed strategies
+- `configs/rl/`: configs for reinforcement learning experiments
+- `scripts/`: data download and execution entrypoints
+- `src/rl_quant_trading/common/`: shared config, data, env, and backtest code
+- `src/rl_quant_trading/rule_based/`: traditional strategy implementations
+- `src/rl_quant_trading/rl/`: RL training pipeline
+- `docs/`: roadmap and architecture notes
 
-## 快速开始
+## Suggested Git Workflow
+
+- Keep `main` stable
+- Use short-lived feature branches such as `feature/rule-based`, `feature/rl-us`, and `feature/rl-cn`
+- Merge back into `main` after each sub-feature is validated
+
+This keeps the three directions visible in one repository and avoids using branches as permanent storage for separate projects.
+
+## Quick Start
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e .[dev]
-python scripts/download_data.py --ticker AAPL --start-date 2018-01-01 --end-date 2024-12-31
-python scripts/train_agent.py --config configs/default.yaml
+python scripts/download_data.py --config configs/rule_based/us_sma_crossover.yaml
+python scripts/run_rule_based.py --config configs/rule_based/us_sma_crossover.yaml
+python scripts/download_data.py --config configs/rl/us_ppo.yaml
+python scripts/train_rl_agent.py --config configs/rl/us_ppo.yaml
 ```
 
-## 推荐迭代路线
+## Example Tickers
 
-1. 先做单资产、日频、单智能体的最小基线
-2. 加入交易成本、滑点和持仓约束
-3. 增加 walk-forward 切分与多时段评估
-4. 扩展到多资产配置和组合层 action space
-5. 对比 PPO、A2C、DQN 与非 RL 基线策略
+- US equities: `AAPL`, `MSFT`, `SPY`
+- A-share equities on Yahoo Finance: `600519.SS`, `000001.SZ`
 
-## 免责声明
+## Current Baselines
 
-本仓库仅用于研究和学习，不构成任何投资建议。真实交易前请自行完成风险评估、策略验证与合规审查。
+- Rule-based: simple moving average crossover
+- RL US: PPO starter on daily US equity data
+- RL CN: PPO starter on daily A-share data
 
+## Disclaimer
+
+This project is for research and education only. It is not investment advice.

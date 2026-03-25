@@ -1,9 +1,14 @@
+﻿app:
+  mode: rl
+  market: us
+  experiment_name: us_ppo_starter
+
 data:
   ticker: AAPL
   start_date: 2018-01-01
   end_date: 2024-12-31
   train_split: 0.8
-  dataset_path: data/processed/AAPL_daily.csv
+  dataset_path: data/processed/us/AAPL_daily.csv
 
 env:
   window_size: 20
@@ -15,4 +20,3 @@ train:
   total_timesteps: 20000
   learning_rate: 0.0003
   seed: 42
-

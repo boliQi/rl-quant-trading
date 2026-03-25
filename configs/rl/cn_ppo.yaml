@@ -1,0 +1,22 @@
+﻿app:
+  mode: rl
+  market: cn
+  experiment_name: cn_ppo_starter
+
+data:
+  ticker: 600519.SS
+  start_date: 2018-01-01
+  end_date: 2024-12-31
+  train_split: 0.8
+  dataset_path: data/processed/cn/600519_SS_daily.csv
+
+env:
+  window_size: 20
+  initial_cash: 100000
+  trading_cost_bps: 15
+
+train:
+  algo: PPO
+  total_timesteps: 20000
+  learning_rate: 0.0003
+  seed: 42

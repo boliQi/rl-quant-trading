@@ -1,20 +1,25 @@
-# Research Roadmap
+﻿# Research Roadmap
 
-## Phase 1
+## Track 1: Rule-Based Quant
 
-- 单资产、日频 OHLCV 数据
-- 基础特征：收益率、均线偏离、成交量标准化
-- 单策略 PPO baseline
+- Expand from SMA crossover to momentum, mean reversion, and breakout systems
+- Add portfolio constraints, turnover limits, and benchmark comparison
+- Build reusable backtest reports for non-RL baselines
 
-## Phase 2
+## Track 2: RL for US Equities
 
-- 加入手续费、滑点、最大仓位
-- 增加验证集与回测报告
-- 与 Buy & Hold、均线策略做对比
+- Start with single-asset daily PPO experiments
+- Add transaction costs, walk-forward evaluation, and benchmark tracking
+- Compare PPO against non-RL baselines in the same market regime
 
-## Phase 3
+## Track 3: RL for A-Share Equities
 
-- 扩展到多资产
-- 引入 walk-forward evaluation
-- 增加风险指标：Sharpe、Max Drawdown、Calmar
+- Start with Yahoo Finance compatible tickers such as `600519.SS` and `000001.SZ`
+- Encode market-specific cost and liquidity assumptions in configs
+- Add A-share specific rules later, such as lot size and trading session constraints
 
+## Shared Infrastructure
+
+- Reuse one data pipeline, one config model, and one artifact layout
+- Keep short-lived feature branches for development, not long-lived product branches
+- Grow toward multi-asset, portfolio-level decision making after the single-asset baselines are stable

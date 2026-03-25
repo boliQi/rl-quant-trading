@@ -1,2 +1,1 @@
-"""Reinforcement learning experiments for quantitative stock trading."""
-
+﻿"""Shared quant research workspace for rule-based and RL trading experiments."""
