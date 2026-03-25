@@ -1,0 +1,18 @@
+data:
+  ticker: AAPL
+  start_date: 2018-01-01
+  end_date: 2024-12-31
+  train_split: 0.8
+  dataset_path: data/processed/AAPL_daily.csv
+
+env:
+  window_size: 20
+  initial_cash: 100000
+  trading_cost_bps: 10
+
+train:
+  algo: PPO
+  total_timesteps: 20000
+  learning_rate: 0.0003
+  seed: 42
+
