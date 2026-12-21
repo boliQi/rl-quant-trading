@@ -1,14 +1,13 @@
-# Automated RL Trading Research Pipeline
+# Simulated portfolio rebalancing
 
-This project is moving toward a repeatable scheduled workflow:
+The pipeline produces local files and uses a mock adapter. An external scheduler can invoke the profiles below.
 
 ```text
 scheduled trigger
   -> refresh historical daily or intraday data through today
   -> rebuild features and local research bundle
-  -> train or update portfolio policy
-  -> simulate on validation/test segments
-  -> generate target allocation
+  -> score candidates and optionally run PPO research
+  -> apply equal or softmax weights to eligible candidates
   -> generate mock trade instructions
   -> review before any real execution
 ```
@@ -35,7 +34,9 @@ data:
   interval: 30m
 ```
 
-Use `interval: 1h` for hourly bars or `interval: 1d` for daily bars.
+For another bar size, update both the dataset interval and the rebalance frequency. Use an integer frequency of `1` to rebalance every bar.
+
+**Historical runs.** The decision step takes the latest timestamp in the scores file. When reusing an existing dataset, trim it to the intended cutoff before running. The `--as-of-date` flag alone does not enforce a historical cutoff.
 
 For scheduled runs, use one of the profile shortcuts:
 
@@ -70,7 +71,7 @@ artifacts/portfolio/<market>/<experiment_name>/
 
 ## Current Position Snapshot
 
-The automation pipeline can read a current-position JSON file. Use this schema:
+The automation pipeline can read a current-position JSON file. Missing files default to the configured initial cash and no holdings. Keep private quantities in the ignored local file and leave the example unchanged.
 
 ```json
 {
@@ -102,7 +103,7 @@ For research and paper trading, start with 3 daily runs on trading days. These a
 profiles, not separate strategies or branches:
 
 - `pre_market`: refresh the dataset and generate a light rebalance plan without retraining the RL policy.
-- `midday`: reuse the existing dataset/model artifacts for a fast paper-trading risk check.
+- `midday`: reuse the existing dataset and recompute scores without running PPO training.
 - `after_close`: refresh data and run the heavier training/evaluation workflow after the market closes.
 
 The split is mainly operational. Data refresh, model training, and order generation have different
@@ -132,7 +133,7 @@ For live trading later, keep a manual approval step between `orders.csv` and any
 
 ## RL and MARL Roadmap
 
-The current automated pipeline uses a single-agent PPO portfolio allocation environment. The natural next step for MARL is to split decision making into coordinated agents:
+The research pipeline evaluates single-agent PPO allocation. The mock order path uses score-based weights. Possible multi-agent experiments include the following roles.
 
 - sector agents produce sector-level candidates
 - strategy agents produce momentum, reversal, quality, and risk-aware views
