@@ -32,6 +32,17 @@ def _make_dataset() -> pd.DataFrame:
     return build_features(pd.DataFrame(rows), "alpha158")
 
 
+def test_shipped_intraday_configs_rebalance_once_per_bar() -> None:
+    for path in (
+        "configs/automation/cn_intraday_rebalance.yaml",
+        "configs/portfolio/cn_a_share_intraday_sample_ppo.yaml",
+        "configs/portfolio/cn_a_share_intraday_yfinance_sample_ppo.yaml",
+    ):
+        config = load_config(Path(path))
+        assert config.data.interval == "30m"
+        assert portfolio_pipeline._rebalance_interval(config) == 1
+
+
 def test_validation_selection_score_uses_only_validation_metrics() -> None:
     score = validation_selection_score(
         {

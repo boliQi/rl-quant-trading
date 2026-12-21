@@ -433,6 +433,9 @@ def _rebalance_interval(config: AppConfig) -> int:
     }
     if value in intervals:
         return intervals[value]
+    # A frequency matching an intraday data bar (e.g. 30m) means every bar.
+    if value == normalize_interval(config.data.interval):
+        return 1
     try:
         return max(int(value), 1)
     except ValueError as exc:
