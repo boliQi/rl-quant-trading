@@ -67,7 +67,13 @@ def run_daily_pipeline(
         outputs["scores_path"] = scores_path
 
     if config.automation.generate_orders:
-        decision_outputs = _write_rebalance_decision(config, scores_path, output_dir, cutoff)
+        if "metadata_path" in outputs:
+            metadata = json.loads(outputs["metadata_path"].read_text(encoding="utf-8"))
+            backend = metadata["score_backend"]["backend"]
+        else:
+            metadata = json.loads((output_dir / "score_metadata.json").read_text(encoding="utf-8"))
+            backend = metadata["backend"]
+        decision_outputs = _write_rebalance_decision(config, scores_path, output_dir, cutoff, backend)
         outputs.update(decision_outputs)
 
     summary_path = output_dir / "run_summary.json"
@@ -158,6 +164,7 @@ def _write_rebalance_decision(
     scores_path: Path,
     output_dir: Path,
     run_date: date | pd.Timestamp,
+    score_backend: str,
 ) -> dict[str, Path]:
     scores = pd.read_csv(scores_path, parse_dates=["Date"])
     validate_columns(scores, ["Date", "Symbol", "Close", "model_score"])
@@ -220,6 +227,9 @@ def _write_rebalance_decision(
                 "positions_source": "file" if config.decision.current_positions_path
                 and Path(config.decision.current_positions_path).is_file() else "simulated_cash",
                 "market_data_date": allocation.as_of_date,
+                "score_backend": score_backend,
+                "weighting": config.decision.weighting,
+                "uses_ppo_weights": False,
                 "interval": config.data.interval,
                 "raw_candidate_count": int(len(latest_full)),
                 "candidate_count": int(len(latest)),

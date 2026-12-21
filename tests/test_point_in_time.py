@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 from rl_quant_trading.automation.daily_pipeline import run_daily_pipeline
 from rl_quant_trading.common.backtest import backtest_positions
@@ -211,6 +213,35 @@ def test_intraday_and_daily_cutoffs_respect_exchange_time():
     assert visible.Date.tolist() == [pd.Timestamp("2024-01-02 10:00")]
 
 
+def test_intraday_automation_with_training_uses_only_completed_bars(tmp_path, monkeypatch):
+    template = Path("configs/automation/cn_intraday_rebalance.yaml")
+    settings = yaml.safe_load(template.read_text(encoding="utf8"))
+    settings["rl"]["total_timesteps"] = 16
+    path = tmp_path / "replay.yaml"
+    path.write_text(yaml.safe_dump(settings), encoding="utf8")
+    dates = pd.to_datetime([
+        "2026-03-31 10:00", "2026-03-31 10:30", "2026-03-31 11:00",
+        "2026-04-01 10:00", "2026-04-01 10:30", "2026-04-01 11:00",
+        "2026-06-01 10:00", "2026-06-01 10:30", "2026-06-01 11:00",
+    ])
+    bars = pd.DataFrame({"Date": dates, "Symbol": "AAA", "Close": 10.0, "Open": 10.0,
+                         "Volume": 1_000_000})
+    monkeypatch.setattr("rl_quant_trading.automation.daily_pipeline.download_universe_data",
+                        lambda **kwargs: bars)
+    monkeypatch.chdir(tmp_path)
+    out = run_daily_pipeline(path, as_of_date="2026-06-01T10:30:00+08:00")
+    meta = json.loads(out["metadata_path"].read_text())
+    decision = json.loads(out["decision_summary_path"].read_text())
+    assert meta["rebalance_interval"] == 1
+    assert meta["segment_coverage"]["test"]["calendar_count"] == 2
+    assert meta["rl"]["status"] == "trained"
+    assert decision["score_backend"] == meta["score_backend"]["backend"]
+    assert decision["weighting"] == "softmax" and not decision["uses_ppo_weights"]
+    assert decision["market_data_timestamp"] == "2026-06-01T10:30:00"
+    assert decision["positions_source"] == "simulated_cash"
+    assert pd.read_csv(out["dataset_path"]).Date.max() == "2026-06-01 10:30:00"
+
+
 def test_total_return_and_price_benchmarks_use_same_calendar(tmp_path):
     cfg = config()
     cfg.workflow.benchmark, cfg.workflow.price_benchmark = "H00300", "000300.SH"
@@ -249,6 +280,19 @@ def test_open_allocation_uses_rank_order_when_a_sale_is_blocked():
     env.step(np.zeros(2))
     env.step(np.zeros(2))
     assert env._state.holdings == {"A": 50, "Z": 50}
+
+
+def test_momentum_control_changes_only_the_ranking_signal():
+    cfg = config()
+    a = quotes("A").assign(return_20d=0.)
+    b = quotes("B").assign(return_20d=.1, model_score=0., Open=10., Close=10.)
+    frame = pd.concat([a, b])
+    history, summary = evaluate_baselines(frame, cfg)
+    assert summary["equal_weight"]["total_return"] == pytest.approx(.25)
+    assert summary["momentum_20_equal"]["total_return"] == 0.
+    manual, _ = evaluate_baselines(frame.assign(model_score=frame.return_20d), cfg)
+    np.testing.assert_array_equal(history.momentum_20_equal_return, manual.equal_weight_return)
+    np.testing.assert_array_equal(history.momentum_20_equal_turnover, manual.equal_weight_turnover)
 
 
 def test_drawdown_includes_loss_on_first_trade():

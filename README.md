@@ -52,7 +52,7 @@ python scripts/audit_portfolio_run.py
 
 ### 解读结果
 
-- 当日收盘后排名，下一交易日开盘模拟成交。比较 PPO 的贡献时看同一成交环境下的 `zero_residual`，它保留候选池、调仓周期与现金偏好。
+- 当日收盘后排名，下一交易日开盘模拟成交。用 `momentum_20_equal` 和 `equal_weight` 比较 20 日涨幅与模型评分两种选股方法。比较 PPO 的贡献时看同一成交环境下的 `zero_residual`，它保留候选池、调仓周期与现金偏好。
 - 主基准为沪深 300 全收益指数 H00300，另列价格指数 000300。指定基准缺失时停止。仅显式配置 `universe_mean` 的示例使用股票池平均收益。
 - [历史名单](https://github.com/dongzhaohe321418-lab/csi300-spmo-index/tree/c85b24f1f6ed69e8b615ebbe42f7e66b29b4c830)来自社区重建。缺失报价、分红和成交假设仍会影响结果，详见[数据来源与局限](docs/backtest_integrity.md)。缺少 LightGBM 时使用规则评分，运行后请核对评分后端。
 - 旧版下载示例与日常调仓配置仍使用静态样本。日常指令由模型评分和等权或 softmax 规则生成。旧实验的成交时点和股票池不同，比较时请重新运行。

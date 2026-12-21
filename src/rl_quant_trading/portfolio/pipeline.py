@@ -175,7 +175,18 @@ def evaluate_baselines(frame: pd.DataFrame, config: AppConfig) -> tuple[pd.DataF
         summary["price_benchmark"] = summarize_return_frame(
             result.rename(columns={"price_benchmark_return": "strategy_return"}),
             config.env.initial_cash, _periods_per_year(config))
-    for strategy in ("equal_weight", "signal_ranked", "zero_residual"):
+    strategies = ["equal_weight", "signal_ranked", "zero_residual"]
+    if "return_20d" in data:
+        strategies.append("momentum_20_equal")
+    scored_panel = panel
+    for strategy in strategies:
+        panel = scored_panel
+        # Only change the ranking signal for the stock-selection control.
+        if strategy == "momentum_20_equal":
+            panel = build_candidate_panel(
+                data, feature_columns=[], candidate_count=config.rl.candidate_count,
+                market_config=config.market, score_column="return_20d",
+            )
         env = _portfolio_env(panel, config)
         env.reset()
         records = []

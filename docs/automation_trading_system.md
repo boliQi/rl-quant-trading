@@ -62,7 +62,7 @@ Important files:
 - `target_allocation.json`: target portfolio weights.
 - `orders.csv`: mock buy/sell instructions generated from current holdings and target weights.
 - `blocked_orders.csv`: orders blocked by market rules such as T+1, limit up/down, or liquidity.
-- `decision_summary.json`: compact run summary for the rebalance decision.
+- `decision_summary.json` records the scoring backend, weighting method, whether PPO weights were used, the origin of the positions and the latest visible bar.
 - `run_summary.json`: paths and metadata for the full run.
 
 If full training is enabled, portfolio research artifacts are also written under:
