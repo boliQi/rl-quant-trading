@@ -13,6 +13,10 @@ from rl_quant_trading.common.gym_compat import gym, spaces
 @dataclass(slots=True)
 class PortfolioPanel:
     dates: list[pd.Timestamp]
+    execution_dates: list[pd.Timestamp]
+    fill_maps: list[dict[str, float]]
+    corporate_actions: list[dict[str, tuple[float, float]]]
+    scores: np.ndarray
     symbols: list[list[str]]
     prices: np.ndarray
     next_prices: np.ndarray
@@ -71,65 +75,89 @@ def build_candidate_panel(
         raise ValueError(f"Candidate panel is missing feature columns: {required}")
 
     market = market_config or MarketConfig()
-    dataset = add_market_microstructure_columns(
-        frame,
-        limit_up_bps=market.limit_up_bps,
-        limit_down_bps=market.limit_down_bps,
-        limit_tolerance_bps=market.limit_tolerance_bps,
-    ).sort_values(["Symbol", "Date"]).reset_index(drop=True)
-    dataset["next_close"] = dataset.groupby("Symbol")["Close"].shift(-1)
-    dataset = dataset.dropna(subset=["next_close"]).copy()
-    if "liquidity_score" not in dataset.columns:
-        dataset["liquidity_score"] = np.log1p(dataset["Amount"].clip(lower=0)).astype(float)
-    min_liquidity_amount = max(float(market.min_liquidity_amount), 0.0)
-    dataset["is_liquid"] = True
-    if min_liquidity_amount > 0:
-        dataset["is_liquid"] = dataset["Amount"] >= min_liquidity_amount
+    data = add_market_microstructure_columns(frame).sort_values(["Date", "Symbol"])
+    if candidate_count < 1 or data.duplicated(["Date", "Symbol"]).any():
+        raise ValueError("Expected positive candidate count and unique Date/Symbol rows")
+    if (data.Close <= 0).any() or not np.isfinite(data.Close).all():
+        raise ValueError("Close prices must be positive and finite")
+    if "liquidity_score" not in data:
+        data["liquidity_score"] = np.log1p(data.Amount.clip(lower=0))
+    if "is_member" not in data:
+        data["is_member"] = True
+    if "Dividend" not in data:
+        data["Dividend"] = 0.0
+    if "ShareFactor" not in data:
+        data["ShareFactor"] = 1.0
+    if not np.isfinite(data[["Dividend", "ShareFactor"]]).all().all() or (data.ShareFactor <= 0).any():
+        raise ValueError("Invalid corporate action")
+    # Keep the complete market calendar. Never use the availability of a
+    # future quote to choose today's candidates.
+    dates = list(pd.DatetimeIndex(data.Date.unique()))
+    if len(dates) < 2:
+        raise ValueError("Candidate panel requires at least two trading bars")
+    liquid = data.Amount.ge(market.min_liquidity_amount)
+    if "Volume" in frame:
+        liquid &= data.Volume.gt(0)
+    ranked = data[liquid & data.is_member & data[score_column].notna()].sort_values(
+        ["Date", score_column, "liquidity_score", "Symbol"], ascending=[True, False, False, True]
+    ).groupby("Date", sort=False).head(candidate_count)
+    slots = ranked.groupby("Date").cumcount().to_numpy()
+    positions = pd.DatetimeIndex(dates).get_indexer(ranked.Date)
+    shape = (len(dates), candidate_count)
+    names = np.full(shape, "", dtype=object)
+    scores = np.full(shape, -np.inf)
+    features = np.zeros((*shape, len(feature_columns)), dtype=np.float32)
+    names[positions, slots] = ranked.Symbol
+    scores[positions, slots] = ranked[score_column].to_numpy(dtype=float)
+    features[positions, slots] = ranked[feature_columns].to_numpy(dtype=np.float32)
 
-    dates = sorted(dataset["Date"].unique())
-    if not dates:
-        raise ValueError("Candidate panel requires at least two trading days of data.")
+    # Quotes at the next open are only consumed by the matching engine.
+    # Close-only input uses the next close, never the signal close.
+    fill = data.Open if "Open" in data else data.Close
+    trading = fill.gt(0) & np.isfinite(fill)
+    if "Volume" in frame:
+        trading &= data.Volume.gt(0)
+    reference = (data.prev_close - data.Dividend) / data.ShareFactor
+    tolerance = max(market.limit_tolerance_bps, 0) / 10_000
+    up = data.get("LimitUpBps", market.limit_up_bps)
+    down = data.get("LimitDownBps", market.limit_down_bps)
+    limited_up = (up > 0) & (fill >= reference * (1 + up / 10_000) * (1 - tolerance))
+    limited_down = (down > 0) & (fill <= reference * (1 - down / 10_000) * (1 + tolerance))
+    data["fill"] = fill.where(trading)
+    data["can_buy"] = trading & data.is_member & ~limited_up
+    data["can_sell"] = trading & ~limited_down
+    data["event"] = data.Dividend.ne(0) | data.ShareFactor.ne(1)
 
-    price_maps: list[dict[str, float]] = []
-    next_price_maps: list[dict[str, float]] = []
-    symbols: list[list[str]] = []
-    prices = np.zeros((len(dates), candidate_count), dtype=np.float32)
-    next_prices = np.zeros((len(dates), candidate_count), dtype=np.float32)
-    feature_tensor = np.zeros((len(dates), candidate_count, len(feature_columns)), dtype=np.float32)
-    buyable = np.zeros((len(dates), candidate_count), dtype=bool)
-    sellable_maps: list[dict[str, bool]] = []
+    marks, fills, sells, actions = [], [], [], []
+    buyable = np.zeros((len(dates) - 1, candidate_count), dtype=bool)
+    last = {}
+    for i, (_, day) in enumerate(data.groupby("Date", sort=True)):
+        # Carry suspended positions at their last mark but never trade on it.
+        last.update(zip(day.Symbol, day.Close))
+        marks.append(last.copy())
+        if i == 0:
+            continue
+        quotes = day[day["fill"].notna()]
+        fills.append(dict(zip(quotes.Symbol, quotes["fill"])))
+        sells.append(dict(zip(day.Symbol, day.can_sell)))
+        buyers = set(day.loc[day.can_buy, "Symbol"])
+        buyable[i - 1] = [s in buyers for s in names[i - 1]]
+        actions.append({row.Symbol: (row.Dividend, row.ShareFactor)
+                        for row in day.loc[day.event].itertuples()})
 
-    for row_index, date in enumerate(dates):
-        day_frame = dataset.loc[dataset["Date"] == date].copy()
-        price_maps.append(dict(zip(day_frame["Symbol"], day_frame["Close"].astype(float))))
-        next_price_maps.append(dict(zip(day_frame["Symbol"], day_frame["next_close"].astype(float))))
-        sellable_maps.append(dict(zip(day_frame["Symbol"], (~day_frame["is_limit_down"]).astype(bool))))
+    symbols = names[:-1].tolist()
 
-        ranked = day_frame.loc[day_frame["is_liquid"]].sort_values(
-            [score_column, "liquidity_score", "Symbol"],
-            ascending=[False, False, True],
-        ).head(candidate_count)
-        padded_symbols = ranked["Symbol"].tolist() + [""] * max(candidate_count - len(ranked), 0)
-        symbols.append(padded_symbols[:candidate_count])
-
-        for slot, (_, candidate_row) in enumerate(ranked.iterrows()):
-            prices[row_index, slot] = float(candidate_row["Close"])
-            next_prices[row_index, slot] = float(candidate_row["next_close"])
-            feature_tensor[row_index, slot] = candidate_row[feature_columns].to_numpy(dtype=np.float32)
-            buyable[row_index, slot] = bool(candidate_row["is_liquid"] and not candidate_row["is_limit_up"])
+    def slot_prices(maps):
+        return np.array([[m.get(s, 0.0) for s in row] for m, row in zip(maps, symbols)],
+                        dtype=np.float32)
 
     return PortfolioPanel(
-        dates=[pd.Timestamp(value) for value in dates],
-        symbols=symbols,
-        prices=prices,
-        next_prices=next_prices,
-        features=feature_tensor,
-        buyable=buyable,
-        price_maps=price_maps,
-        next_price_maps=next_price_maps,
-        sellable_maps=sellable_maps,
-        feature_columns=feature_columns,
-        candidate_count=candidate_count,
+        dates=dates[:-1], execution_dates=dates[1:], symbols=symbols,
+        prices=slot_prices(marks[:-1]), next_prices=slot_prices(marks[1:]),
+        features=features[:-1], scores=scores[:-1], buyable=buyable,
+        price_maps=marks[:-1], next_price_maps=marks[1:], fill_maps=fills,
+        corporate_actions=actions, sellable_maps=sells,
+        feature_columns=feature_columns, candidate_count=candidate_count,
     )
 
 
@@ -212,12 +240,25 @@ class PortfolioAllocationEnv(gym.Env):
             include_cash=self.include_cash,
             cash_logit_bias=self.cash_logit_bias,
         )
+        return self.step_weights(projected_weights)
+
+    def step_weights(self, projected_weights: np.ndarray):
+        """Apply a fixed allocation or a learned action through the same execution path."""
+        if self._current_step >= len(self.panel.dates):
+            raise RuntimeError("Environment step called after termination.")
         current_prices = self.panel.price_maps[self._current_step]
         next_prices = self.panel.next_price_maps[self._current_step]
         portfolio_value_before = self._portfolio_value(current_prices)
+        execution_prices = self.panel.fill_maps[self._current_step]
+        valuation = current_prices | execution_prices
+        for symbol, (dividend, factor) in self.panel.corporate_actions[self._current_step].items():
+            shares = self._state.holdings.get(symbol, 0)
+            if shares:
+                self._state.cash += shares * dividend
+                self._state.holdings[symbol] = int(round(shares * factor))
         should_rebalance = self._current_step % self.rebalance_interval == 0
         if should_rebalance:
-            turnover = self._rebalance(projected_weights, current_prices, portfolio_value_before)
+            turnover = self._rebalance(projected_weights, execution_prices, self._portfolio_value(valuation))
             self._last_weights = projected_weights
         else:
             turnover = 0.0
@@ -235,6 +276,8 @@ class PortfolioAllocationEnv(gym.Env):
         terminated = self._current_step >= len(self.panel.dates)
         observation = self._get_observation() if not terminated else self._terminal_observation()
         info = self._get_info()
+        info["portfolio_value"] = portfolio_value_after
+        info["unpriced_holdings"] = sum(s not in execution_prices for s in self._state.holdings)
         info["turnover"] = float(turnover)
         info.update(reward_info)
         info["reward"] = float(reward)
@@ -243,12 +286,12 @@ class PortfolioAllocationEnv(gym.Env):
     def _portfolio_value(self, price_map: dict[str, float]) -> float:
         holdings_value = 0.0
         for symbol, shares in self._state.holdings.items():
-            holdings_value += shares * float(price_map.get(symbol, 0.0))
+            holdings_value += shares * float(price_map[symbol])
         return float(self._state.cash + holdings_value)
 
     def _rebalance(self, weights: np.ndarray, current_prices: dict[str, float], portfolio_value: float) -> float:
         candidate_symbols = self.panel.symbols[self._current_step]
-        current_session = self.panel.dates[self._current_step].normalize()
+        current_session = self.panel.execution_dates[self._current_step].normalize()
         candidate_buyable = {
             symbol: bool(self.panel.buyable[self._current_step, slot])
             for slot, symbol in enumerate(candidate_symbols)
@@ -265,8 +308,9 @@ class PortfolioAllocationEnv(gym.Env):
 
         target_shares: dict[str, int] = {}
         lot_size = max(int(self.market_config.lot_size), 1)
-        all_symbols = set(self._state.holdings) | set(current_prices) | set(target_weights)
-        for symbol in all_symbols:
+        # Buy in rank order, with a stable tie break assigned by the panel.
+        # A blocked sale must never make allocation depend on Python hash order.
+        for symbol in target_weights:
             if symbol not in current_prices:
                 continue
             target_value = portfolio_value * target_weights.get(symbol, 0.0)
@@ -284,7 +328,7 @@ class PortfolioAllocationEnv(gym.Env):
                 price = current_prices.get(symbol)
                 if price is None:
                     continue
-                if not sellable_symbols.get(symbol, True):
+                if not sellable_symbols.get(symbol, False):
                     blocked_sells_limit_down += 1
                     continue
                 bought_this_step = self._state.purchase_steps.get(symbol) == self._current_step
@@ -315,7 +359,7 @@ class PortfolioAllocationEnv(gym.Env):
             price = current_prices[symbol]
             shares_to_buy = target - current_shares
             cost_per_share = price * (1.0 + self.market_config.buy_cost_bps / 10_000)
-            affordable = int(self._state.cash / max(cost_per_share, 1e-9))
+            affordable = int(max(0.0, self._state.cash - desired_cash) / max(cost_per_share, 1e-9))
             affordable = (affordable // lot_size) * lot_size
             executed = min(shares_to_buy, affordable)
             if executed <= 0:
@@ -327,8 +371,6 @@ class PortfolioAllocationEnv(gym.Env):
             self._state.purchase_steps[symbol] = self._current_step
             self._state.purchase_dates[symbol] = current_session
 
-        if self._state.cash < desired_cash:
-            self._state.cash = max(self._state.cash, 0.0)
         for symbol in [symbol for symbol, shares in self._state.holdings.items() if shares <= 0]:
             self._state.holdings.pop(symbol, None)
             self._state.purchase_steps.pop(symbol, None)

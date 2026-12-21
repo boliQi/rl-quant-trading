@@ -4,10 +4,12 @@ import shutil
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from rl_quant_trading.common.data import build_features
 from rl_quant_trading.common.config import load_config
 from rl_quant_trading.portfolio import pipeline as portfolio_pipeline
+from rl_quant_trading.portfolio.audit import audit_portfolio_run
 from rl_quant_trading.portfolio.pipeline import run_portfolio_research, validation_selection_score
 
 
@@ -134,7 +136,7 @@ def test_portfolio_pipeline_writes_bundle_and_baselines() -> None:
                     "  test_start: 2024-01-16",
                     "  test_end: 2024-01-20",
                     "  rebalance_frequency: daily",
-                    "  benchmark: 000300.SH",
+                    "  benchmark: universe_mean",
                     "features:",
                     "  feature_set: alpha158",
                     "env:",
@@ -179,6 +181,22 @@ def test_portfolio_pipeline_writes_bundle_and_baselines() -> None:
         assert metadata["data_coverage"]["coverage_ratio"] == 1.0
         assert metadata["segment_coverage"]["train"]["calendar_count"] == 10
         assert metadata["rl"]["status"] in {"trained", "skipped_missing_dependency"}
+        if metadata["rl"]["status"] == "trained":
+            report = audit_portfolio_run(config_path)
+            assert report["return_periods"] == 4
+            assert report["max_equity_error"] < 1e-6
+            trades = pd.read_csv(outputs["rl_test_path"])
+            trades.loc[0, "strategy_return"] += 0.01
+            trades.to_csv(outputs["rl_test_path"], index=False)
+            with pytest.raises(ValueError, match="strategy_return"):
+                audit_portfolio_run(config_path)
+        replay = run_portfolio_research(config_path, as_of="2024-01-19T14:00:00", baselines_only=True)
+        assert replay["scores_path"] != outputs["scores_path"]
+        assert pd.read_csv(replay["scores_path"]).Date.max() == "2024-01-18"
+        assert len(pd.read_csv(replay["baseline_path"])) == 2
+        assert "model_path" not in replay
+        with pytest.raises(ValueError, match="visible bars in test"):
+            run_portfolio_research(config_path, as_of="2024-01-16")
     finally:
         os.chdir(original_cwd)
         shutil.rmtree(runtime_dir, ignore_errors=True)

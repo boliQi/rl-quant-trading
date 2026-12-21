@@ -29,6 +29,9 @@ def run_backtesting_py(
     dataset = dataset.set_index("Date")
 
     class SignalStrategy(Strategy):
+        def init(self) -> None:
+            pass
+
         def next(self) -> None:
             signal = float(self.data.Signal[-1])
             if signal > 0:
@@ -50,7 +53,7 @@ def run_backtesting_py(
         cash=float(initial_cash),
         commission=float(trading_cost_bps) / 10_000,
         exclusive_orders=True,
-        trade_on_close=True,
+        trade_on_close=False,
     )
     stats = backtest.run()
     equity_curve = stats.get("_equity_curve")

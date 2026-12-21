@@ -1,7 +1,7 @@
 app:
   mode: portfolio
   market: cn
-  experiment_name: cn_csi300_daily_expanded_lgbm_20d_ppo_residual_025_checkpoint_candidates_40
+  experiment_name: cn_csi300_historical_next_open_20d
 
 data:
   provider: csv
@@ -10,8 +10,12 @@ data:
   interval: 1d
   start_date: 2018-01-01
   end_date: 2026-08-20
-  dataset_path: data/processed/cn/csi300_daily_expanded.csv
-  qlib_data_dir: data/qlib/cn/csi300_daily_expanded
+  dataset_path: data/csi300_history/daily.csv
+  qlib_data_dir: data/qlib/cn/csi300_history
+  membership_path: data/csi300_history/members.csv
+  membership_valid_through: 2026-08-19
+  expected_members: 300
+  benchmark_path: data/csi300_history/benchmark.csv
 
 workflow:
   train_start: 2018-01-01
@@ -21,7 +25,8 @@ workflow:
   test_start: 2025-01-01
   test_end: 2026-08-19
   rebalance_frequency: 20
-  benchmark: 000300.SH
+  benchmark: H00300
+  price_benchmark: 000300.SH
 
 features:
   feature_set: alpha158

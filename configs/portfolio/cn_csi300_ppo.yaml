@@ -20,7 +20,7 @@ workflow:
   test_start: 2024-01-01
   test_end: 2024-12-31
   rebalance_frequency: daily
-  benchmark: 000300.SH
+  benchmark: universe_mean  # Explicit static/sample comparison.
 
 features:
   feature_set: alpha158

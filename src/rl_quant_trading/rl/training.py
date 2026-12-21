@@ -98,13 +98,13 @@ def summarize_policy_evaluation(
     periods = max(len(dataset), 1)
     annual_return = float((1.0 + total_return) ** (periods_per_year / periods) - 1.0)
     volatility = float(dataset["strategy_return"].std(ddof=0) * np.sqrt(periods_per_year))
-    sharpe = annual_return / volatility if volatility > 0 else 0.0
-    running_max = dataset["equity_curve"].cummax()
+    sharpe = dataset["strategy_return"].mean() * periods_per_year / volatility if volatility > 0 else 0.0
+    running_max = dataset["equity_curve"].cummax().clip(lower=initial_cash)
     max_drawdown = float((dataset["equity_curve"] / running_max - 1.0).min())
     turnover = float(dataset["position"].diff().abs().fillna(dataset["position"].abs()).sum())
 
     benchmark_frame = frame.reset_index(drop=True).copy()
-    first_step = int(max(len(benchmark_frame) - len(dataset), 0))
+    first_step = max(len(benchmark_frame) - len(dataset) - 1, 0)
     benchmark_slice = benchmark_frame.iloc[first_step:].copy()
     if benchmark_slice.empty:
         benchmark_return = 0.0
@@ -306,6 +306,7 @@ def _write_legacy_metadata(
                 "eval_trades_path": str(eval_trades_path),
                 "eval": eval_summary,
                 "pipeline": "legacy_single_asset",
+                "execution": "next_open" if "Open" in eval_frame else "next_close",
             },
             indent=2,
         ),

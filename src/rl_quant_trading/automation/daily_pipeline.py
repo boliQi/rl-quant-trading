@@ -21,6 +21,7 @@ from rl_quant_trading.common.data import (
     save_dataset,
     validate_columns,
 )
+from rl_quant_trading.common.point_in_time import cutoff_time, visible_bars
 from rl_quant_trading.execution.adapters import (
     ExecutionConstraints,
     MockVnpyExecutionAdapter,
@@ -28,7 +29,8 @@ from rl_quant_trading.execution.adapters import (
     TargetAllocation,
     TradeInstruction,
 )
-from rl_quant_trading.portfolio.pipeline import build_signal_scores, run_portfolio_research
+from rl_quant_trading.portfolio.pipeline import run_portfolio_research
+from rl_quant_trading.portfolio.scoring import build_signal_scores
 
 
 def run_daily_pipeline(
@@ -42,27 +44,30 @@ def run_daily_pipeline(
     if config.app.mode != "portfolio":
         raise ValueError("Daily pipeline currently expects app.mode='portfolio'.")
 
-    run_date = _resolve_as_of_date(config, as_of_date)
+    value = as_of_date or config.automation.as_of_date
+    zone = "Asia/Shanghai" if config.app.market == "cn" else "America/New_York"
+    cutoff = cutoff_time(value or pd.Timestamp.now(tz=zone), config.app.market)
+    run_date = cutoff.date()
     output_dir = Path(config.automation.output_dir) / config.app.market / config.app.experiment_name
     output_dir.mkdir(parents=True, exist_ok=True)
 
     outputs: dict[str, Path] = {}
     if config.automation.refresh_data and not skip_download:
-        outputs.update(_refresh_dataset(config, run_date))
+        outputs.update(_refresh_dataset(config, cutoff))
 
     dataset_path = Path(config.data.dataset_path)
     if not dataset_path.exists():
         raise FileNotFoundError(f"Dataset not found at {dataset_path}. Run with data refresh enabled first.")
 
     if config.automation.run_training and not skip_training:
-        outputs.update(run_portfolio_research(config_path))
+        outputs.update(run_portfolio_research(config_path, as_of=cutoff))
         scores_path = outputs["scores_path"]
     else:
-        scores_path = _score_current_dataset(config, output_dir)
+        scores_path = _score_current_dataset(config, output_dir, cutoff)
         outputs["scores_path"] = scores_path
 
     if config.automation.generate_orders:
-        decision_outputs = _write_rebalance_decision(config, scores_path, output_dir, run_date)
+        decision_outputs = _write_rebalance_decision(config, scores_path, output_dir, cutoff)
         outputs.update(decision_outputs)
 
     summary_path = output_dir / "run_summary.json"
@@ -70,6 +75,7 @@ def run_daily_pipeline(
         json.dumps(
             {
                 "as_of_date": run_date.isoformat(),
+                "cutoff": cutoff.isoformat(),
                 "config_path": str(Path(config_path)),
                 "dataset_path": str(dataset_path),
                 "interval": config.data.interval,
@@ -83,18 +89,12 @@ def run_daily_pipeline(
     return outputs
 
 
-def _resolve_as_of_date(config: AppConfig, override: str | None) -> date:
-    raw_value = override or config.automation.as_of_date
-    if raw_value:
-        return datetime.strptime(raw_value, "%Y-%m-%d").date()
-    return date.today()
-
-
 def _resolve_data_window(config: AppConfig, run_date: date) -> tuple[str, str]:
-    end_date = run_date if config.data.end_date.lower() in {"today", "now", "auto"} else _parse_date(config.data.end_date)
+    end_date = run_date if str(config.data.end_date).lower() in {"today", "now", "auto"} else _parse_date(config.data.end_date)
+    end_date = min(run_date, end_date)
     if config.data.lookback_days:
         start_date = end_date - timedelta(days=int(config.data.lookback_days))
-    elif config.data.start_date.lower() in {"auto", "lookback"}:
+    elif str(config.data.start_date).lower() in {"auto", "lookback"}:
         start_date = end_date - timedelta(days=730)
     else:
         start_date = _parse_date(config.data.start_date)
@@ -102,11 +102,11 @@ def _resolve_data_window(config: AppConfig, run_date: date) -> tuple[str, str]:
 
 
 def _parse_date(raw_value: str) -> date:
-    return datetime.strptime(raw_value, "%Y-%m-%d").date()
+    return datetime.strptime(str(raw_value), "%Y-%m-%d").date()
 
 
-def _refresh_dataset(config: AppConfig, run_date: date) -> dict[str, Path]:
-    start_date, end_date = _resolve_data_window(config, run_date)
+def _refresh_dataset(config: AppConfig, cutoff: pd.Timestamp) -> dict[str, Path]:
+    start_date, end_date = _resolve_data_window(config, cutoff.date())
     if config.data.universe != "single_asset":
         frame = download_universe_data(
             provider=config.data.provider,
@@ -127,7 +127,7 @@ def _refresh_dataset(config: AppConfig, run_date: date) -> dict[str, Path]:
             interval=config.data.interval,
         )
 
-    dataset = build_features(frame, config.features.feature_set)
+    dataset = build_features(visible_bars(frame, cutoff, config), config.features.feature_set)
     dataset_path = Path(config.data.dataset_path)
     save_dataset(dataset, dataset_path)
     qlib_path = export_qlib_bundle(
@@ -139,11 +139,11 @@ def _refresh_dataset(config: AppConfig, run_date: date) -> dict[str, Path]:
     return {"dataset_path": dataset_path, "qlib_bundle_path": Path(qlib_path)}
 
 
-def _score_current_dataset(config: AppConfig, output_dir: Path) -> Path:
-    frame = load_dataset(config.data.dataset_path)
+def _score_current_dataset(config: AppConfig, output_dir: Path, cutoff: pd.Timestamp) -> Path:
+    frame = load_dataset(config.data.dataset_path, market=config.app.market)
     validate_columns(frame, ["Date", "Symbol", "Close"])
     feature_columns = get_feature_columns(config.features.feature_set)
-    scored_frame, score_metadata = build_signal_scores(frame, config, feature_columns)
+    scored_frame, score_metadata = build_signal_scores(frame, config, feature_columns, as_of=cutoff)
     scores_path = output_dir / "scores.csv"
     scored_frame.to_csv(scores_path, index=False)
     (output_dir / "score_metadata.json").write_text(
@@ -157,14 +157,18 @@ def _write_rebalance_decision(
     config: AppConfig,
     scores_path: Path,
     output_dir: Path,
-    run_date: date,
+    run_date: date | pd.Timestamp,
 ) -> dict[str, Path]:
     scores = pd.read_csv(scores_path, parse_dates=["Date"])
     validate_columns(scores, ["Date", "Symbol", "Close", "model_score"])
+    cutoff = cutoff_time(run_date, config.app.market)
+    scores = visible_bars(scores, cutoff, config)
     constrained_scores = _with_tradeability_flags(scores, config)
     latest_date = constrained_scores["Date"].max()
     latest_full = constrained_scores.loc[constrained_scores["Date"] == latest_date].copy()
     latest = latest_full.loc[latest_full["is_investable"]].copy()
+    if "is_member" in latest:
+        latest = latest[latest.is_member]
     latest = latest.sort_values(["model_score", "liquidity_score", "Symbol"], ascending=[False, False, True])
     latest = latest.head(config.decision.max_positions).reset_index(drop=True)
     if latest.empty:
@@ -209,7 +213,12 @@ def _write_rebalance_decision(
     decision_path.write_text(
         json.dumps(
             {
-                "run_date": run_date.isoformat(),
+                "run_date": cutoff.date().isoformat(),
+                "cutoff": cutoff.isoformat(),
+                "market_data_timestamp": latest_date.isoformat(),
+                "stale_market_date": latest_date.date() < cutoff.date(),
+                "positions_source": "file" if config.decision.current_positions_path
+                and Path(config.decision.current_positions_path).is_file() else "simulated_cash",
                 "market_data_date": allocation.as_of_date,
                 "interval": config.data.interval,
                 "raw_candidate_count": int(len(latest_full)),
@@ -265,6 +274,8 @@ def _with_tradeability_flags(frame: pd.DataFrame, config: AppConfig) -> pd.DataF
         dataset["liquidity_score"] = np.log1p(dataset["Amount"].clip(lower=0)).astype(float)
     min_amount = max(float(config.market.min_liquidity_amount), 0.0)
     dataset["is_liquid"] = True if min_amount <= 0 else dataset["Amount"] >= min_amount
+    if "Volume" in frame:
+        dataset["is_liquid"] &= dataset.Volume.gt(0)
     dataset["is_investable"] = dataset["is_liquid"] & ~dataset["is_limit_up"]
     return dataset
 
@@ -276,7 +287,7 @@ def _load_snapshot(path: str, initial_cash: float, latest_prices: dict[str, floa
     if not snapshot_path.exists():
         return PortfolioSnapshot(cash=float(initial_cash), holdings={}, prices=latest_prices)
     raw = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    prices = {**latest_prices, **{key: float(value) for key, value in raw.get("prices", {}).items()}}
+    prices = {**{key: float(value) for key, value in raw.get("prices", {}).items()}, **latest_prices}
     holdings = {key: int(value) for key, value in raw.get("holdings", {}).items()}
     return PortfolioSnapshot(cash=float(raw.get("cash", initial_cash)), holdings=holdings, prices=prices)
 

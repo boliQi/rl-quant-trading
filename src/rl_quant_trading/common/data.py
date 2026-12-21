@@ -493,9 +493,12 @@ def save_dataset(frame: pd.DataFrame, output_path: str | Path) -> None:
     frame.to_csv(path, index=False)
 
 
-def load_dataset(path: str | Path) -> pd.DataFrame:
+def load_dataset(path: str | Path, *, market: str | None = None) -> pd.DataFrame:
     frame = pd.read_csv(path, parse_dates=["Date"])
     validate_columns(frame, ["Date", "Close"])
+    if market and isinstance(frame.Date.dtype, pd.DatetimeTZDtype):
+        zone = "Asia/Shanghai" if market == "cn" else "America/New_York"
+        frame["Date"] = frame.Date.dt.tz_convert(zone)
     frame["Date"] = normalize_datetime_values(frame["Date"])
     sort_columns = ["Date", "Symbol"] if "Symbol" in frame.columns else ["Date"]
     return frame.sort_values(sort_columns).reset_index(drop=True)
@@ -584,11 +587,17 @@ def export_qlib_bundle(frame: pd.DataFrame, output_dir: str | Path, *, universe:
         calendar_path, index=False, header=["date"]
     )
 
+    active = dataset
+    groups = ["Symbol"]
+    if "is_member" in dataset:
+        active = dataset.loc[dataset.is_member].sort_values(["Symbol", "Date"]).copy()
+        ordinals = pd.DatetimeIndex(dataset.Date.unique()).sort_values().get_indexer(active.Date)
+        active["_span"] = pd.Series(ordinals, index=active.index).groupby(active.Symbol).diff().ne(1).cumsum()
+        groups.append("_span")
     instruments = (
-        dataset.groupby("Symbol")["Date"]
-        .agg(["min", "max"])
-        .reset_index()
+        active.groupby(groups)["Date"].agg(["min", "max"]).reset_index()
         .rename(columns={"Symbol": "instrument", "min": "start", "max": "end"})
+        [["instrument", "start", "end"]]
     )
     instruments["start"] = instruments["start"].dt.strftime(date_format)
     instruments["end"] = instruments["end"].dt.strftime(date_format)

@@ -77,7 +77,7 @@ def test_single_asset_q_learning_sweep_writes_per_symbol_artifacts() -> None:
 
         os.chdir(runtime_dir)
         outputs = run_single_asset_q_learning_sweep(config_path)
-        results = pd.read_csv(outputs["results_path"])
+        results = pd.read_csv(outputs["results_path"], float_precision="round_trip")
         summary = json.loads(outputs["summary_path"].read_text(encoding="utf-8"))
 
         assert set(results["symbol"]) == {"AAA", "BBB"}

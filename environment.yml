@@ -6,6 +6,7 @@ dependencies:
   - pip
   - pip:
       - -e .[dev]
+      - requests>=2.31
       - akshare>=1.16
       - backtesting>=0.3
       - lightgbm>=4.5

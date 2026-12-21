@@ -38,7 +38,7 @@ conda activate quant-research-execution
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
-python -m pip install akshare lightgbm scikit-learn backtesting
+python -m pip install akshare lightgbm scikit-learn backtesting requests
 ```
 
 ## Offline check
@@ -52,32 +52,24 @@ python -m pytest -q
 
 ## Research workflows
 
-### 1. Download and prepare the default CSI300 portfolio dataset
+### 1. Prepare the historical CSI 300 dataset
 
 ```powershell
-python scripts/download_data.py --config configs/portfolio/cn_csi300_ppo.yaml
+python scripts/prepare_csi300_history.py
 ```
 
-This writes the processed CSV dataset and a Qlib-style local bundle under `data/qlib/`.
+The downloader caches historical membership intervals, unadjusted quotes, corporate actions, and the CSI price and total return indices in `data/csi300_history/`. See the [sources and limitations](docs/backtest_integrity.md). The separate `download_data.py` and `expand_market_data.py` sample workflows use static universes.
 
-For a broader and longer local A-share research dataset, run:
+### 2. Run and verify the portfolio experiment
 
 ```powershell
-python scripts/expand_market_data.py --config configs/data/cn_csi300_daily_expansion.yaml
+python scripts/train_portfolio_agent.py
+python scripts/audit_portfolio_run.py
 ```
 
-The expansion job downloads one symbol at a time, tolerates per-symbol failures, exports a feature dataset plus Qlib-style bundle, and writes a coverage manifest under `artifacts/data_expansion/`.
+The default run trains on 2018–2023, validates on 2024 and evaluates from January 2025 through August 19, 2026. It scores candidates at the close and matches orders at the next open. The first training year uses a heuristic. Subsequent training years use models fitted on earlier years, then the final ranker stays frozen throughout validation and testing. Check the actual backend in `workflow_metadata.json`.
 
-### 2. Run the portfolio research pipeline
-
-```powershell
-python scripts/train_portfolio_agent.py --config configs/portfolio/cn_csi300_ppo.yaml
-python scripts/train_portfolio_agent.py --config configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
-```
-
-The expanded run ranks 40 candidates and applies residual PPO adjustments every 20 trading days. It trains on 2018–2023, validates on 2024 and evaluates on 2025 through August 2026. Check `workflow_metadata.json` in the run directory for actual dates, scoring backend and selected checkpoint. The separate walk-forward configurations compare candidate counts and rebalance intervals across 2021–2024 validation folds.
-
-A static universe, next-bar labels near time splits and same-close execution can bias results. The simple baselines keep fixed weights between rebalances while PPO holds shares. A zero-residual control in the same simulation is needed to isolate allocation effects.
+Every 20 trading days PPO adjusts the weights of 40 candidates. Compare its performance to the zero-residual control under the same cash, fees, trading limits and missing-quote rules. The audit replays saved scores and the locally trained model and checks dates, daily returns, turnover, equity and aggregate metrics. Only load trusted models. For a shorter baseline run use `python scripts/train_portfolio_agent.py --as-of 2025-06-30 --baselines-only`.
 
 ### 3. Run one automated intraday rebalance cycle
 
@@ -155,9 +147,10 @@ When `sweep.walk_forward.enabled` is true, the single-stock sweep retrains each 
 
 ## Current Baselines
 
-- Portfolio benchmark: universe mean return fallback or configured benchmark symbol
+- Portfolio benchmark: CSI 300 Total Return Index (H00300) with a separate price reference. Sample configs can opt into a universe mean. Missing named benchmarks stop the run.
 - Portfolio baseline 1: equal weights for the configured candidate count (20 by default, 40 in the expanded run)
 - Portfolio baseline 2: signal-ranked portfolio
+- Portfolio baseline 3: zero PPO action with the configured cash prior
 - Rule-based baseline: simple moving average crossover
 - Legacy RL baseline: single-asset PPO starter
 

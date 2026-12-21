@@ -26,6 +26,10 @@ class DataConfig:
     dataset_path: str = "data/processed/default.csv"
     qlib_data_dir: str = "data/qlib/default"
     train_split: float | None = None
+    membership_path: str = ""
+    membership_valid_through: str = ""
+    expected_members: int = 0
+    benchmark_path: str = ""
 
 
 @dataclass(slots=True)
@@ -38,6 +42,7 @@ class WorkflowConfig:
     test_end: str = "2024-12-31"
     rebalance_frequency: str = "daily"
     benchmark: str = "000300.SH"
+    price_benchmark: str = ""
 
     def segments(self) -> dict[str, tuple[str, str]]:
         return {

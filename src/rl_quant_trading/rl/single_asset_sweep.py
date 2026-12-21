@@ -249,6 +249,8 @@ def _existing_artifact_row(
         return None
     if metadata.get("pipeline") != "legacy_single_asset" or metadata.get("ticker") != symbol:
         return None
+    if metadata.get("execution") != "next_open":
+        return None
 
     eval_summary = metadata.get("eval")
     if not isinstance(eval_summary, dict):

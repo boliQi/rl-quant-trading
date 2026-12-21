@@ -112,10 +112,18 @@ def _collect_portfolio_rows(
         if not summary:
             continue
         metadata = _read_json(run_dir / "workflow_metadata.json")
+        if metadata.get("evaluation") == "validation_only":
+            continue
         rl_metadata = metadata.get("rl", {}) if isinstance(metadata.get("rl"), dict) else {}
         metrics = _select_metrics(summary)
+        benchmark = _metadata_dict(metadata.get("benchmark"))
+        if "total_return" in benchmark:
+            metrics = {**metrics, "benchmark_return": benchmark["total_return"]}
         row = {
             "scope": "portfolio",
+            "benchmark": benchmark.get("symbol", ""),
+            "execution": metadata.get("execution", "unknown"),
+            "universe_mode": _metadata_dict(metadata.get("universe")).get("mode", "unknown"),
             "market": run_dir.parent.name,
             "experiment_name": run_dir.name,
             "status": rl_metadata.get("status", "unknown"),

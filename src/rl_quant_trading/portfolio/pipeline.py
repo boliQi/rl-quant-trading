@@ -10,45 +10,69 @@ import pandas as pd
 from rl_quant_trading.common.backtest import TRADING_DAYS_PER_YEAR
 from rl_quant_trading.common.config import AppConfig, load_config
 from rl_quant_trading.common.data import (
-    add_market_microstructure_columns,
     export_qlib_bundle,
     filter_by_date_range,
     get_feature_columns,
     load_dataset,
-    normalize_datetime_values,
     normalize_interval,
     summarize_dataset_coverage,
     validate_columns,
 )
+from rl_quant_trading.common.point_in_time import apply_membership, benchmark_prices, cutoff_time, visible_bars
+from rl_quant_trading.portfolio.scoring import build_signal_scores
 from rl_quant_trading.portfolio.env import PortfolioAllocationEnv, build_candidate_panel
 
 
-def run_portfolio_research(config_path: str | Path) -> dict[str, Path]:
+def run_portfolio_research(config_path: str | Path, *, as_of=None, baselines_only: bool = False) -> dict[str, Path]:
     config = load_config(config_path)
     if config.app.mode != "portfolio":
         raise ValueError("Portfolio research pipeline requires app.mode to be 'portfolio'.")
 
     dataset_path = Path(config.data.dataset_path)
     if not dataset_path.exists():
-        raise FileNotFoundError(f"Dataset not found at {dataset_path}. Run scripts/download_data.py first.")
+        prepare = "prepare_csi300_history" if config.data.membership_path else "download_data"
+        raise FileNotFoundError(f"Dataset not found at {dataset_path}. Run scripts/{prepare}.py first.")
 
-    frame = load_dataset(dataset_path)
+    workflow = config.workflow
+    validation_only = (workflow.valid_start, workflow.valid_end) == (workflow.test_start, workflow.test_end)
+    if any(pd.Timestamp(start) > cutoff_time(end) for start, end in workflow.segments().values()):
+        raise ValueError("Invalid workflow date range")
+    if cutoff_time(workflow.train_end) >= pd.Timestamp(workflow.valid_start) or (
+        not validation_only and cutoff_time(workflow.valid_end) >= pd.Timestamp(workflow.test_start)
+    ):
+        raise ValueError("Workflow periods must be chronological and disjoint")
+    frame = load_dataset(dataset_path, market=config.app.market)
+    cutoff = as_of or config.automation.as_of_date or workflow.test_end
+    frame = visible_bars(frame, cutoff, config)
+    for name, (start, end) in workflow.segments().items():
+        if name == "test" or not baselines_only:
+            count = frame.loc[frame.Date.between(pd.Timestamp(start), cutoff_time(end)), "Date"].nunique()
+            if count < 2:
+                raise ValueError(f"Need at least two visible bars in {name} as of {cutoff}")
     validate_columns(frame, ["Date", "Symbol", "Close"])
     feature_columns = get_feature_columns(config.features.feature_set)
     missing_features = [column for column in feature_columns if column not in frame.columns]
     if missing_features:
         raise ValueError(f"Dataset is missing feature columns for feature_set={config.features.feature_set}: {missing_features}")
 
+    scored_frame, score_metadata = build_signal_scores(frame, config, feature_columns)
+    run_name = config.app.experiment_name + ("_baselines" if baselines_only else "")
+    bundle = Path(config.data.qlib_data_dir)
+    if as_of is not None:
+        suffix = cutoff_time(cutoff, config.app.market).strftime("_asof_%Y%m%d_%H%M%S")
+        run_name += suffix
+        bundle = bundle.with_name(bundle.name + suffix)
     qlib_bundle_path = export_qlib_bundle(
-        frame,
-        config.data.qlib_data_dir,
+        scored_frame.drop(columns=["model_score"]),
+        bundle,
         universe=config.data.universe,
         feature_set=config.features.feature_set,
     )
-    scored_frame, score_metadata = build_signal_scores(frame, config, feature_columns)
+    run_dir = Path("artifacts/portfolio") / config.app.market / run_name
+    (run_dir / "replay_audit.json").unlink(missing_ok=True)
     scored_path = _write_dataframe(
         scored_frame,
-        Path("artifacts/portfolio") / config.app.market / config.app.experiment_name / "scores.csv",
+        run_dir / "scores.csv",
     )
 
     segments = {
@@ -68,8 +92,25 @@ def run_portfolio_research(config_path: str | Path) -> dict[str, Path]:
     baseline_summary_path = scored_path.parent / "baseline_summary.json"
     baseline_summary_path.write_text(json.dumps(baseline_summary, indent=2), encoding="utf-8")
 
-    rl_artifacts = run_rl_training(segments, config, feature_columns, scored_path.parent)
+    if baselines_only:
+        rl_artifacts = {"metadata": {"status": "baselines_only"}}
+    else:
+        rl_artifacts = run_rl_training(segments, config, feature_columns, scored_path.parent)
+    member_counts = scored_frame.groupby("Date").is_member.sum()
     metadata = {
+        "evaluation": "validation_only" if validation_only else "holdout",
+        "execution": "next_open" if "Open" in frame else "next_close",
+        "as_of": str(cutoff),
+        "universe": {
+            "mode": "historical" if config.data.membership_path else "static",
+            "membership_path": config.data.membership_path,
+            "expected_members": config.data.expected_members,
+            "min_quoted_members": int(member_counts.min()),
+            "max_quoted_members": int(member_counts.max()),
+        },
+        "benchmark": {"symbol": config.workflow.benchmark, "path": config.data.benchmark_path,
+                      "price_reference": config.workflow.price_benchmark,
+                      "total_return": baseline_summary["benchmark"]["total_return"]},
         "feature_set": config.features.feature_set,
         "qlib_bundle_path": str(Path(qlib_bundle_path).resolve()),
         "score_backend": score_metadata,
@@ -92,74 +133,71 @@ def run_portfolio_research(config_path: str | Path) -> dict[str, Path]:
     }
 
 
-def build_signal_scores(
-    frame: pd.DataFrame,
-    config: AppConfig,
-    feature_columns: list[str],
-) -> tuple[pd.DataFrame, dict[str, object]]:
-    dataset = frame.copy().sort_values(["Symbol", "Date"]).reset_index(drop=True)
-    dataset["Date"] = normalize_datetime_values(dataset["Date"])
-    dataset["target_return_1d"] = dataset.groupby("Symbol")["Close"].shift(-1) / dataset["Close"] - 1.0
-    dataset["model_score"] = dataset["signal_score"] if "signal_score" in dataset.columns else 0.0
-
-    training = filter_by_date_range(dataset, config.workflow.train_start, config.workflow.train_end)
-    training = training.dropna(subset=["target_return_1d"])
-    backend = "heuristic"
-    details: dict[str, object] = {"backend": backend, "train_rows": int(len(training))}
-
-    try:
-        from lightgbm import LGBMRegressor
-    except ImportError:
-        return dataset, details
-
-    if training.empty:
-        return dataset, details
-
-    model = LGBMRegressor(
-        random_state=config.rl.seed,
-        n_estimators=200,
-        learning_rate=0.05,
-        num_leaves=31,
-        subsample=0.8,
-        colsample_bytree=0.8,
+def _portfolio_env(panel, config: AppConfig) -> PortfolioAllocationEnv:
+    return PortfolioAllocationEnv(
+        panel, initial_cash=config.env.initial_cash, market_config=config.market,
+        include_cash=config.rl.include_cash, reward_config=config.reward,
+        rebalance_interval=_rebalance_interval(config), allocation_mode=config.rl.allocation_mode,
+        residual_scale=config.rl.residual_scale, cash_logit_bias=config.rl.cash_logit_bias,
     )
-    model.fit(training[feature_columns], training["target_return_1d"])
-    dataset["model_score"] = model.predict(dataset[feature_columns])
-    details["backend"] = "lightgbm"
-    return dataset, details
 
 
-def evaluate_baselines(frame: pd.DataFrame, config: AppConfig) -> tuple[pd.DataFrame, dict[str, dict[str, float]]]:
-    enriched = _ensure_targets(frame)
-    benchmark = _benchmark_returns(enriched, config.workflow.benchmark)
-    equal_weight = _topk_equal_weight_returns(enriched, config.rl.candidate_count, config)
-    signal_ranked = _signal_ranked_returns(enriched, config.rl.candidate_count, config)
-    periods_per_year = _periods_per_year(config)
-
-    baseline_frame = benchmark.merge(equal_weight, on="Date", how="outer").merge(signal_ranked, on="Date", how="outer")
-    baseline_frame = baseline_frame.fillna(0.0).sort_values("Date").reset_index(drop=True)
-    summary = {
-        "benchmark": summarize_return_frame(
-            baseline_frame[["Date", "benchmark_return"]].rename(columns={"benchmark_return": "strategy_return"}),
-            config.env.initial_cash,
-            periods_per_year,
-        ),
-        "top20_equal_weight": summarize_return_frame(
-            baseline_frame[["Date", "equal_weight_return", "equal_weight_turnover"]].rename(
-                columns={"equal_weight_return": "strategy_return", "equal_weight_turnover": "turnover"}
-            ),
-            config.env.initial_cash,
-            periods_per_year,
-        ),
-        "signal_ranked": summarize_return_frame(
-            baseline_frame[["Date", "signal_ranked_return", "signal_ranked_turnover"]].rename(
-                columns={"signal_ranked_return": "strategy_return", "signal_ranked_turnover": "turnover"}
-            ),
-            config.env.initial_cash,
-            periods_per_year,
-        ),
-    }
-    return baseline_frame, summary
+def evaluate_baselines(frame: pd.DataFrame, config: AppConfig) -> tuple[pd.DataFrame, dict]:
+    data = apply_membership(frame, config)
+    benchmark = benchmark_prices(data, config)
+    data.loc[data.Symbol.isin([config.workflow.benchmark, config.workflow.price_benchmark]), "is_member"] = False
+    panel = build_candidate_panel(data, feature_columns=[], candidate_count=config.rl.candidate_count,
+                                  market_config=config.market)
+    if benchmark is None:
+        # Diagnostic equal-weight universe, explicitly requested in the config.
+        prices = data.pivot(index="Date", columns="Symbol", values="Close").sort_index().ffill()
+        members = data.pivot(index="Date", columns="Symbol", values="is_member").eq(True)
+        gross = prices.copy()
+        if "ShareFactor" in data:
+            gross *= data.pivot(index="Date", columns="Symbol", values="ShareFactor").fillna(1.0)
+        if "Dividend" in data:
+            gross += data.pivot(index="Date", columns="Symbol", values="Dividend").fillna(0.0)
+        returns = (gross / prices.shift() - 1).where(members.shift(fill_value=False)).mean(axis=1)
+    else:
+        returns = benchmark.pct_change(fill_method=None)
+    result = pd.DataFrame({"Date": panel.execution_dates, "signal_date": panel.dates,
+                           "benchmark_return": returns.iloc[1:].to_numpy()})
+    if not np.isfinite(result.benchmark_return).all():
+        raise ValueError("Benchmark has missing returns")
+    summary = {"benchmark": summarize_return_frame(
+        result.rename(columns={"benchmark_return": "strategy_return"}),
+        config.env.initial_cash, _periods_per_year(config))}
+    if config.workflow.price_benchmark:
+        prices = benchmark_prices(data, config, symbol=config.workflow.price_benchmark)
+        if prices is None:
+            raise ValueError("price_benchmark requires an index symbol")
+        result["price_benchmark_return"] = prices.pct_change(fill_method=None).iloc[1:].to_numpy()
+        summary["price_benchmark"] = summarize_return_frame(
+            result.rename(columns={"price_benchmark_return": "strategy_return"}),
+            config.env.initial_cash, _periods_per_year(config))
+    for strategy in ("equal_weight", "signal_ranked", "zero_residual"):
+        env = _portfolio_env(panel, config)
+        env.reset()
+        records = []
+        for i, scores in enumerate(panel.scores):
+            if strategy == "zero_residual":
+                *_, info = env.step(np.zeros(env.action_size))
+            else:
+                weights = np.zeros(env.action_size)
+                n = int(np.isfinite(scores).sum())
+                if n:
+                    logits = scores[:n] if strategy == "signal_ranked" else np.zeros(n)
+                    raw = np.exp(logits - logits.max())
+                    weights[:n] = raw / raw.sum()
+                *_, info = env.step_weights(weights)
+            records.append({"strategy_return": info["raw_return"], "turnover": info["turnover"],
+                            "blocked_trade_count": info["blocked_trade_count"],
+                            "unpriced_holdings": info["unpriced_holdings"]})
+        history = pd.DataFrame(records)
+        result[f"{strategy}_return"] = history.strategy_return
+        result[f"{strategy}_turnover"] = history.turnover
+        summary[strategy] = summarize_return_frame(history, config.env.initial_cash, _periods_per_year(config))
+    return result, summary
 
 
 def run_rl_training(
@@ -199,17 +237,7 @@ def run_rl_training(
         market_config=config.market,
     )
 
-    train_env = PortfolioAllocationEnv(
-        train_panel,
-        initial_cash=config.env.initial_cash,
-        market_config=config.market,
-        include_cash=config.rl.include_cash,
-        reward_config=config.reward,
-        rebalance_interval=_rebalance_interval(config),
-        allocation_mode=config.rl.allocation_mode,
-        residual_scale=config.rl.residual_scale,
-        cash_logit_bias=config.rl.cash_logit_bias,
-    )
+    train_env = _portfolio_env(train_panel, config)
     model = PPO(
         policy=config.rl.policy,
         env=train_env,
@@ -238,7 +266,7 @@ def run_rl_training(
     if checkpoint_callback is not None:
         checkpoint_metadata.update(checkpoint_callback.selection_metadata())
         best_checkpoint_path = checkpoint_callback.best_checkpoint_path.with_suffix(".zip")
-        if best_checkpoint_path.exists():
+        if checkpoint_callback.evaluations and best_checkpoint_path.exists():
             model = PPO.load(str(best_checkpoint_path), env=train_env)
         else:
             checkpoint_metadata["selected_timestep"] = int(model.num_timesteps)
@@ -249,13 +277,19 @@ def run_rl_training(
     model.save(str(model_path))
 
     valid_summary, valid_frame = evaluate_rl_policy(model, valid_panel, config)
-    test_summary, test_frame = evaluate_rl_policy(model, test_panel, config)
+    validation_only = (config.workflow.valid_start, config.workflow.valid_end) == (
+        config.workflow.test_start, config.workflow.test_end)
+    if not validation_only:
+        test_summary, test_frame = evaluate_rl_policy(model, test_panel, config)
 
     valid_path = _write_dataframe(valid_frame, output_dir / "rl_valid_returns.csv")
-    test_path = _write_dataframe(test_frame, output_dir / "rl_test_returns.csv")
+    summary = {"valid": valid_summary}
+    if not validation_only:
+        test_path = _write_dataframe(test_frame, output_dir / "rl_test_returns.csv")
+        summary["test"] = test_summary
     summary_path = output_dir / "rl_summary.json"
     summary_path.write_text(
-        json.dumps({"valid": valid_summary, "test": test_summary}, indent=2),
+        json.dumps(summary, indent=2),
         encoding="utf-8",
     )
     metadata = {
@@ -274,7 +308,7 @@ def run_rl_training(
         "metadata": metadata,
         "model_path": model_path.with_suffix(".zip"),
         "rl_valid_path": valid_path,
-        "rl_test_path": test_path,
+        **({"rl_test_path": test_path} if not validation_only else {}),
         "rl_summary_path": summary_path,
     }
     if checkpoint_history_path is not None:
@@ -336,17 +370,7 @@ def validation_selection_score(summary: dict[str, float]) -> float:
 
 
 def evaluate_rl_policy(model, panel, config: AppConfig) -> tuple[dict[str, float], pd.DataFrame]:
-    env = PortfolioAllocationEnv(
-        panel,
-        initial_cash=config.env.initial_cash,
-        market_config=config.market,
-        include_cash=config.rl.include_cash,
-        reward_config=config.reward,
-        rebalance_interval=_rebalance_interval(config),
-        allocation_mode=config.rl.allocation_mode,
-        residual_scale=config.rl.residual_scale,
-        cash_logit_bias=config.rl.cash_logit_bias,
-    )
+    env = _portfolio_env(panel, config)
     observation, _ = env.reset()
     records: list[dict[str, float | str]] = []
     terminated = False
@@ -355,7 +379,9 @@ def evaluate_rl_policy(model, panel, config: AppConfig) -> tuple[dict[str, float
         observation, reward, terminated, _, info = env.step(action)
         records.append(
             {
-                "Date": panel.dates[min(len(records), len(panel.dates) - 1)],
+                "Date": panel.execution_dates[len(records)],
+                "signal_date": panel.dates[len(records)],
+                "unpriced_holdings": info["unpriced_holdings"],
                 "strategy_return": float(info.get("raw_return", reward)),
                 "reward": float(reward),
                 "turnover": float(info.get("turnover", 0.0)),
@@ -387,8 +413,8 @@ def summarize_return_frame(
     periods = max(len(dataset), 1)
     annual_return = float((1.0 + total_return) ** (periods_per_year / periods) - 1.0) if periods else 0.0
     volatility = float(dataset["strategy_return"].std(ddof=0) * np.sqrt(periods_per_year)) if len(dataset) else 0.0
-    sharpe = annual_return / volatility if volatility > 0 else 0.0
-    running_max = dataset["equity_curve"].cummax() if not dataset.empty else pd.Series(dtype=float)
+    sharpe = dataset["strategy_return"].mean() * periods_per_year / volatility if volatility > 0 else 0.0
+    running_max = dataset["equity_curve"].cummax().clip(lower=initial_cash) if not dataset.empty else pd.Series(dtype=float)
     max_drawdown = float((dataset["equity_curve"] / running_max - 1.0).min()) if not dataset.empty else 0.0
     summary = {
         "total_return": total_return,
@@ -399,6 +425,8 @@ def summarize_return_frame(
         "turnover": float(dataset["turnover"].sum()),
         "final_equity": float(dataset["equity_curve"].iloc[-1]) if not dataset.empty else float(initial_cash),
     }
+    if "unpriced_holdings" in dataset.columns:
+        summary["held_without_quote_bars"] = int(dataset.unpriced_holdings.gt(0).sum())
     if "reward" in dataset.columns:
         summary["mean_reward"] = float(dataset["reward"].mean()) if not dataset.empty else 0.0
         summary["cumulative_reward"] = float(dataset["reward"].sum()) if not dataset.empty else 0.0
@@ -440,113 +468,6 @@ def _rebalance_interval(config: AppConfig) -> int:
         return max(int(value), 1)
     except ValueError as exc:
         raise ValueError(f"Unsupported rebalance_frequency: {config.workflow.rebalance_frequency}") from exc
-
-
-def _ensure_targets(frame: pd.DataFrame) -> pd.DataFrame:
-    dataset = frame.copy().sort_values(["Symbol", "Date"]).reset_index(drop=True)
-    if "target_return_1d" not in dataset.columns:
-        dataset["target_return_1d"] = dataset.groupby("Symbol")["Close"].shift(-1) / dataset["Close"] - 1.0
-    return dataset.dropna(subset=["target_return_1d"]).copy()
-
-
-def _benchmark_returns(frame: pd.DataFrame, benchmark_symbol: str) -> pd.DataFrame:
-    if benchmark_symbol in set(frame["Symbol"]):
-        benchmark = frame.loc[frame["Symbol"] == benchmark_symbol, ["Date", "target_return_1d"]].copy()
-        benchmark = benchmark.rename(columns={"target_return_1d": "benchmark_return"})
-        return benchmark.sort_values("Date").reset_index(drop=True)
-    benchmark = frame.groupby("Date", as_index=False)["target_return_1d"].mean()
-    benchmark = benchmark.rename(columns={"target_return_1d": "benchmark_return"})
-    return benchmark
-
-
-def _topk_equal_weight_returns(frame: pd.DataFrame, candidate_count: int, config: AppConfig) -> pd.DataFrame:
-    records: list[dict[str, float | str]] = []
-    previous_weights: dict[str, float] = {}
-    cost_rate = (config.market.buy_cost_bps + config.market.sell_cost_bps + config.market.sell_tax_bps) / 20_000
-    tradable = _with_investable_flags(frame, config)
-    rebalance_interval = _rebalance_interval(config)
-    for step, (date, day_frame) in enumerate(tradable.groupby("Date")):
-        investable = day_frame.loc[day_frame["is_investable"]]
-        if step % rebalance_interval == 0 or not previous_weights:
-            ranked = investable.sort_values(
-                ["model_score", "liquidity_score", "Symbol"], ascending=[False, False, True]
-            ).head(candidate_count)
-            if ranked.empty:
-                continue
-            weights = {symbol: 1.0 / len(ranked) for symbol in ranked["Symbol"]}
-            turnover = _portfolio_turnover(previous_weights, weights)
-        else:
-            weights = previous_weights
-            turnover = 0.0
-        return_map = dict(zip(day_frame["Symbol"], day_frame["target_return_1d"].astype(float)))
-        gross_return = float(sum(weight * return_map.get(symbol, 0.0) for symbol, weight in weights.items()))
-        records.append(
-            {
-                "Date": pd.Timestamp(date),
-                "equal_weight_return": gross_return - turnover * cost_rate,
-                "equal_weight_turnover": turnover,
-            }
-        )
-        previous_weights = weights
-    return pd.DataFrame(records)
-
-
-def _signal_ranked_returns(frame: pd.DataFrame, candidate_count: int, config: AppConfig) -> pd.DataFrame:
-    records: list[dict[str, float | str]] = []
-    previous_weights: dict[str, float] = {}
-    cost_rate = (config.market.buy_cost_bps + config.market.sell_cost_bps + config.market.sell_tax_bps) / 20_000
-    tradable = _with_investable_flags(frame, config)
-    rebalance_interval = _rebalance_interval(config)
-    for step, (date, day_frame) in enumerate(tradable.groupby("Date")):
-        investable = day_frame.loc[day_frame["is_investable"]]
-        if step % rebalance_interval == 0 or not previous_weights:
-            ranked = investable.sort_values(
-                ["model_score", "liquidity_score", "Symbol"], ascending=[False, False, True]
-            ).head(candidate_count)
-            if ranked.empty:
-                continue
-            logits = ranked["model_score"].to_numpy(dtype=float)
-            weights_array = np.exp(logits - np.max(logits))
-            weights_array = weights_array / np.sum(weights_array)
-            weights = {
-                symbol: float(weight)
-                for symbol, weight in zip(ranked["Symbol"].tolist(), weights_array.tolist())
-            }
-            turnover = _portfolio_turnover(previous_weights, weights)
-        else:
-            weights = previous_weights
-            turnover = 0.0
-        return_map = dict(zip(day_frame["Symbol"], day_frame["target_return_1d"].astype(float)))
-        gross_return = float(sum(weight * return_map.get(symbol, 0.0) for symbol, weight in weights.items()))
-        records.append(
-            {
-                "Date": pd.Timestamp(date),
-                "signal_ranked_return": gross_return - turnover * cost_rate,
-                "signal_ranked_turnover": turnover,
-            }
-        )
-        previous_weights = weights
-    return pd.DataFrame(records)
-
-
-def _portfolio_turnover(previous_weights: dict[str, float], current_weights: dict[str, float]) -> float:
-    symbols = set(previous_weights) | set(current_weights)
-    return float(sum(abs(current_weights.get(symbol, 0.0) - previous_weights.get(symbol, 0.0)) for symbol in symbols))
-
-
-def _with_investable_flags(frame: pd.DataFrame, config: AppConfig) -> pd.DataFrame:
-    dataset = add_market_microstructure_columns(
-        frame,
-        limit_up_bps=config.market.limit_up_bps,
-        limit_down_bps=config.market.limit_down_bps,
-        limit_tolerance_bps=config.market.limit_tolerance_bps,
-    )
-    if "liquidity_score" not in dataset.columns:
-        dataset["liquidity_score"] = np.log1p(dataset["Amount"].clip(lower=0)).astype(float)
-    min_amount = max(float(config.market.min_liquidity_amount), 0.0)
-    dataset["is_liquid"] = True if min_amount <= 0 else dataset["Amount"] >= min_amount
-    dataset["is_investable"] = dataset["is_liquid"] & ~dataset["is_limit_up"]
-    return dataset
 
 
 def _write_dataframe(frame: pd.DataFrame, output_path: Path) -> Path:

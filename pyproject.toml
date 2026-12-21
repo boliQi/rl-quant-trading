@@ -23,6 +23,7 @@ dev = [
   "ruff>=0.6",
 ]
 research = [
+  "requests>=2.31",
   "akshare>=1.16",
   "backtesting>=0.3",
   "lightgbm>=4.5",

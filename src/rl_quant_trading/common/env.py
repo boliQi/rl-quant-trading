@@ -55,9 +55,9 @@ class TradingEnv(gym.Env):
     def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
         price = float(self.frame.loc[self._current_step, "Close"])
         previous_value = self._portfolio_value(price)
-        self._apply_action(action, price)
-
         self._current_step += 1
+        fill = self.frame.loc[self._current_step, "Open" if "Open" in self.frame else "Close"]
+        self._apply_action(action, float(fill))
         terminated = self._current_step >= len(self.frame) - 1
         next_price = float(self.frame.loc[self._current_step, "Close"])
         current_value = self._portfolio_value(next_price)

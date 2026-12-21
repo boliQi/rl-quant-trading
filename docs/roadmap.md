@@ -1,12 +1,16 @@
-﻿# Research Roadmap
+# Research Roadmap
 
 ## Track 1: Portfolio Research for A-Share Equities
 
-- Use CSI300 as the initial research universe with a static constituent snapshot
-- Standardize on provider-based ingestion and alpha-style feature generation
-- Export a Qlib-style local bundle for research workflows and offline analysis
-- Compare PPO portfolio allocation against benchmark, equal-weight, and signal-ranked baselines
-- Keep the action universe constrained to top-20 candidates plus cash for the first iteration
+- The [historical experiment](backtest_integrity.md) uses effective membership intervals, causal ranking, next-open fills and an independent replay command.
+- Compare PPO against the zero-residual, equal-weight and signal-ranked portfolios. Track both CSI 300 total return and price return.
+- Before reusing rankings in a decision-support product, review missing quotes, corporate actions, and costs. Reserve a fresh forward period for evaluation.
+
+## Planned investment research software
+
+- Keep research and replay callable without a UI. The first integration points are the data manifest, workflow metadata, daily return files and replay report.
+- Add time-stamped filings and events with source links and correction history. Filter by the time information became available.
+- Show a watchlist and portfolio review with supporting evidence, uncertainty and risk. Leave investment decisions to the user. Evaluate any added model against the existing controls.
 
 ## Track 2: Rule-Based Quant
 

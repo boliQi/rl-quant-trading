@@ -11,6 +11,7 @@ from rl_quant_trading.portfolio.pipeline import evaluate_baselines
 
 def main() -> None:
     config = load_config(Path(__file__).resolve().parents[1] / "configs/portfolio/cn_csi300_ppo.yaml")
+    config.workflow.benchmark = "universe_mean"
     rng = np.random.default_rng(42)
     dates = pd.bdate_range("2024-01-02", periods=120)
     symbols = [f"DEMO{i:02d}" for i in range(30)]
@@ -27,7 +28,7 @@ def main() -> None:
     _, summaries = evaluate_baselines(features[features["Date"] >= dates[60]], config)
     labels = {
         "benchmark": "Universe mean",
-        "top20_equal_weight": "Top 20 equal weight",
+        "equal_weight": "Top 20 equal weight",
         "signal_ranked": "Top 20 score weighted",
     }
     print("Synthetic data | 30 symbols | 60 evaluation dates | no model training")

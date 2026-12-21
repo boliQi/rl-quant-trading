@@ -36,7 +36,9 @@ data:
 
 For another bar size, update both the dataset interval and the rebalance frequency. Use an integer frequency of `1` to rebalance every bar.
 
-**Historical runs.** The decision step takes the latest timestamp in the scores file. When reusing an existing dataset, trim it to the intended cutoff before running. The `--as-of-date` flag alone does not enforce a historical cutoff.
+**Historical runs.** Use `--as-of-date 2025-06-30` for the end of a session or `--as-of-date 2025-06-30T10:30:00+08:00` for an intraday cutoff. The pipeline filters completed bars before scoring, training and generating mock orders. The decision summary records the actual quote timestamp and the stale-date flag. Without a cutoff the pipeline uses the exchange clock. With insufficient dates for a full training run, use `--skip-training` for a score-only replay.
+
+Use `--skip-download` for a prepared historical CSV. Supply a matching historical positions snapshot or an empty account. A cutoff cannot reconstruct earlier holdings or remove survivorship bias from a static universe. The example automation configurations still use static universes. See the [historical portfolio guide](backtest_integrity.md) for the main research workflow.
 
 For scheduled runs, use one of the profile shortcuts:
 

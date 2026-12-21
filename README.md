@@ -20,7 +20,7 @@ python examples/offline_portfolio.py
 python -m pytest -q
 ```
 
-如果已有独立的 Python 环境，可以用 `python -m pip install -e ".[dev]"` 安装离线示例和测试所需的依赖。要运行下面的 A 股研究流程，再安装 `python -m pip install akshare lightgbm scikit-learn`。
+如果已有独立的 Python 环境，可以用 `python -m pip install -e ".[dev]"` 安装离线示例和测试所需的依赖。要运行下面的 A 股研究流程，再安装 `python -m pip install akshare lightgbm scikit-learn requests`。
 
 若 Windows 提示无权访问 pytest 默认临时目录，可在 PowerShell 中为本次测试指定一个全新的临时目录。pytest 会清空指定目录，请勿指向已有数据。
 
@@ -32,34 +32,36 @@ python -m pytest -q --basetemp "$env:TEMP/quant-$(New-Guid)"
 
 ## 运行 A 股组合研究
 
-先检查数据来源和日期范围。以下两步需要网络并会在本地生成行情文件、模型和报告，耗时取决于行情源和训练环境。
+[默认日线实验](configs/portfolio/cn_csi300_daily_expanded_ppo.yaml)按历史生效日选取沪深 300 成分股。训练期为 2018–2023 年，验证期为 2024 年，测试期从 2025 年首个交易日到 2026 年 8 月 19 日。LightGBM 负责排序，PPO 每 20 个交易日对前 40 只候选股的等权配置做小幅调整。
 
 ```bash
-python scripts/expand_market_data.py --config configs/data/cn_csi300_daily_expansion.yaml
-python scripts/train_portfolio_agent.py --config configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+python scripts/prepare_csi300_history.py
+python scripts/train_portfolio_agent.py
+python scripts/audit_portfolio_run.py
 ```
 
-[扩展日线配置](configs/portfolio/cn_csi300_daily_expanded_ppo.yaml)使用 2018–2023 年训练、2024 年验证、2025 年至 2026 年 8 月测试。先用 LightGBM 对候选股评分，再让 PPO 在 40 只候选股等权配置的基础上微调仓位，每 20 个交易日调仓一次。缺少 LightGBM 时会使用规则评分。
+第一步需要联网，下载多年的日线、历史名单和两条指数，耗时较长。中断后可以重跑，已缓存的文件会复用。后两步只读取本地文件。若只比较基线，可以在准备数据后运行 `python scripts/train_portfolio_agent.py --baselines-only`。历史截断示例见[回测与复核说明](docs/backtest_integrity.md)。
 
 | 想查看的结果 | 本地产物 |
 | --- | --- |
-| 股票覆盖范围、下载失败和复用记录 | `artifacts/data_expansion/cn/<实验名>/data_expansion_manifest.json` |
-| 评分后端、实际日期和股票数量 | `artifacts/portfolio/cn/<实验名>/workflow_metadata.json` |
-| 基准、等权和按信号配权的结果 | `baseline_summary.json`、`baseline_returns.csv` |
+| 每日成分报价覆盖与未识别的公司行动 | `data/csi300_history/coverage.csv`、`manifest.json` |
+| 评分窗口、训练标签、实际日期和成分数量 | `artifacts/portfolio/cn/<实验名>/workflow_metadata.json` |
+| 两条指数、等权、按信号配权和关闭 PPO 调权的对照 | `baseline_summary.json`、`baseline_returns.csv` |
 | PPO 的验证和测试表现 | `rl_summary.json`、`rl_test_returns.csv`、`validation_checkpoints.json` |
+| 逐日重放和 PPO 相对零残差的累计收益差 | `replay_audit.json` |
 
-### 解读结果前请检查
+### 解读结果
 
-- 当前用静态成分名单回填历史，可能产生幸存者偏差。配置指定的基准代码缺失时，程序会改用股票池日均收益。
-- 评分目标为下一根行情数据的收盘收益。训练边界的标签、收盘信号与成交时点仍需进一步隔离。日常模拟会取文件中的最新行情，回放时应先裁剪数据。
-- 等权基线按权重计算收益，PPO 按持股和现金模拟成交。要判断调权带来的增益，应在同一成交环境中增加零残差对照。
-- 日常模拟指令来自模型评分与配置的等权或 softmax 规则。PPO 的测试结果属于独立研究流程。
+- 当日收盘后排名，下一交易日开盘模拟成交。比较 PPO 的贡献时看同一成交环境下的 `zero_residual`，它保留候选池、调仓周期与现金偏好。
+- 主基准为沪深 300 全收益指数 H00300，另列价格指数 000300。指定基准缺失时停止。仅显式配置 `universe_mean` 的示例使用股票池平均收益。
+- [历史名单](https://github.com/dongzhaohe321418-lab/csi300-spmo-index/tree/c85b24f1f6ed69e8b615ebbe42f7e66b29b4c830)来自社区重建。缺失报价、分红和成交假设仍会影响结果，详见[数据来源与局限](docs/backtest_integrity.md)。缺少 LightGBM 时使用规则评分，运行后请核对评分后端。
+- 旧版下载示例与日常调仓配置仍使用静态样本。日常指令由模型评分和等权或 softmax 规则生成。旧实验的成交时点和股票池不同，比较时请重新运行。
 
 ## 找到对应的实验
 
 | 任务 | 配置或说明 | 入口 |
 | --- | --- | --- |
-| 数据扩充 | [下载配置](configs/data/) | [expand_market_data.py](scripts/expand_market_data.py) |
+| 静态样本扩充 | [下载配置](configs/data/) | [expand_market_data.py](scripts/expand_market_data.py) |
 | 组合训练 | [组合配置](configs/portfolio/) | [train_portfolio_agent.py](scripts/train_portfolio_agent.py) |
 | 调仓周期、候选数量和奖励比较 | [滚动验证配置](configs/portfolio/cn_csi300_daily_expanded_rebalance_walk_forward.yaml) | [sweep_portfolio_rewards.py](scripts/sweep_portfolio_rewards.py) |
 | 模拟调仓 | [日线与日内配置](configs/automation/) | [run_daily_pipeline.py](scripts/run_daily_pipeline.py) |

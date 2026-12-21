@@ -28,11 +28,16 @@ def backtest_positions(
 ) -> BacktestResult:
     result = frame.copy().sort_values("Date").reset_index(drop=True)
     result["asset_return"] = result["Close"].pct_change().fillna(0.0)
-    result["position"] = result[position_column].fillna(0.0).astype(float)
+    result["position"] = result[position_column].shift(1).fillna(0.0).astype(float)
     result["position_shifted"] = result["position"].shift(1).fillna(0.0)
     result["turnover"] = result["position"].diff().abs().fillna(result["position"].abs())
     cost_rate = float(trading_cost_bps) / 10_000
-    result["strategy_return"] = result["position_shifted"] * result["asset_return"]
+    fill_price = result["Open"] if "Open" in result else result["Close"]
+    overnight = (fill_price / result["Close"].shift(1) - 1).fillna(0.0)
+    intraday = result["Close"] / fill_price - 1
+    result["strategy_return"] = (
+        (1 + result["position_shifted"] * overnight) * (1 + result["position"] * intraday) - 1
+    )
     result["strategy_return"] -= result["turnover"] * cost_rate
     result["equity_curve"] = float(initial_cash) * (1.0 + result["strategy_return"]).cumprod()
     result["benchmark_curve"] = float(initial_cash) * (1.0 + result["asset_return"]).cumprod()
@@ -41,8 +46,9 @@ def backtest_positions(
     benchmark_return = float(result["benchmark_curve"].iloc[-1] / initial_cash - 1.0)
     periods = max(len(result) - 1, 1)
     annual_return = float((1.0 + total_return) ** (TRADING_DAYS_PER_YEAR / periods) - 1.0)
-    volatility = float(result["strategy_return"].std(ddof=0) * (TRADING_DAYS_PER_YEAR ** 0.5))
-    sharpe = annual_return / volatility if volatility > 0 else 0.0
+    returns = result["strategy_return"].iloc[1:]
+    volatility = float(returns.std(ddof=0) * (TRADING_DAYS_PER_YEAR ** 0.5)) if len(returns) else 0.0
+    sharpe = returns.mean() * TRADING_DAYS_PER_YEAR / volatility if volatility > 0 else 0.0
 
     summary = {
         "total_return": total_return,

@@ -151,7 +151,8 @@ def test_candidate_panel_marks_limit_and_liquidity_constraints() -> None:
         ),
     )
 
-    constrained_day = 1
+    # Signal on Jan 1, execution at the Jan 2 limit.
+    constrained_day = 0
     aaa_slot = panel.symbols[constrained_day].index("AAA")
     assert "CCC" not in panel.symbols[constrained_day]
     assert not panel.buyable[constrained_day, aaa_slot]
@@ -179,7 +180,7 @@ def test_portfolio_env_blocks_a_share_trade_constraints() -> None:
     panel = build_candidate_panel(frame, feature_columns=["return_1d"], candidate_count=2, market_config=market)
     env = PortfolioAllocationEnv(panel, initial_cash=10_000, market_config=market, include_cash=True)
     env.reset()
-    env._current_step = 1
+    assert panel.execution_dates[0] == pd.Timestamp("2024-01-02")
     env._state.holdings = {"BBB": 1000}
 
     action = np.array([10.0, -10.0, -10.0], dtype=np.float32)
@@ -217,7 +218,7 @@ def test_portfolio_env_blocks_t_plus_one_intraday_same_session_sale() -> None:
         [
             {"Date": "2024-01-02 10:00:00", "Symbol": "AAA", "Close": 10.0, "Volume": 3_000_000, "return_1d": 0.0, "model_score": 1.0},
             {"Date": "2024-01-02 10:30:00", "Symbol": "AAA", "Close": 10.1, "Volume": 3_000_000, "return_1d": 0.01, "model_score": 1.0},
-            {"Date": "2024-01-03 10:00:00", "Symbol": "AAA", "Close": 10.2, "Volume": 3_000_000, "return_1d": 0.01, "model_score": 1.0},
+            {"Date": "2024-01-02 11:00:00", "Symbol": "AAA", "Close": 10.2, "Volume": 3_000_000, "return_1d": 0.01, "model_score": 1.0},
         ]
     )
     market = MarketConfig(lot_size=100, t_plus_one=True)
