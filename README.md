@@ -22,6 +22,12 @@ python -m pytest -q
 
 如果已有独立的 Python 环境，可以用 `python -m pip install -e ".[dev]"` 安装离线示例和测试所需的依赖。要运行下面的 A 股研究流程，再安装 `python -m pip install akshare lightgbm scikit-learn`。
 
+若 Windows 提示无权访问 pytest 默认临时目录，可在 PowerShell 中为本次测试指定一个全新的临时目录。pytest 会清空指定目录，请勿指向已有数据。
+
+```powershell
+python -m pytest -q --basetemp "$env:TEMP/quant-$(New-Guid)"
+```
+
 [离线示例](examples/offline_portfolio.py)用固定随机种子生成 30 只虚拟股票的价格和成交量。前 60 个工作日用于计算滚动指标，随后 60 个日期用于比较股票池平均收益、前 20 名等权和按信号配权。程序打印累计收益和最大回撤，不读取账户或写入实验目录。
 
 ## 运行 A 股组合研究
