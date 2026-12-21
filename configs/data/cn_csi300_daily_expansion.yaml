@@ -1,0 +1,27 @@
+app:
+  mode: portfolio
+  market: cn
+  experiment_name: cn_csi300_daily_expansion
+
+data:
+  provider: yfinance
+  universe: csi300
+  symbols: []
+  interval: 1d
+  start_date: 2018-01-01
+  end_date: 2026-08-20
+  dataset_path: data/processed/cn/csi300_daily_expanded.csv
+  qlib_data_dir: data/qlib/cn/csi300_daily_expanded
+
+features:
+  feature_set: alpha158
+
+expansion:
+  max_symbols: 300
+  min_rows_per_symbol: 252
+  continue_on_error: true
+  append_existing: true
+  reuse_existing: true
+  cache_raw: true
+  cache_dir: artifacts/data_expansion/cn/cn_csi300_daily_expansion/raw_symbols
+  export_qlib: true

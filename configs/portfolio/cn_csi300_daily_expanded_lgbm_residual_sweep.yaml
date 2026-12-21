@@ -1,0 +1,36 @@
+base_config: configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_daily_expanded_lgbm_residual_sweep
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: residual_000_control
+    overrides:
+      rl:
+        allocation_mode: equal_weight_residual
+        residual_scale: 0.0
+        cash_logit_bias: -4.0
+  - name: residual_005
+    overrides:
+      rl:
+        allocation_mode: equal_weight_residual
+        residual_scale: 0.05
+        cash_logit_bias: -4.0
+  - name: residual_010
+    overrides:
+      rl:
+        allocation_mode: equal_weight_residual
+        residual_scale: 0.1
+        cash_logit_bias: -4.0
+  - name: residual_025
+    overrides:
+      rl:
+        allocation_mode: equal_weight_residual
+        residual_scale: 0.25
+        cash_logit_bias: -4.0

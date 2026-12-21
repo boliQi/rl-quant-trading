@@ -1,0 +1,34 @@
+app:
+  mode: rl
+  market: cn
+  experiment_name: cn_csi300_daily_q_learning_sweep
+
+data:
+  provider: csv
+  dataset_path: data/processed/cn/csi300_daily_expanded.csv
+  interval: 1d
+  train_split: 0.75
+  symbols: []
+
+env:
+  window_size: 20
+  initial_cash: 100000
+  trading_cost_bps: 10
+
+train:
+  algo: QLEARNING
+  total_timesteps: 1200
+  learning_rate: 0.2
+  seed: 42
+
+sweep:
+  min_rows: 1000
+  max_symbols: 0
+  reuse_existing: true
+  walk_forward:
+    enabled: true
+    train_rows: 756
+    eval_rows: 126
+    step_rows: 252
+    min_folds: 3
+    max_folds: 5

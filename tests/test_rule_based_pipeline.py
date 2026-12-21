@@ -22,6 +22,10 @@ def test_rule_based_pipeline_writes_outputs() -> None:
             {
                 "Date": pd.date_range("2024-01-01", periods=80, freq="D"),
                 "Close": list(range(100, 140)) + list(range(140, 100, -1)),
+                "Open": list(range(100, 140)) + list(range(140, 100, -1)),
+                "High": list(range(101, 141)) + list(range(141, 101, -1)),
+                "Low": list(range(99, 139)) + list(range(139, 99, -1)),
+                "Volume": [1000] * 80,
             }
         ).to_csv(dataset_path, index=False)
 
@@ -33,11 +37,15 @@ def test_rule_based_pipeline_writes_outputs() -> None:
                     "  market: us",
                     "  experiment_name: pipeline_test",
                     "data:",
+                    "  provider: yfinance",
                     "  ticker: TEST",
+                    "  universe: single_asset",
                     "  start_date: 2024-01-01",
                     "  end_date: 2024-03-20",
                     "  train_split: 0.8",
                     f"  dataset_path: {dataset_path.as_posix()}",
+                    "features:",
+                    "  feature_set: legacy_basic",
                     "env:",
                     "  window_size: 20",
                     "  initial_cash: 100000",
@@ -47,6 +55,7 @@ def test_rule_based_pipeline_writes_outputs() -> None:
                     "  fast_window: 5",
                     "  slow_window: 20",
                     "  allow_short: false",
+                    "  backtest_engine: native",
                 ]
             ),
             encoding="utf-8",

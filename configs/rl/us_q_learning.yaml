@@ -1,0 +1,22 @@
+app:
+  mode: rl
+  market: us
+  experiment_name: us_q_learning_starter
+
+data:
+  ticker: AAPL
+  start_date: 2018-01-01
+  end_date: 2024-12-31
+  train_split: 0.8
+  dataset_path: data/processed/us/AAPL_daily.csv
+
+env:
+  window_size: 20
+  initial_cash: 100000
+  trading_cost_bps: 10
+
+train:
+  algo: QLEARNING
+  total_timesteps: 50000
+  learning_rate: 0.2
+  seed: 42

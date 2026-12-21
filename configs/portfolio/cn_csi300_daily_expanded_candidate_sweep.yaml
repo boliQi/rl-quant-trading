@@ -1,0 +1,32 @@
+base_config: configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_daily_expanded_candidate_sweep
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: candidates_10
+    overrides:
+      rl:
+        candidate_count: 10
+  - name: candidates_15
+    overrides:
+      rl:
+        candidate_count: 15
+  - name: candidates_20
+    overrides:
+      rl:
+        candidate_count: 20
+  - name: candidates_30
+    overrides:
+      rl:
+        candidate_count: 30
+  - name: candidates_40
+    overrides:
+      rl:
+        candidate_count: 40

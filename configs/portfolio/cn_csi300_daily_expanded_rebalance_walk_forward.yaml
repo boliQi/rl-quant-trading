@@ -1,0 +1,147 @@
+base_config: configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_daily_expanded_rebalance_walk_forward
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: rebalance_5_valid_2021
+    group: rebalance_5
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+        rebalance_frequency: 5
+  - name: rebalance_10_valid_2021
+    group: rebalance_10
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+        rebalance_frequency: 10
+  - name: rebalance_20_valid_2021
+    group: rebalance_20
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+        rebalance_frequency: 20
+
+  - name: rebalance_5_valid_2022
+    group: rebalance_5
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+        rebalance_frequency: 5
+  - name: rebalance_10_valid_2022
+    group: rebalance_10
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+        rebalance_frequency: 10
+  - name: rebalance_20_valid_2022
+    group: rebalance_20
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+        rebalance_frequency: 20
+
+  - name: rebalance_5_valid_2023
+    group: rebalance_5
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+        rebalance_frequency: 5
+  - name: rebalance_10_valid_2023
+    group: rebalance_10
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+        rebalance_frequency: 10
+  - name: rebalance_20_valid_2023
+    group: rebalance_20
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+        rebalance_frequency: 20
+
+  - name: rebalance_5_valid_2024
+    group: rebalance_5
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+        rebalance_frequency: 5
+  - name: rebalance_10_valid_2024
+    group: rebalance_10
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+        rebalance_frequency: 10
+  - name: rebalance_20_valid_2024
+    group: rebalance_20
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+        rebalance_frequency: 20

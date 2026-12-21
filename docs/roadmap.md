@@ -1,25 +1,32 @@
 ﻿# Research Roadmap
 
-## Track 1: Rule-Based Quant
+## Track 1: Portfolio Research for A-Share Equities
 
-- Expand from SMA crossover to momentum, mean reversion, and breakout systems
-- Add portfolio constraints, turnover limits, and benchmark comparison
-- Build reusable backtest reports for non-RL baselines
+- Use CSI300 as the initial research universe with a static constituent snapshot
+- Standardize on provider-based ingestion and alpha-style feature generation
+- Export a Qlib-style local bundle for research workflows and offline analysis
+- Compare PPO portfolio allocation against benchmark, equal-weight, and signal-ranked baselines
+- Keep the action universe constrained to top-20 candidates plus cash for the first iteration
 
-## Track 2: RL for US Equities
+## Track 2: Rule-Based Quant
 
-- Start with single-asset daily PPO experiments
-- Add transaction costs, walk-forward evaluation, and benchmark tracking
-- Compare PPO against non-RL baselines in the same market regime
+- Keep the SMA crossover baseline intact while expanding to momentum, mean reversion, and breakout systems
+- Support both the native backtest engine and an optional `backtesting.py` engine
+- Reuse the same artifact layout and summary metrics as the portfolio workflow where possible
 
-## Track 3: RL for A-Share Equities
+## Track 3: Legacy Single-Asset RL
 
-- Start with Yahoo Finance compatible tickers such as `600519.SS` and `000001.SZ`
-- Encode market-specific cost and liquidity assumptions in configs
-- Add A-share specific rules later, such as lot size and trading session constraints
+- Preserve the old PPO starter for backward compatibility and quick single-symbol experiments
+- Keep it isolated from the new portfolio workflow so research changes do not break legacy configs
+- Use it as a migration reference rather than the long-term default path
+
+## Execution Layer
+
+- Keep `vn.py` integration at the mock adapter level until the research workflow is stable
+- Standardize target weights, trade instructions, lot size handling, and A-share cost rules before any live adapters
 
 ## Shared Infrastructure
 
-- Reuse one data pipeline, one config model, and one artifact layout
-- Keep short-lived feature branches for development, not long-lived product branches
-- Grow toward multi-asset, portfolio-level decision making after the single-asset baselines are stable
+- Use one config model for provider, features, workflow segments, RL settings, and market rules
+- Keep one download script and one artifact structure across rule-based, portfolio, and legacy paths
+- Prefer additive adapters and compatibility shims over destructive rewrites so experiments remain reproducible

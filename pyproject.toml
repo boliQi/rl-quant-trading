@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rl-quant-trading"
 version = "0.1.0"
-description = "Shared quant research workspace for rule-based and reinforcement learning strategies."
+description = "Shared quant research workspace for rule-based, portfolio, and legacy RL experiments."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -21,6 +21,16 @@ dependencies = [
 dev = [
   "pytest>=8.2",
   "ruff>=0.6",
+]
+research = [
+  "akshare>=1.16",
+  "backtesting>=0.3",
+  "lightgbm>=4.5",
+  "scikit-learn>=1.4",
+  "pyqlib>=0.9",
+]
+execution = [
+  "vnpy>=3.9",
 ]
 
 [tool.setuptools]

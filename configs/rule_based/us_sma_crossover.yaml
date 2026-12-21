@@ -1,10 +1,12 @@
-﻿app:
+app:
   mode: rule_based
   market: us
   experiment_name: us_sma_crossover
 
 data:
+  provider: yfinance
   ticker: AAPL
+  universe: single_asset
   start_date: 2018-01-01
   end_date: 2024-12-31
   train_split: 0.8
@@ -15,8 +17,12 @@ env:
   initial_cash: 100000
   trading_cost_bps: 10
 
+features:
+  feature_set: legacy_basic
+
 strategy:
   name: sma_crossover
   fast_window: 10
   slow_window: 30
   allow_short: false
+  backtest_engine: native

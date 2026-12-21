@@ -1,4 +1,18 @@
-﻿.venv/
+# Local environments and credentials
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+/configs/local/
+*.local.yaml
+*.local.yml
+
+# Python, packaging, and test output
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -7,15 +21,24 @@ __pycache__/
 *.pyo
 *.pyd
 *.egg-info/
-
-artifacts/**/*.zip
-artifacts/**/*.csv
-artifacts/**/*.json
-artifacts/**/*.txt
-data/raw/**/*.csv
-data/raw/**/*.parquet
-data/processed/**/*.csv
-data/processed/**/*.parquet
-
-.ipynb_checkpoints/
+build/
+dist/
+.coverage
+htmlcov/
+.pytest_runtime*/
 pytest-cache-files-*/
+/tests_runtime*/
+
+# Market data, Qlib bundles, account snapshots and experiment output stay local.
+/artifacts/
+/data/*
+!/data/positions/
+/data/positions/*
+!/data/positions/current_positions.example.json
+
+# Editor and notebook state
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

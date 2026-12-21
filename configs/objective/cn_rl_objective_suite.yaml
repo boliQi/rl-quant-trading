@@ -1,0 +1,23 @@
+artifacts_dir: artifacts
+output_dir: artifacts/objective
+continue_on_error: true
+top_n: 10
+
+targets:
+  symbol_count: 300
+  calendar_count: 1260
+
+run:
+  data_expansions: false
+  single_asset_sweeps: true
+  portfolio_reward_sweeps: false
+  leaderboard: true
+
+data_expansions:
+  - configs/data/cn_csi300_daily_expansion.yaml
+
+single_asset_sweeps:
+  - configs/rl/cn_a_share_q_learning_sweep.yaml
+  - configs/rl/cn_csi300_daily_q_learning_sweep.yaml
+
+portfolio_reward_sweeps: []

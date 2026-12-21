@@ -1,0 +1,72 @@
+app:
+  mode: portfolio
+  market: cn
+  experiment_name: cn_csi300_daily_expanded_lgbm_20d_ppo_residual_025_checkpoint_candidates_40
+
+data:
+  provider: csv
+  universe: csi300
+  symbols: []
+  interval: 1d
+  start_date: 2018-01-01
+  end_date: 2026-08-20
+  dataset_path: data/processed/cn/csi300_daily_expanded.csv
+  qlib_data_dir: data/qlib/cn/csi300_daily_expanded
+
+workflow:
+  train_start: 2018-01-01
+  train_end: 2023-12-31
+  valid_start: 2024-01-01
+  valid_end: 2024-12-31
+  test_start: 2025-01-01
+  test_end: 2026-08-19
+  rebalance_frequency: 20
+  benchmark: 000300.SH
+
+features:
+  feature_set: alpha158
+
+env:
+  initial_cash: 1000000
+  window_size: 20
+  trading_cost_bps: 10
+
+market:
+  lot_size: 100
+  allow_short: false
+  buy_cost_bps: 8
+  sell_cost_bps: 8
+  sell_tax_bps: 10
+  t_plus_one: true
+  limit_up_bps: 1000
+  limit_down_bps: 1000
+  limit_tolerance_bps: 5
+  min_liquidity_amount: 10000000
+
+rl:
+  task_type: portfolio_allocation
+  algo: PPO
+  total_timesteps: 20000
+  learning_rate: 0.0003
+  seed: 42
+  candidate_count: 40
+  include_cash: true
+  policy: MlpPolicy
+  allocation_mode: equal_weight_residual
+  residual_scale: 0.25
+  cash_logit_bias: -4.0
+  validation_eval_freq: 5000
+
+reward:
+  return_weight: 1.0
+  turnover_penalty: 0.001
+  drawdown_penalty: 0.05
+  volatility_penalty: 0.02
+  constraint_penalty: 0.0005
+  cash_penalty: 0.0001
+  volatility_window: 20
+  clip_min: -0.1
+  clip_max: 0.1
+
+execution:
+  adapter: mock_vnpy

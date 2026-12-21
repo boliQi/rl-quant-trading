@@ -1,0 +1,45 @@
+base_config: configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_daily_expanded_lgbm_ppo_reward_sweep
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: turnover_003
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.003
+      drawdown_penalty: 0.05
+      volatility_penalty: 0.02
+      constraint_penalty: 0.0005
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1
+  - name: turnover_010
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.01
+      drawdown_penalty: 0.05
+      volatility_penalty: 0.02
+      constraint_penalty: 0.0005
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1
+  - name: risk_turnover
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.003
+      drawdown_penalty: 0.1
+      volatility_penalty: 0.05
+      constraint_penalty: 0.001
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1

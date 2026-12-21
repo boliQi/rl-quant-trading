@@ -1,0 +1,9 @@
+{
+  "cash": 1000000,
+  "holdings": {
+    "000001.SZ": 0,
+    "600519.SH": 0
+  },
+  "bought_today": [],
+  "prices": {}
+}

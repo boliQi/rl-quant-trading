@@ -1,0 +1,158 @@
+base_config: configs/portfolio/cn_csi300_daily_expanded_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_daily_expanded_candidate_walk_forward
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: candidates_10_valid_2021
+    group: candidates_10
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+      rl:
+        candidate_count: 10
+  - name: candidates_10_valid_2022
+    group: candidates_10
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+      rl:
+        candidate_count: 10
+  - name: candidates_10_valid_2023
+    group: candidates_10
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+      rl:
+        candidate_count: 10
+  - name: candidates_10_valid_2024
+    group: candidates_10
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+      rl:
+        candidate_count: 10
+
+  - name: candidates_20_valid_2021
+    group: candidates_20
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+      rl:
+        candidate_count: 20
+  - name: candidates_20_valid_2022
+    group: candidates_20
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+      rl:
+        candidate_count: 20
+  - name: candidates_20_valid_2023
+    group: candidates_20
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+      rl:
+        candidate_count: 20
+  - name: candidates_20_valid_2024
+    group: candidates_20
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+      rl:
+        candidate_count: 20
+
+  - name: candidates_40_valid_2021
+    group: candidates_40
+    fold: valid_2021
+    overrides:
+      workflow:
+        train_end: 2020-12-31
+        valid_start: 2021-01-01
+        valid_end: 2021-12-31
+        test_start: 2021-01-01
+        test_end: 2021-12-31
+      rl:
+        candidate_count: 40
+  - name: candidates_40_valid_2022
+    group: candidates_40
+    fold: valid_2022
+    overrides:
+      workflow:
+        train_end: 2021-12-31
+        valid_start: 2022-01-01
+        valid_end: 2022-12-31
+        test_start: 2022-01-01
+        test_end: 2022-12-31
+      rl:
+        candidate_count: 40
+  - name: candidates_40_valid_2023
+    group: candidates_40
+    fold: valid_2023
+    overrides:
+      workflow:
+        train_end: 2022-12-31
+        valid_start: 2023-01-01
+        valid_end: 2023-12-31
+        test_start: 2023-01-01
+        test_end: 2023-12-31
+      rl:
+        candidate_count: 40
+  - name: candidates_40_valid_2024
+    group: candidates_40
+    fold: valid_2024
+    overrides:
+      workflow:
+        train_end: 2023-12-31
+        valid_start: 2024-01-01
+        valid_end: 2024-12-31
+        test_start: 2024-01-01
+        test_end: 2024-12-31
+      rl:
+        candidate_count: 40

@@ -1,0 +1,56 @@
+base_config: configs/portfolio/cn_csi300_ppo.yaml
+output_dir: artifacts/portfolio/cn/cn_csi300_portfolio_ppo_reward_sweep
+continue_on_error: true
+
+score_weights:
+  valid.total_return: 1.0
+  valid.sharpe: 0.2
+  valid.max_drawdown: 0.5
+  valid.turnover: -0.001
+  valid.blocked_trade_count: -0.0005
+
+variants:
+  - name: return_only
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.0
+      drawdown_penalty: 0.0
+      volatility_penalty: 0.0
+      constraint_penalty: 0.0
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1
+  - name: balanced
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.001
+      drawdown_penalty: 0.05
+      volatility_penalty: 0.02
+      constraint_penalty: 0.0005
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1
+  - name: low_turnover
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.003
+      drawdown_penalty: 0.05
+      volatility_penalty: 0.02
+      constraint_penalty: 0.0005
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1
+  - name: risk_control
+    reward:
+      return_weight: 1.0
+      turnover_penalty: 0.001
+      drawdown_penalty: 0.1
+      volatility_penalty: 0.05
+      constraint_penalty: 0.001
+      cash_penalty: 0.0
+      volatility_window: 20
+      clip_min: -0.1
+      clip_max: 0.1

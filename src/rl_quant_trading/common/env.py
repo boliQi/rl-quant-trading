@@ -1,11 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 
-import gymnasium as gym
 import numpy as np
 import pandas as pd
-from gymnasium import spaces
+
+from rl_quant_trading.common.gym_compat import gym, spaces
 
 
 @dataclass(slots=True)
@@ -14,7 +14,7 @@ class TradingState:
     shares: int
 
 
-class TradingEnv(gym.Env[np.ndarray, int]):
+class TradingEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(
@@ -94,6 +94,8 @@ class TradingEnv(gym.Env[np.ndarray, int]):
     def _get_info(self) -> dict[str, float]:
         price = float(self.frame.loc[self._current_step, "Close"])
         return {
+            "step": float(self._current_step),
+            "price": price,
             "cash": float(self._state.cash),
             "shares": float(self._state.shares),
             "portfolio_value": float(self._portfolio_value(price)),

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 from rl_quant_trading.common.backtest import backtest_positions
 from rl_quant_trading.common.config import load_config
 from rl_quant_trading.common.data import load_dataset
+from rl_quant_trading.rule_based.backtesting_adapter import run_backtesting_py
 from rl_quant_trading.rule_based.strategies import build_signals
 
 
@@ -22,12 +23,19 @@ def run_from_config(config_path: str | Path) -> dict[str, Path]:
 
     frame = load_dataset(dataset_path)
     signals = build_signals(frame, config.strategy)
-    result = backtest_positions(
-        signals,
-        position_column="signal",
-        initial_cash=config.env.initial_cash,
-        trading_cost_bps=config.env.trading_cost_bps,
-    )
+    if config.strategy.backtest_engine == "backtesting_py":
+        result = run_backtesting_py(
+            signals,
+            initial_cash=config.env.initial_cash,
+            trading_cost_bps=config.env.trading_cost_bps,
+        )
+    else:
+        result = backtest_positions(
+            signals,
+            position_column="signal",
+            initial_cash=config.env.initial_cash,
+            trading_cost_bps=config.env.trading_cost_bps,
+        )
 
     output_dir = Path("artifacts/rule_based") / config.app.market / config.app.experiment_name
     output_dir.mkdir(parents=True, exist_ok=True)
