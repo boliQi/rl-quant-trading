@@ -18,7 +18,7 @@ npm --prefix studio-ui run build
 python -m rl_quant_trading.studio
 ```
 
-在 Windows 上，已配置环境的用户可以双击 `studio.cmd`，也可以运行 `.\scripts\install_studio_shortcut.ps1` 安装快捷方式。首次启动后在数据中心更新市场。名录、日线、笔记和个人仓位各自保存在本机，仓库不分发预装行情。
+在 Windows 上，已配置环境的用户可以双击 `studio.cmd`，也可以运行 `.\scripts\install_studio_shortcut.ps1` 安装快捷方式。装有 x64 .NET 10 SDK 时，安装脚本会一并构建独立的 WebView2 窗口。其他环境可以在浏览器中运行。首次启动后在数据中心更新市场。名录、日线、笔记和个人仓位各自保存在本机，仓库不分发预装行情。
 
 在「三地计划」核对当地开盘日、价格带、失效条件、行业上限和模拟资金占用。在「信息追踪」与「行业观察」查阅公告和外部证据，在「计划复盘」跟踪保存后的真实行情。综合分只表示同市场排序。历史证据薄弱时，软件会缩小模拟额度或只展示观察项。
 

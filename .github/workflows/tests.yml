@@ -45,3 +45,24 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm test
+
+  desktop-host:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the isolated Windows desktop window
+        shell: pwsh
+        run: |
+          $project = 'desktop/Zhiheng/Zhiheng.csproj'
+          dotnet restore $project --locked-mode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish $project -c Release --no-restore -o build/windows -warnaserror
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'build/windows/Zhiheng.exe')) { throw 'Missing Windows executable' }
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/install_studio_shortcut.ps1').Path, [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors -join [Environment]::NewLine) }

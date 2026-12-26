@@ -14,7 +14,9 @@ python -m rl_quant_trading.studio
 ```
 
 - Windows 用户可以双击根目录的 `studio.cmd`。它会查找项目的 `.venv`、常见的 `quant` Conda 环境或系统的 `pythonw`。也可运行 `.\scripts\install_studio_shortcut.ps1` 安装「知衡投研」快捷方式。自定义环境可加 `-Pythonw (Join-Path $env:CONDA_PREFIX 'pythonw.exe')`。项目搬家后需要重建快捷方式。
-- 桌面模式优先使用专用 Edge 应用窗口。没有 Edge 时会尝试默认浏览器。服务只监听本机 `127.0.0.1`，优先尝试端口 18761。未运行更新且页面停止通信约四分钟后服务会退出。再次启动可恢复数据。
+- 在本机装有 x64 .NET 10 SDK 和桌面运行时的情况下，快捷方式安装脚本按锁文件还原 [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4443.33)，将 Windows 独立窗口构建到 `build/windows`。需要可用的 WebView2 运行时。可用 `-SkipNativeBuild` 跳过编译，已有的可执行文件仍然有效。更新窗口代码时，先关闭独立窗口，再重新运行安装脚本。
+- 独立窗口使用工作区下的 [WebView2 用户数据目录](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder) `webview2`，不加载浏览器扩展。它只在内嵌页面中打开本机研究界面。点击外部来源链接会在系统浏览器中打开。再次启动同一工作区可唤回原窗口。CSV 和简报下载会询问保存位置，打印时可以选择保存为 PDF。
+- 没有安装独立窗口时，桌面模式会尝试专用 Edge 窗口或默认浏览器。页面配色、对比列表等显示偏好按窗口环境和端口分别存储，自选、持仓、研究快照与复盘使用工作区数据库。服务只监听本机 `127.0.0.1`，优先尝试端口 18761。关闭独立窗口后，如果没有更新任务和页面访问，约四分钟后服务会退出。再次启动可恢复数据。
 - 想手动选用浏览器时运行 `python -m rl_quant_trading.studio --serve`，打开终端打印的地址。用 Ctrl+C 退出服务。可用 `--data 路径` 单独指定工作区。
 - 公共仓库不分发市场数据库。首次使用时在「数据中心」对所需市场执行「日常更新」，先生成较小样本，再选「扩充日线」。构建完成后，日常打开软件无需启动 Node.js。更新前端代码后重新运行构建命令。
 

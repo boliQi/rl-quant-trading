@@ -15,7 +15,7 @@ npm --prefix studio-ui run build
 python -m rl_quant_trading.studio
 ```
 
-On Windows, use `studio.cmd` after building. A loopback server opens a dedicated Edge window. Use `python -m rl_quant_trading.studio --serve` to open the printed local address manually. The public repository contains no market database. Populate each market from the desktop or use `--refresh all`. Data access depends on provider availability. A full history expansion can take hours and resumes from local checkpoints. See the [guide](docs/studio.md) and [validation notes](docs/studio_validation.md).
+On Windows, use `studio.cmd` after building. Run `./scripts/install_studio_shortcut.ps1` to install a desktop shortcut. With the x64 .NET 10 SDK it also builds a WebView2 window, isolated from your personal browser profile. Without this optional host the loopback service opens a dedicated Edge window or the default browser. Use `python -m rl_quant_trading.studio --serve` to open the printed local address manually. The public repository contains no market database. Populate each market from the desktop or use `--refresh all`. Data access depends on provider availability. A full history expansion can take hours and resumes from local checkpoints. See the [guide](docs/studio.md) and [validation notes](docs/studio_validation.md).
 
 ![Zhiheng desktop comparison using synthetic data](docs/images/studio-comparison.png)
 

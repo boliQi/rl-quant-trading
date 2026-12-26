@@ -5,7 +5,8 @@
 [CmdletBinding()]
 param(
     [string]$Pythonw = "",
-    [string]$Destination = [Environment]::GetFolderPath('DesktopDirectory')
+    [string]$Destination = [Environment]::GetFolderPath('DesktopDirectory'),
+    [switch]$SkipNativeBuild
 )
 
 Set-StrictMode -Version Latest
@@ -119,6 +120,35 @@ try {
     $Writer.Dispose()
     $Output.Dispose()
 }
+
+# Build an isolated WebView2 window on x64 PCs with the optional .NET SDK.
+if (-not $SkipNativeBuild) {
+    $Project = Join-Path $Root 'desktop\Zhiheng\Zhiheng.csproj'
+    $NativeOutput = Join-Path $Root 'build\windows'
+    $NativeApp = Join-Path $NativeOutput 'Zhiheng.exe'
+    $Dotnet = Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    $CanBuild = $Dotnet -and [Environment]::Is64BitOperatingSystem -and
+        ((& $Dotnet.Source --list-sdks) -match '^10\.') -and
+        ((& $Dotnet.Source --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')
+    $Running = Get-Process -Name Zhiheng -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $NativeApp }
+    if ($Running) {
+        Write-Warning 'Close the running Zhiheng window and run this script again to rebuild it.'
+    } elseif ($CanBuild) {
+        & $Dotnet.Source restore $Project --locked-mode --nologo
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Unable to restore the WebView2 package. For the browser version use -SkipNativeBuild.'
+        }
+        & $Dotnet.Source publish $Project -c Release --no-restore --nologo --output $NativeOutput "-p:ApplicationIcon=$Icon"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $NativeApp -PathType Leaf)) {
+            throw 'Unable to build the desktop window. For the browser version use -SkipNativeBuild.'
+        }
+    } elseif (-not (Test-Path -LiteralPath $NativeApp)) {
+        Write-Output 'Using the browser window. The optional native host requires the x64 .NET 10 SDK.'
+    }
+}
+
 $Link.TargetPath = $Pythonw
 $Link.Arguments = '"' + $Entry + '"'
 $Link.WorkingDirectory = $Root

@@ -1,4 +1,4 @@
-"""Launch a native Edge app window, run a local server, or refresh from the CLI."""
+"""Launch a Windows desktop window, run a local server, or refresh from the CLI."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from .store import Store
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATA = ROOT / "data" / "studio"
 DEFAULT_DIST = ROOT / "studio-ui" / "dist"
+NATIVE_HOST = ROOT / "build" / "windows" / "Zhiheng.exe"
 
 
 def configure(root):
@@ -33,9 +34,24 @@ def configure(root):
     logging.basicConfig(level=logging.INFO, handlers=[log])
 
 
+def _launch(cmd):
+    return subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
 def window(url, root):
-    """A dedicated browser profile isolates local preferences and leaves existing tabs alone."""
+    """Use the local WebView2 host when installed. Its data never shares the Edge user profile."""
     if os.name == "nt":
+        if NATIVE_HOST.is_file():
+            try:
+                return _launch([str(NATIVE_HOST), url, str(root / "webview2")])
+            except OSError:
+                logging.warning("本机桌面窗口不可用，尝试浏览器窗口")
         for env in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
             folder = os.getenv(env)
             if not folder:
@@ -49,19 +65,37 @@ def window(url, root):
                     "--no-first-run",
                     "--no-default-browser-check",
                     "--disable-background-mode",
+                    "--disable-extensions",
                     "--disable-features=msEdgeSidebarV2",
                     "--window-size=1490,960",
                 ]
-                return subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                )
+                try:
+                    return _launch(cmd)
+                except OSError:
+                    logging.warning("专用浏览器窗口启动失败，尝试其他安装位置")
     if not webbrowser.open(url):
         raise OSError(f"请在本机浏览器打开 {url}")
     return None
+
+
+def _native_window_open(port: int) -> bool:
+    """A live WebView2 host owns this named event even when Chromium suspends its timers."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    api.OpenEventW.restype = wintypes.HANDLE
+    api.CloseHandle.argtypes = [wintypes.HANDLE]
+    api.CloseHandle.restype = wintypes.BOOL
+    # Only inspect whether the event exists. Do not wake or focus the window.
+    handle = api.OpenEventW(0x00100000, False, rf"Local\Zhiheng.Show.{port}")  # SYNCHRONIZE
+    if not handle:
+        return False
+    api.CloseHandle(handle)
+    return True
 
 
 def previous(root):
@@ -108,6 +142,9 @@ def serve(root: Path, dist: Path, *, desktop=True, port=0):
                 if service.jobs.status()["running"]:
                     service.last_active = time.monotonic()
                 elif time.monotonic() - service.last_active > 240:
+                    if _native_window_open(service.server_port):
+                        service.last_active = time.monotonic()
+                        continue
                     service.shutdown()
                     return
 

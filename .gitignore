@@ -22,6 +22,8 @@ __pycache__/
 *.pyd
 *.egg-info/
 node_modules/
+/desktop/**/obj/
+/desktop/**/bin/
 *.tsbuildinfo
 playwright-report/
 test-results/

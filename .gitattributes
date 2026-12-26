@@ -14,3 +14,5 @@
 *.svg text eol=lf
 *.html text eol=lf
 *.cmd text eol=crlf
+*.cs text eol=lf
+*.csproj text eol=lf
