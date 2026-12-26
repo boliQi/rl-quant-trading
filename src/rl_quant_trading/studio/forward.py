@@ -1,4 +1,4 @@
-"""Versioned first publications. Track the conditional paper allocation forward in time."""
+"""Review frozen first publications with separate tests for candidates and paper capital."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from collections import Counter
 from datetime import date, datetime, time
 from statistics import mean
 
-from .journal import review
+from .journal import observe, paper_result
 from .markets import HORIZONS, MARKETS, UTC, CALENDAR_YEARS
 from .ranking import rounded
 from .store import Store
+from .timing import STRESS
 
 MAX_EDITIONS = 260
 
@@ -48,6 +49,64 @@ def freeze(data, allocation):
     return batches
 
 
+def _candidate_period(items, due):
+    """A gap in any endpoint invalidates the whole comparison, even for out-of-band names."""
+    signals = [item["observation"] for item in items]
+    matched = [
+        s
+        for s in signals
+        if s["state"] == "complete"
+        and s.get("index") is not None
+        and s.get("return") is not None
+        and s.get("stressed") is not None
+    ]
+    ready = bool(due and signals and len(matched) == len(signals))
+
+    def average(key, conditional=False):
+        if not ready:
+            return None
+        return rounded(mean(v[key] if not conditional or v["inside"] else 0.0 for v in matched), 8)
+
+    return {
+        "total": len(items),
+        "watch": sum(1 for item in items if not item["shares"]),
+        "entered": sum(s.get("inside") is True for s in signals),
+        "missed": sum(s.get("inside") is False for s in signals),
+        "missing": len(signals) - len(matched) if due else 0,
+        "ready": ready,
+        "all": average("return"),
+        "allStressed": average("stressed"),
+        "index": average("index"),
+        "band": average("return", True),
+        "bandStressed": average("stressed", True),
+        "bandIndex": average("index", True),
+    }
+
+
+def _candidate_summary(rows):
+    """Equal weight within a period, then equal weight across non-overlapping mature cohorts."""
+    periods = [r["signals"] for r in rows]
+    sample = [r["signals"] for r in rows if r["independent"] and r["due"] and r["items"]]
+    gaps = sum(not p["ready"] for p in sample)
+    ready = bool(sample) and not gaps
+    return {
+        "total": sum(p["total"] for p in periods),
+        "watch": sum(p["watch"] for p in periods),
+        "entered": sum(p["entered"] for p in periods),
+        "missed": sum(p["missed"] for p in periods),
+        "matured": len(sample),
+        "comparable": len(sample) - gaps,
+        "gaps": gaps,
+        "sampleSize": sum(p["total"] for p in sample),
+        "inRange": sum(p["entered"] for p in sample),
+        "stressBps": round(STRESS * 10000),
+        **{
+            key: rounded(mean(p[key] for p in sample), 7) if ready else None
+            for key in ("all", "allStressed", "index", "band", "bandStressed", "bandIndex")
+        },
+    }
+
+
 def assess(record, prices, now):
     market = MARKETS[record["market"]]
     today = market.completed(now)
@@ -57,9 +116,11 @@ def assess(record, prices, now):
     states = Counter()
     impact = benchmark = capital = 0.0
     for plan in record["items"]:
-        part = review(
+        observation = observe(
             plan, record["created"], prices.get(plan["symbol"]), now, prices.get(market.benchmark)
         )
+        part = paper_result(plan, observation)
+        observation.pop("_unitGain", None)
         entries.append(
             {
                 "symbol": plan["symbol"],
@@ -69,6 +130,9 @@ def assess(record, prices, now):
                 "low": plan["levels"]["low"],
                 "high": plan["levels"]["high"],
                 "review": part,
+                "observation": observation,
+                "costBps": plan["costBps"],
+                "score": plan.get("score"),
             }
         )
         states[part["state"]] += 1
@@ -104,6 +168,7 @@ def assess(record, prices, now):
     return {
         **record,
         "items": entries,
+        "signals": _candidate_period(entries, due),
         "state": state,
         "label": label,
         "net": net,
@@ -123,18 +188,18 @@ def track(db: Store, market, horizon, now=None):
     if market not in MARKETS or horizon not in HORIZONS:
         raise ValueError("请选择有效市场和周期")
     now = now or datetime.now(UTC)
-    records = db.editions(market, horizon, MAX_EDITIONS)
-    required = {v["symbol"] for r in records for v in r["items"] if v["sizing"]["shares"] > 0}
-    prices = db.read_market(market, required | {MARKETS[market].benchmark}) if required else {}
-    rows = []
+    # Anchor the grid at the first-ever publication, even as the visible window rolls forward.
+    history = db.editions(market, horizon, -1)
     prior_end = ""
-    for r in records:
-        item = assess(r, prices, now)
-        # Fix the time grid by entry and scheduled expiry, never by trigger or outcome.
-        item["independent"] = item["entry"] > prior_end
-        if item["independent"]:
-            prior_end = item["expires"]
-        rows.append(item)
+    for batch in history:
+        batch["independent"] = batch["entry"] > prior_end
+        if batch["independent"]:
+            prior_end = batch["expires"]
+    records = history[-MAX_EDITIONS:]
+    del history
+    required = {v["symbol"] for r in records for v in r["items"]}
+    prices = db.read_market(market, required | {MARKETS[market].benchmark}) if required else {}
+    rows = [assess(r, prices, now) for r in records]
     matured = [v for v in rows if v["independent"] and v["due"]]
     matched = [v for v in matured if v["net"] is not None and v["index"] is not None]
     open_count = sum(v["funded"] for v in rows)
@@ -163,5 +228,6 @@ def track(db: Store, market, horizon, now=None):
         "cash": sum(v["state"] in ("cash", "missed") for v in matched),
         "mean": rounded(mean(v["net"] for v in matched), 7) if enough else None,
         "index": rounded(mean(v["index"] for v in matched), 7) if enough else None,
+        "signals": _candidate_summary(rows),
         "rows": list(reversed(rows)),
     }

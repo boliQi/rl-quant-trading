@@ -8,27 +8,22 @@ import numpy as np
 
 from .markets import MARKETS, date_id, iso
 from .ranking import rounded
+from .timing import STRESS
 
 
-def review(
+def observe(
     plan: dict,
     created: str,
     prices: np.ndarray | None,
     now: datetime,
     index: np.ndarray | None = None,
 ) -> dict:
-    """Mechanical open-band test, distinct from the decision to act after reading reports.
-
-    A warning at the invalidation threshold is an alert, not a simulated stop fill.
-    Marks use the first valid open for entry and the planned final close for review.
-    """
+    """Trace a frozen candidate from the scheduled open without assuming any funded trade."""
     market = MARKETS[plan["market"]]
     today = market.completed(now)
     opened = datetime.fromisoformat(plan["opening"])
     if datetime.fromisoformat(created) >= opened:
         return {"state": "late", "label": "窗口后保存，仅留档"}
-    if plan.get("blockers") or not plan["sizing"]["shares"]:
-        return {"state": "watch", "label": "观察记录"}
     if now < opened:
         return {"state": "pending", "label": "等待开盘"}
     if today < opened.date():
@@ -39,46 +34,88 @@ def review(
     if prices is None or not len(prices) or prices[-1, 0] < start:
         return {"state": "missing", "label": "待更新行情"}
     original = prices[prices[:, 0] == date_id(date.fromisoformat(plan["asOf"]))]
-    if not len(original) or abs(original[0, 4] / plan["price"] - 1) > 0.003:
+    if (
+        not len(original)
+        or not np.isfinite(original[0, 4])
+        or not plan["price"]
+        or abs(original[0, 4] / plan["price"] - 1) > 0.003
+    ):
         return {"state": "adjusted", "label": "价格口径变化，待复核"}
     path = prices[(prices[:, 0] >= start) & (prices[:, 0] <= limit)]
     if not len(path) or path[0, 0] != start:
         return {"state": "missing", "label": "未取得首日开盘"}
     entry = float(path[0, 1])
     levels = plan["levels"]
-    if not levels["low"] <= entry <= levels["high"]:
-        return {"state": "missed", "label": "开盘未进区间", "opening": rounded(entry, 4)}
-    shares = plan["sizing"]["shares"]
+    inside = bool(levels["low"] <= entry <= levels["high"])
+    closes = path[:, [4, 6]]
+    if not np.isfinite(entry) or entry <= 0 or not np.all(np.isfinite(closes) & (closes > 0)):
+        return {"state": "missing", "label": "价格无效，待核对"}
     ratio = path[0, 6] / path[0, 4]
     marks = path[:, 6] / ratio
     costs = plan["costBps"] / 10000
     net = marks / entry * (1 - costs) - 1
-    gains = (marks * (1 - costs) - entry) * shares
+    unit_gain = float(marks[-1] * (1 - costs) - entry)
     issues = np.flatnonzero(marks <= levels["invalid"])
     targets = np.flatnonzero(marks >= levels["review"])
     last = int(path[-1, 0])
     complete = last == end
     state = "complete" if complete else "active" if last == limit else "stale"
-    label = {"complete": "到期复盘", "active": "模拟跟踪", "stale": "缺少近期价格"}[state]
+    label = {"complete": "到期复盘", "active": "观察中", "stale": "缺少近期价格"}[state]
     benchmark = None
     if index is not None:
         base = index[(index[:, 0] >= start) & (index[:, 0] <= last)]
-        if len(base) and base[0, 0] == start and base[-1, 0] == last:
-            benchmark = rounded(base[-1, 4] / base[0, 1] - 1)
+        if (
+            len(base)
+            and base[0, 0] == start
+            and base[-1, 0] == last
+            and base[0, 1] > 0
+            and base[-1, 4] > 0
+        ):
+            benchmark = rounded(base[-1, 4] / base[0, 1] - 1, 8)
     return {
         "state": state,
         "label": label,
         "opening": rounded(entry, 4),
         "last": iso(last),
-        "return": rounded(net[-1]),
+        "return": rounded(net[-1], 8),
+        "inside": inside,
+        "stressed": rounded(marks[-1] / entry * (1 - costs - STRESS) - 1, 8),
         "index": benchmark,
-        "gain": rounded(gains[-1], 2),
+        "_unitGain": unit_gain,
         "invalidOn": iso(path[issues[0], 0]) if issues.size else None,
         "reviewOn": iso(path[targets[0], 0]) if targets.size else None,
         "worst": rounded(net.min()),
         "best": rounded(net.max()),
         "sessions": len(path),
     }
+
+
+def paper_result(plan: dict, observation: dict) -> dict:
+    """Only funded plans meeting the original conditions can contribute to paper capital."""
+    if observation["state"] == "late":
+        return observation
+    if plan.get("blockers") or not plan["sizing"]["shares"]:
+        return {"state": "watch", "label": "观察记录"}
+    if observation.get("inside") is False:
+        return {"state": "missed", "label": "开盘未进区间", "opening": observation["opening"]}
+    if "_unitGain" not in observation:
+        return observation
+    result = {k: v for k, v in observation.items() if k not in ("_unitGain", "stressed", "inside")}
+    if result["state"] == "active":
+        result["label"] = "模拟跟踪"
+    result["gain"] = rounded(observation["_unitGain"] * plan["sizing"]["shares"], 2)
+    return result
+
+
+def review(
+    plan: dict,
+    created: str,
+    prices: np.ndarray | None,
+    now: datetime,
+    index: np.ndarray | None = None,
+) -> dict:
+    """Mechanical paper test. Threshold crossings never assume a fill at that price."""
+    return paper_result(plan, observe(plan, created, prices, now, index))
 
 
 def follow_up(

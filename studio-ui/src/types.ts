@@ -104,7 +104,20 @@ export interface Portfolio {
     maxPair?: Pair | null
   }
 }
+export interface CandidateResults {
+  total: number
+  watch: number
+  entered: number
+  missed: number
+  all: Num
+  allStressed: Num
+  index: Num
+  band: Num
+  bandStressed: Num
+  bandIndex: Num
+}
 export interface Edition {
+  signals: CandidateResults & { missing: number; ready: boolean }
   market: Market
   day: string
   horizon: number
@@ -138,9 +151,20 @@ export interface Edition {
     low: number
     high: number
     review: Saved['review']
+    score: Num
+    costBps: number
+    observation: Saved['review'] & { inside?: boolean; stressed?: number }
   }[]
 }
 export interface Forward {
+  signals: CandidateResults & {
+    matured: number
+    comparable: number
+    gaps: number
+    sampleSize: number
+    inRange: number
+    stressBps: number
+  }
   market: Market
   horizon: number
   currency: string

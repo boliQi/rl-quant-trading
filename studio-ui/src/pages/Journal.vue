@@ -20,7 +20,7 @@ import { csv } from '../data'
 import PlanDetail from '../components/PlanDetail.vue'
 import FollowUp from '../components/FollowUp.vue'
 import ForwardPanel from '../components/ForwardPanel.vue'
-const system = ref(false)
+const view = ref<'personal' | 'system' | 'candidates'>('personal')
 const filter = ref<Market | 'all'>('all')
 const current = ref('tracking')
 const editing = ref<number>(),
@@ -140,12 +140,27 @@ function download() {
 <template>
   <div class="between wrap">
     <div class="segment">
-      <button :class="{ on: !system }" @click="system = false">我保存的计划</button>
-      <button :class="{ on: system }" @click="system = true">系统首版跟踪</button>
+      <button
+        :class="{ on: view === 'personal' }"
+        :aria-pressed="view === 'personal'"
+        @click="view = 'personal'"
+      >
+        我保存的计划
+      </button>
+      <button :class="{ on: view === 'system' }" :aria-pressed="view === 'system'" @click="view = 'system'">
+        系统首版跟踪
+      </button>
+      <button
+        :class="{ on: view === 'candidates' }"
+        :aria-pressed="view === 'candidates'"
+        @click="view = 'candidates'"
+      >
+        候选检验
+      </button>
     </div>
     <small>以收盘后取得的实际报价复核</small>
   </div>
-  <ForwardPanel v-if="system" />
+  <ForwardPanel v-if="view !== 'personal'" :candidates="view === 'candidates'" />
   <template v-else>
     <div class="between wrap">
       <div class="segment">

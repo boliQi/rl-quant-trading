@@ -8,6 +8,8 @@ import { horizon, market, openStock } from '../state'
 import MarketToggle from './MarketToggle.vue'
 import PeriodToggle from './PeriodToggle.vue'
 import Pager from './Pager.vue'
+import CandidateReview from './CandidateReview.vue'
+defineProps<{ candidates: boolean }>()
 const { value: result, error, loading, retry } = resource((m, abort) => api.forward(m, horizon.value, abort))
 const opened = ref<number>(),
   onlyGrid = ref(false)
@@ -83,6 +85,7 @@ function save() {
     {{ error }}
     <button class="btn" @click="retry">重试</button>
   </div>
+  <CandidateReview v-else-if="result && candidates" :result="result" />
   <template v-else-if="result">
     <section class="card card-pad">
       <header class="between wrap">

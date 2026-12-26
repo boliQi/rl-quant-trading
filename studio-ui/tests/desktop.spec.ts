@@ -450,3 +450,94 @@ test('opening checklist uses exchange time, includes related events and preserve
   await panel.getByText('查看信息追踪').click()
   await expect(page.locator('.events-grid')).toBeVisible()
 })
+
+test('first-publication candidate checks include zero-share stocks without paper trades', async ({
+  page,
+}) => {
+  await nav(page, '计划复盘')
+  await page.getByText('候选检验', { exact: true }).click()
+  await page.locator('.period button').first().click()
+  const check = page.locator('.candidate-check')
+  await expect(check).toContainText('5 个交易日')
+  await expect(check).toContainText('不计入资金损益')
+  await expect(check).toContainText('下一批在')
+  await expect(page.locator('.signals tbody tr').first()).toContainText('等待开盘')
+  await page.getByText('如何比较两组结果').click()
+  await expect(check).toContainText('20 个基点')
+  await page.getByLabel('仅看不重叠批次').check()
+  await page.getByLabel('筛选候选记录').selectOption('missing')
+  await expect(page.locator('.signals')).toContainText('当前筛选条件下没有记录')
+  await expect(page.getByText('导出候选明细')).toBeDisabled()
+  await page.getByLabel('筛选候选记录').selectOption('all')
+  const download = page.waitForEvent('download')
+  await page.getByText('导出候选明细').click()
+  const file = await download
+  const value = await readFile(await file.path(), 'utf-8')
+  expect(value).toContain('原模拟股数')
+  expect(value).toContain('加压回报')
+  expect(value).toContain('等待开盘')
+  expect(value.trim().split('\r\n').length).toBe((await page.locator('.signals tbody tr').count()) + 1)
+  await page.locator('[aria-label="市场"] button').nth(1).click()
+  await expect(check).toContainText('恒生指数')
+  await page.locator('.period button').last().click()
+  await expect(check).toContainText('63 个交易日')
+  await page.getByText('系统首版跟踪').click()
+  await expect(page.locator('.editions')).toContainText('HKD')
+})
+
+test('mature signal comparisons show matched exposure, missing data suppresses averages', async ({
+  page,
+}) => {
+  let gap = false
+  await page.route('**/api/forward?*', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const v = data.rows[0].items[0]
+    v.shares = 0
+    v.observation = {
+      state: 'complete',
+      label: '到期复盘',
+      return: 0.043,
+      index: gap ? null : 0.032,
+      stressed: 0.0409,
+      inside: false,
+      last: '2026-12-24',
+      opening: 20,
+    }
+    data.rows[0].items = [v]
+    data.rows[0].due = true
+    data.signals = {
+      ...data.signals,
+      total: 1,
+      watch: 1,
+      entered: 0,
+      missed: 1,
+      matured: 1,
+      comparable: gap ? 0 : 1,
+      gaps: gap ? 1 : 0,
+      sampleSize: 1,
+      inRange: 0,
+      all: 0.043,
+      allStressed: 0.0409,
+      index: 0.032,
+      band: 0,
+      bandIndex: 0,
+      bandStressed: 0,
+    }
+    await route.fulfill({ response, json: data })
+  })
+  await nav(page, '计划复盘')
+  await page.getByText('候选检验', { exact: true }).click()
+  await expect(page.locator('.comparisons tbody tr')).toHaveCount(2)
+  await expect(page.locator('.comparisons tbody tr').first()).toContainText('+1.10%')
+  await expect(page.locator('.comparisons tbody tr').last()).toContainText('0.00%')
+  await page.getByLabel('筛选候选记录').selectOption('watch')
+  await expect(page.locator('.signals tbody')).toContainText('零股观察')
+  await expect(page.locator('.signals tbody')).toContainText('区间外')
+  gap = true
+  await page.locator('[aria-label="市场"] button').last().click()
+  await expect(page.locator('.candidate-check .caution')).toContainText('平均回报已暂停')
+  await expect(page.locator('.comparisons')).toHaveCount(0)
+  await page.getByLabel('筛选候选记录').selectOption('missing')
+  await expect(page.locator('.signals tbody')).toContainText('指数待补')
+})
