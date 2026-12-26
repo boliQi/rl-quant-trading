@@ -19,6 +19,7 @@ DAY_LIMIT = 45
 LOOKBACK = 7
 PAGE_SIZE = 100
 LABEL = "东方财富 · 市场公告索引"
+ANNOUNCEMENT_TYPE = {"cn": "A", "hk": "H", "us": "U"}
 
 
 def parse(item, m, lookup, now):
@@ -30,7 +31,7 @@ def parse(item, m, lookup, now):
         return
     if when > now or when < now - timedelta(days=LOOKBACK + 1):
         return
-    kind = "A" if m == "cn" else "U"
+    kind = ANNOUNCEMENT_TYPE[m]
     title = item.get("title_ch") or item.get("title", "")
     category = " ".join(str(v.get("column_name", "")) for v in item.get("columns") or [])
     if m == "us" and re.search(r"Options|Contract Adjustment", category, re.I):
@@ -53,7 +54,7 @@ def get_day(client: Client, m, lookup, now, day):
     items = []
     for i in range(1, DAY_LIMIT + 1):
         params = {
-            "ann_type": "A" if m == "cn" else "U",
+            "ann_type": ANNOUNCEMENT_TYPE[m],
             "sr": -1,
             "page_size": PAGE_SIZE,
             "page_index": i,
@@ -84,9 +85,9 @@ def get_day(client: Client, m, lookup, now, day):
 
 
 def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=False):
-    if m not in {"cn", "us"}:
-        raise ValueError("该市场使用交易所披露渠道")
-    lookup = {(s.split(".")[0] if m == "cn" else s): s for s in rows}
+    if m not in ANNOUNCEMENT_TYPE:
+        raise ValueError("未知市场")
+    lookup = {(s.split(".")[0] if m in {"cn", "hk"} else s): s for s in rows}
     today = now.astimezone(SHANGHAI).date()
     events = defaultdict(list)
     fetched = []

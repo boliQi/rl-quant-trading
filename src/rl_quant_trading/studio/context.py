@@ -12,7 +12,7 @@ import re
 
 from . import agenda, events, industry, macro, publications
 from .markets import Market, stamp
-from .net import Cancelled, Client, FeedError
+from .net import Cancelled, Client, FeedError, restricted_hkex
 from .ranking import issuer
 from .store import Store
 
@@ -36,6 +36,51 @@ COMMON_WORDS = frozenset(
 GENERIC_TICKERS = frozenset(
     "ALL NOW FOR ARE CEO ONE NET ANY CAN YOU HAS BIG NEW TOP SEE LOW KEY ON IT GAS".split()
 )
+
+
+# Search results can be a quote widget, an option page or a different security
+# using the same ticker. Keep issuer news about digital assets and foreign
+# listings only when there is independent evidence for the US company.
+QUOTE_PAGE = re.compile(
+    r"\b(?:interactive stock chart|stock historical prices? & data|options? chain|"
+    r"stock quote[s]?,? history|price chart\s*[-|]|stock forecasts?\s*[-|]\s*Yahoo|"
+    r"market cap\s*[-–—]\s*[a-z0-9.]+:[a-z]|[a-z]{1,6}\d{6}[cp]\d{8}\b)",
+    re.I,
+)
+DIGITAL_ASSET = re.compile(
+    r"\b(?:cryptos?|cryptocurrenc(?:y|ies)|bitcoin|litecoin|dogecoin|ethereum|altcoins?|"
+    r"tokens?|tokenized|blockchain|stablecoins?|forex)\b",
+    re.I,
+)
+US_VENUES = frozenset(
+    "NYSE NASDAQ NASDAQGS NASDAQCM NASDAQGM NYSEARCA NYSEAMERICAN AMEX BATS".split()
+)
+
+
+def _ticker_conflict(title: str, ticker: str, english: str) -> bool:
+    """An exchange prefix or currency pair can disambiguate an otherwise valid bare ticker."""
+    code = re.escape(ticker)
+    venues = {
+        v.upper()
+        for v in re.findall(rf"(?<![\w-])([A-Z][A-Z0-9.-]{{1,9}}):\s*{code}(?![A-Za-z0-9])", title)
+    }
+    if venues & US_VENUES:
+        return False
+    currency = r"(?:USD[TC]?|EUR|GBP|AUD|CAD|JPY|CNY|HKD|CHF|BTC|ETH)"
+    pair = re.search(rf"\b{code}\s*[-/]\s*{currency}\b|\b{currency}\s*[-/]\s*{code}\b", title, re.I)
+    if not (venues or pair or DIGITAL_ASSET.search(title)):
+        return False
+    # A ticker alone can also be the first word of the issuer name.
+    words = re.findall(r"[A-Za-z0-9]+", english or "")
+    if words and words[0].lower() == "the":
+        words = words[1:]
+    if not words:
+        return True
+    if len(words) >= 2:
+        name = r"[\W_]+".join(map(re.escape, words[:2]))
+        if re.search(rf"(?<![a-z0-9]){name}(?![a-z0-9])", title, re.I):
+            return False
+    return words[0].casefold() == ticker.casefold() or not _mentions_name(title, english)
 
 
 def _mentions_name(title, english):
@@ -82,6 +127,8 @@ def mentions(title: str, market: str, row: dict) -> bool:
         )
     english = row.get("english") or ""
     if market == "us":
+        if QUOTE_PAGE.search(title) or _ticker_conflict(title, row["symbol"], english):
+            return False
         if _mentions_name(title, english):
             return True
         code = re.escape(row["symbol"])
@@ -160,6 +207,8 @@ def environment(
         tasks.append(
             ("exchange", "港交所 · 披露易", "https://www.hkexnews.hk/index_c.htm", events.hkex)
         )
+
+    tasks = [task for task in tasks if not restricted_hkex(task[2])]
 
     def one(task):
         kind, label, url, method = task
@@ -518,7 +567,7 @@ def company_context(
         merged = _merge_filings(official + filings.get(code, []), rows[code]["name"])
         states = {table[code]["state"] for table in (mirror, direct) if code in table}
         news_states = {table[code]["state"] for table in searched.values() if code in table}
-        official_match = bool(m == "hk" and official)
+        official_match = m == "hk" and any(v["source"] == "港交所 · 披露易" for v in official)
         combined[code] = {
             "items": [events.classify(v) for v in events.dedup([*merged, *feeds[code]], limit=26)],
             "filingsChecked": bool(official_match or states.intersection(USABLE_STATES)),

@@ -27,6 +27,11 @@ FINANCE_LINKS = {
 
 def _fetch(db, client, m, now, key, period, getter, *, offline, required=False, fraction=0.7):
     old = db.get(key, m) or {}
+    if m == "hk" and old and key in ("profiles", "reports", "quotes"):
+        # Upgrade old caches on a normal online update, without breaking offline reads.
+        field = {"profiles": "currency", "reports": "periodType", "quotes": "securityClass"}[key]
+        if not any(field in record for record in old.values()):
+            period = 0
     updated = db.updated(key, m)
     if old and (offline or recent(updated, now, hours=period)):
         return old, "cached"
@@ -80,7 +85,7 @@ def _supply(db, client, market, now, offline):
     client.report(m, "directory", 0, 1)
 
     def listings():
-        company_profiles = profile.result()[0] if m == "us" and profile else None
+        company_profiles = profile.result()[0] if profile else None
         data, logs = directory(client, market, day, company_profiles)
         return {"instruments": data, "logs": logs, "day": str(day)}
 
@@ -132,9 +137,21 @@ def _supply(db, client, market, now, offline):
         previous_matches = sum(q["date"] == str(day) and q["amount"] > 0 for q in old.values())
         threshold = int(len(items) * (0.42 if m == "hk" else 0.65))
 
+        def count_closes(data):
+            return sum(
+                q["date"] == str(day)
+                and q["amount"] > 0
+                and code in items
+                and (
+                    not items[code].get("profileOnly")
+                    or (q.get("currency") == "HKD" and q.get("securityClass") == "GP")
+                )
+                for code, q in data.items()
+            )
+
         def today():
             data = quotes(client, market, list(items), day)
-            matched = sum(q["date"] == str(day) and q["amount"] > 0 for q in data.values())
+            matched = count_closes(data)
             if matched < max(threshold, previous_matches * 0.9):
                 raise FeedError(f"{day} 收盘报价不完整")
             return data
@@ -152,7 +169,7 @@ def _supply(db, client, market, now, offline):
             required=True,
             fraction=0.7,
         )
-        matched = sum(q["date"] == str(day) and q["amount"] > 0 for q in prices.values())
+        matched = count_closes(prices)
         if matched < max(10, threshold):
             raise FeedError(f"{market.name} {day} 收盘报价不完整，当前研究保留原日期")
         client.report(m, "reports", 0, 1)

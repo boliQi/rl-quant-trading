@@ -328,10 +328,22 @@ const facts = computed(() => {
               <CircleHelp />
               <div v-if="report?.period">
                 报告期末 {{ report.period }}，{{
-                  report.published ? '披露于 ' + report.published : '披露日期未确认'
+                  report.published ? '披露于 ' + report.published : '指标来源未提供披露日期'
                 }}，采集于 {{ dt(report.observed, true) }}。市值以 {{ data.currency }} 计，财务数据{{
                   report.ccy ? '以 ' + report.ccy + ' 计' : '币种待核对，不能直接与市值相除'
                 }}。不同累计口径的 ROE 不宜直接比较。
+                <p v-if="report.resultsNotice">
+                  <a
+                    class="link"
+                    :href="safeLink(report.resultsNotice.url)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ report.resultsNotice.day }} 业绩公告 · {{ report.resultsNotice.title }}
+                    <ArrowUpRight />
+                  </a>
+                  公告由{{ report.resultsNotice.source }}提供。请核对原文，指标可能经过后续修订。
+                </p>
               </div>
               <div v-else>财报覆盖不足，基本面缺值不代表公司经营情况为零。</div>
             </div>

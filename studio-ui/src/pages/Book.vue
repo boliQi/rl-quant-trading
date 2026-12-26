@@ -16,12 +16,14 @@ import { go, home, openStock, saved, savedPlan, horizon } from '../state'
 import { dt, horizonName, labels, markets, num, pct, price, shortDate } from '../format'
 import ExistingPositions from '../components/ExistingPositions.vue'
 import OpeningCheck from '../components/OpeningCheck.vue'
+import ReadingList from '../components/ReadingList.vue'
 import { csv } from '../data'
 import type { Horizon, Market, MarketData, Plan, Portfolio } from '../types'
 
 const data = computed(() => home.value!)
 const shock = ref(5)
 const advanced = ref(false)
+const reading = ref(false)
 const positionsOpen = ref(false)
 const held = computed(() => books.value.flatMap((d) => d.holdings.items))
 const warnings = computed(() =>
@@ -164,16 +166,23 @@ const printPage = () => window.print()
 </script>
 
 <template>
-  <div class="book-page stack">
-    <header class="between wrap book-top">
-      <div>
+  <div class="book-page stack" :class="{ reading }">
+    <header class="between wrap book-top" :class="{ 'no-print': reading }">
+      <div class="segment no-print" v-if="books.length" role="group" aria-label="计划视图">
+        <button :class="{ on: !reading }" :aria-pressed="!reading" @click="reading = false">资金计划</button>
+        <button :class="{ on: reading }" :aria-pressed="reading" @click="reading = true">核查依据</button>
+      </div>
+      <div v-if="reading" class="reading-caption">
+        按计划并排核对财务、公告、新闻与行业线索。点击标题查看原文。
+      </div>
+      <div v-else class="print-only">
         <h2 class="title-icon">
           <ChartPie />
           双周期资金安排
         </h2>
         <p>按下次开盘条件均满足测算，三地预算分别计价。预算包含手动登记的已有仓位。</p>
       </div>
-      <div class="rows wrap no-print">
+      <div v-if="!reading" class="rows wrap no-print">
         <button
           class="btn"
           v-if="books.length"
@@ -205,177 +214,181 @@ const printPage = () => window.print()
       <button class="btn" @click="go('sources')">前往数据中心</button>
     </section>
     <template v-else>
-      <ExistingPositions v-if="positionsOpen" :books="books" class="no-print" />
-      <div class="hint caution" v-if="warnings.length">
-        <TriangleAlert />
-        <div class="grow">
-          <p v-for="w in warnings" :key="w">{{ w }}</p>
+      <template v-if="!reading">
+        <ExistingPositions v-if="positionsOpen" :books="books" class="no-print" />
+        <div class="hint caution" v-if="warnings.length">
+          <TriangleAlert />
+          <div class="grow">
+            <p v-for="w in warnings" :key="w">{{ w }}</p>
+          </div>
+          <button class="link no-print" @click="positionsOpen = true">核对仓位</button>
         </div>
-        <button class="link no-print" @click="positionsOpen = true">核对仓位</button>
-      </div>
-      <section class="book-cards">
-        <template v-for="m in markets" :key="m">
-          <article
-            v-if="data.markets[m].portfolio"
-            v-for="d in [data.markets[m]]"
-            :key="d.market"
-            class="card allocation-card"
-            :class="{ current: scope === m }"
-          >
-            <button class="between card-label" @click="select(m)" :aria-pressed="scope === m">
-              <h3>
-                {{ labels[m] }}
-                <small>{{ d.currency }}</small>
-              </h3>
-              <span :class="['pill', d.stale ? 'caution' : '']">
-                {{ d.stale ? '行情滞后' : shortDate(d.asOf) + ' 收盘' }}
-                <ArrowUpRight />
-              </span>
+        <section class="book-cards" aria-label="双周期资金安排">
+          <template v-for="m in markets" :key="m">
+            <article
+              v-if="data.markets[m].portfolio"
+              v-for="d in [data.markets[m]]"
+              :key="d.market"
+              class="card allocation-card"
+              :class="{ current: scope === m }"
+            >
+              <button class="between card-label" @click="select(m)" :aria-pressed="scope === m">
+                <h3>
+                  {{ labels[m] }}
+                  <small>{{ d.currency }}</small>
+                </h3>
+                <span :class="['pill', d.stale ? 'caution' : '']">
+                  {{ d.stale ? '行情滞后' : shortDate(d.asOf) + ' 收盘' }}
+                  <ArrowUpRight />
+                </span>
+              </button>
+              <div class="between figures">
+                <div>
+                  <small>{{ d.holdings.items.length ? '已知市值与模拟占用' : '模拟占用' }}</small>
+                  <strong>{{ num(d.portfolio.cost, 0) }}</strong>
+                </div>
+                <div>
+                  <small>保留现金</small>
+                  <b>{{ num(d.portfolio.cash, 0) }}</b>
+                </div>
+              </div>
+              <div class="bar">
+                <div
+                  class="existing"
+                  v-if="d.holdings.value"
+                  :style="{
+                    width: Math.min(100, (100 * d.holdings.value) / (d.portfolio.budget || 1)) + '%',
+                  }"
+                ></div>
+                <div class="quick" :style="{ width: portion(d, '5') * 100 + '%' }"></div>
+                <div class="patient" :style="{ width: portion(d, '63') * 100 + '%' }"></div>
+              </div>
+              <div class="between legend">
+                <span>
+                  <i class="quick" />
+                  短期 {{ pct(portion(d, '5'), 1, false, false) }}
+                </span>
+                <span>
+                  <i class="patient" />
+                  长期 {{ pct(portion(d, '63'), 1, false, false) }}
+                </span>
+                <small>{{ d.portfolio.count }} 只模拟</small>
+              </div>
+              <div v-if="d.holdings.items.length" class="between cap-line">
+                <small>
+                  <i class="existing" />
+                  已有 · {{ d.holdings.items.length }} 只
+                </small>
+                <span>
+                  {{ d.holdings.missing ? '估值不全' : num(d.holdings.value, 0) }} · 风险预留
+                  {{ num(d.holdings.risk, 0) }}
+                </span>
+              </div>
+              <div class="between cap-line">
+                <small>{{ d.holdings.items.length ? '已用风险 / 总额度' : '至失效线 / 风险额度' }}</small>
+                <span>{{ num(d.portfolio.loss, 0) }} / {{ num(d.portfolio.cap, 0) }}</span>
+              </div>
+            </article>
+            <button class="card empty" v-else @click="go('sources', m)">
+              {{ labels[m] }} · 待更新
+              <ArrowUpRight />
             </button>
-            <div class="between figures">
-              <div>
-                <small>{{ d.holdings.items.length ? '已知市值与模拟占用' : '模拟占用' }}</small>
-                <strong>{{ num(d.portfolio.cost, 0) }}</strong>
-              </div>
-              <div>
-                <small>保留现金</small>
-                <b>{{ num(d.portfolio.cash, 0) }}</b>
-              </div>
-            </div>
-            <div class="bar">
-              <div
-                class="existing"
-                v-if="d.holdings.value"
-                :style="{ width: Math.min(100, (100 * d.holdings.value) / (d.portfolio.budget || 1)) + '%' }"
-              ></div>
-              <div class="quick" :style="{ width: portion(d, '5') * 100 + '%' }"></div>
-              <div class="patient" :style="{ width: portion(d, '63') * 100 + '%' }"></div>
-            </div>
-            <div class="between legend">
-              <span>
-                <i class="quick" />
-                短期 {{ pct(portion(d, '5'), 1, false, false) }}
-              </span>
-              <span>
-                <i class="patient" />
-                长期 {{ pct(portion(d, '63'), 1, false, false) }}
-              </span>
-              <small>{{ d.portfolio.count }} 只模拟</small>
-            </div>
-            <div v-if="d.holdings.items.length" class="between cap-line">
-              <small>
-                <i class="existing" />
-                已有 · {{ d.holdings.items.length }} 只
-              </small>
-              <span>
-                {{ d.holdings.missing ? '估值不全' : num(d.holdings.value, 0) }} · 风险预留
-                {{ num(d.holdings.risk, 0) }}
+          </template>
+        </section>
+        <OpeningCheck class="no-print" :books="books" />
+        <section class="card stress">
+          <div class="between wrap stress-head">
+            <header class="rows">
+              <b>若已有和模拟仓位同时下跌</b>
+              <select aria-label="同时下跌幅度" v-model.number="shock">
+                <option v-for="v in [3, 5, 10, 15, 20]" :key="v" :value="v">{{ v }}%</option>
+              </select>
+            </header>
+            <div class="rows wrap risk-estimates">
+              <span v-for="d in books" :key="d.market">
+                {{ d.currency }}
+                <b>{{ num(forecast(d.portfolio), 0) }}</b>
               </span>
             </div>
-            <div class="between cap-line">
-              <small>{{ d.holdings.items.length ? '已用风险 / 总额度' : '至失效线 / 风险额度' }}</small>
-              <span>{{ num(d.portfolio.loss, 0) }} / {{ num(d.portfolio.cap, 0) }}</span>
-            </div>
-          </article>
-          <button class="card empty" v-else @click="go('sources', m)">
-            {{ labels[m] }} · 待更新
-            <ArrowUpRight />
-          </button>
-        </template>
-      </section>
-      <OpeningCheck class="no-print" :books="books" />
-      <section class="card stress">
-        <div class="between wrap stress-head">
-          <header class="rows">
-            <b>若已有和模拟仓位同时下跌</b>
-            <select aria-label="同时下跌幅度" v-model.number="shock">
-              <option v-for="v in [3, 5, 10, 15, 20]" :key="v" :value="v">{{ v }}%</option>
-            </select>
-          </header>
-          <div class="rows wrap risk-estimates">
-            <span v-for="d in books" :key="d.market">
-              {{ d.currency }}
-              <b>{{ num(forecast(d.portfolio), 0) }}</b>
-            </span>
+            <button class="link no-print" @click="advanced = !advanced" :aria-expanded="advanced">
+              {{ advanced ? '收起' : '风险明细' }}
+              <ChevronDown :class="{ rotate: advanced }" />
+            </button>
           </div>
-          <button class="link no-print" @click="advanced = !advanced" :aria-expanded="advanced">
-            {{ advanced ? '收起' : '风险明细' }}
-            <ChevronDown :class="{ rotate: advanced }" />
-          </button>
+          <template v-if="advanced">
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>市场</th>
+                    <th>最大行业</th>
+                    <th>行业占预算</th>
+                    <th>组合年化波动</th>
+                    <th>基准 β</th>
+                    <th>最差单日</th>
+                    <th>共同样本</th>
+                    <th>联动较强</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="d in books" :key="d.market">
+                    <td>{{ d.name }}</td>
+                    <td>{{ d.portfolio.sectors[0]?.name || '—' }}</td>
+                    <td>{{ pct(d.portfolio.sectors[0]?.weight, 1, false, false) }}</td>
+                    <td>{{ pct(d.portfolio.stats.vol, 2, false, false) }}</td>
+                    <td>{{ num(d.portfolio.stats.beta, 2) }}</td>
+                    <td :title="d.portfolio.stats.worstDay">{{ pct(d.portfolio.stats.worst) }}</td>
+                    <td>
+                      {{
+                        d.portfolio.stats.span
+                          ? d.portfolio.stats.samples + ' / ' + d.portfolio.stats.span
+                          : '—'
+                      }}
+                    </td>
+                    <td>{{ d.portfolio.stats.maxPair ? d.portfolio.stats.pairs.length + ' 对' : '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pairs" v-for="d in books.filter((b) => b.portfolio.stats.maxPair)" :key="d.market">
+              <span class="sub">{{ d.name }} · 相关性最高</span>
+              <b>{{ d.portfolio.stats.maxPair?.a }} / {{ d.portfolio.stats.maxPair?.b }}</b>
+              <span :class="{ warn: d.portfolio.stats.pairs.length }">
+                {{ num(d.portfolio.stats.maxPair?.rho, 2) }}
+              </span>
+            </div>
+            <div class="card-foot">
+              <CircleHelp />
+              <span>
+                已有仓位从收盘价估算，新增计划从观察上沿估算，损失含费用预留。用当前权重和最近 126
+                个交易日的复权涨跌测算波动、相对于各自基准的敏感度 β
+                和联动性，现金收益按零计算。共同有效样本少于 60 日时不展示统计值。收益相关系数 ≥ 0.70
+                计为联动较强。历史情景无法限制实际损失。
+              </span>
+            </div>
+          </template>
+        </section>
+        <div v-if="potentialOverlap.length || overlaps.length || outOfSync.length" class="hint caution">
+          <TriangleAlert />
+          <div class="grow">
+            <p v-for="[key, pair] in potentialOverlap" :key="key">
+              {{ pair.map((x) => x.name + ' ' + x.symbol).join('、') }}
+              {{
+                key.startsWith('em:')
+                  ? '匹配同一机构编号，请核对跨市场重复敞口。'
+                  : '名称相近，请核对是否为同一发行人。'
+              }}
+            </p>
+            <p v-if="overlaps.length">
+              另有 {{ overlaps.length }} 条跟踪记录未合入本次预算，请先核对已有风险。
+            </p>
+            <p v-if="outOfSync.length">
+              {{ outOfSync.length }} 条已保存计划的股数与本次重算不同，复盘仍使用原记录。
+            </p>
+          </div>
+          <button class="link" @click="go('journal')">查看复盘</button>
         </div>
-        <template v-if="advanced">
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>市场</th>
-                  <th>最大行业</th>
-                  <th>行业占预算</th>
-                  <th>组合年化波动</th>
-                  <th>基准 β</th>
-                  <th>最差单日</th>
-                  <th>共同样本</th>
-                  <th>联动较强</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="d in books" :key="d.market">
-                  <td>{{ d.name }}</td>
-                  <td>{{ d.portfolio.sectors[0]?.name || '—' }}</td>
-                  <td>{{ pct(d.portfolio.sectors[0]?.weight, 1, false, false) }}</td>
-                  <td>{{ pct(d.portfolio.stats.vol, 2, false, false) }}</td>
-                  <td>{{ num(d.portfolio.stats.beta, 2) }}</td>
-                  <td :title="d.portfolio.stats.worstDay">{{ pct(d.portfolio.stats.worst) }}</td>
-                  <td>
-                    {{
-                      d.portfolio.stats.span
-                        ? d.portfolio.stats.samples + ' / ' + d.portfolio.stats.span
-                        : '—'
-                    }}
-                  </td>
-                  <td>{{ d.portfolio.stats.maxPair ? d.portfolio.stats.pairs.length + ' 对' : '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="pairs" v-for="d in books.filter((b) => b.portfolio.stats.maxPair)" :key="d.market">
-            <span class="sub">{{ d.name }} · 相关性最高</span>
-            <b>{{ d.portfolio.stats.maxPair?.a }} / {{ d.portfolio.stats.maxPair?.b }}</b>
-            <span :class="{ warn: d.portfolio.stats.pairs.length }">
-              {{ num(d.portfolio.stats.maxPair?.rho, 2) }}
-            </span>
-          </div>
-          <div class="card-foot">
-            <CircleHelp />
-            <span>
-              已有仓位从收盘价估算，新增计划从观察上沿估算，损失含费用预留。用当前权重和最近 126
-              个交易日的复权涨跌测算波动、相对于各自基准的敏感度 β
-              和联动性，现金收益按零计算。共同有效样本少于 60 日时不展示统计值。收益相关系数 ≥ 0.70
-              计为联动较强。历史情景无法限制实际损失。
-            </span>
-          </div>
-        </template>
-      </section>
-      <div v-if="potentialOverlap.length || overlaps.length || outOfSync.length" class="hint caution">
-        <TriangleAlert />
-        <div class="grow">
-          <p v-for="[key, pair] in potentialOverlap" :key="key">
-            {{ pair.map((x) => x.name + ' ' + x.symbol).join('、') }}
-            {{
-              key.startsWith('em:')
-                ? '匹配同一机构编号，请核对跨市场重复敞口。'
-                : '名称相近，请核对是否为同一发行人。'
-            }}
-          </p>
-          <p v-if="overlaps.length">
-            另有 {{ overlaps.length }} 条跟踪记录未合入本次预算，请先核对已有风险。
-          </p>
-          <p v-if="outOfSync.length">
-            {{ outOfSync.length }} 条已保存计划的股数与本次重算不同，复盘仍使用原记录。
-          </p>
-        </div>
-        <button class="link" @click="go('journal')">查看复盘</button>
-      </div>
+      </template>
       <div class="between wrap book-filters no-print">
         <div class="rows wrap">
           <div class="segment compact">
@@ -401,110 +414,115 @@ const printPage = () => window.print()
           只看有模拟股数的计划
         </label>
       </div>
-      <p class="print-only">知衡投研 · 生成于 {{ dt(data.now, true) }} · 按本机已更新的行情及偏好设置计算</p>
-      <section v-for="d in lists" :key="d.market" class="card sheet">
-        <header class="between wrap card-heading">
-          <h2>
-            {{ d.name }}
-            <small>{{ d.currency }} · {{ d.asOf }} 收盘</small>
-          </h2>
-          <span class="print-only" v-if="d.preopen">
-            观察开盘 · 北京 {{ dt(d.preopen.opening, true)
-            }}{{ d.preopen.status === 'ready' ? '' : ' · 本期窗口不可用' }}
-          </span>
-          <span class="rows sub">
-            <CalendarClock />
-            {{ d.timezone }} · {{ d.stale ? '行情滞后' : d.clock.state }}
-          </span>
-        </header>
-        <article v-for="g in d.groups" :key="g.h" class="group">
-          <div class="between wrap group-head">
-            <h3>
-              <i :class="g.h === '5' ? 'quick' : 'patient'" />
-              {{ horizonName(g.h) }} {{ g.h }} 日
-              <small>{{ g.h === '5' ? '约一周' : '约三个月' }}</small>
-            </h3>
-            <button class="link" :class="{ warn: !g.diagnostic.scale }" @click="review(d.market, g.h)">
-              {{ g.diagnostic.notes[0] || '查看历史验证' }}
-              <ArrowUpRight />
-            </button>
-          </div>
-          <div v-if="g.show.length" class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>候选 / 行业</th>
-                  <th>代码</th>
-                  <th>开盘日</th>
-                  <th>观察区间</th>
-                  <th>失效线</th>
-                  <th>上方复核</th>
-                  <th>复核 / 到期</th>
-                  <th>模拟股数</th>
-                  <th>占用资金</th>
-                  <th>估算损失</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="p in g.show"
-                  :key="p.symbol"
-                  @click="openStock(p.market, p.symbol, undefined, g.h)"
-                >
-                  <td>
-                    <button class="name" :title="p.name">
-                      <b>{{ p.name }}</b>
-                      <small>{{ p.sector }}</small>
-                    </button>
-                  </td>
-                  <td>{{ p.symbol }}</td>
-                  <td>{{ shortDate(p.entry) }}</td>
-                  <td>{{ price(p.levels.low, d.market) }} – {{ price(p.levels.high, d.market) }}</td>
-                  <td>{{ price(p.levels.invalid, d.market) }}</td>
-                  <td>{{ price(p.levels.review, d.market) }}</td>
-                  <td class="review-dates">
-                    <span>
-                      {{ shortDate(p.midReview) }}
-                      <template v-if="p.secondReview">、{{ shortDate(p.secondReview) }}</template>
-                    </span>
-                    <small>到期 {{ shortDate(p.expires) }}</small>
-                  </td>
-                  <template v-if="p.sizing.shares">
+      <ReadingList v-if="reading" :plans="visible" />
+      <template v-else>
+        <p class="print-only">
+          知衡投研 · 生成于 {{ dt(data.now, true) }} · 按本机已更新的行情及偏好设置计算
+        </p>
+        <section v-for="d in lists" :key="d.market" class="card sheet">
+          <header class="between wrap card-heading">
+            <h2>
+              {{ d.name }}
+              <small>{{ d.currency }} · {{ d.asOf }} 收盘</small>
+            </h2>
+            <span class="print-only" v-if="d.preopen">
+              观察开盘 · 北京 {{ dt(d.preopen.opening, true)
+              }}{{ d.preopen.status === 'ready' ? '' : ' · 本期窗口不可用' }}
+            </span>
+            <span class="rows sub">
+              <CalendarClock />
+              {{ d.timezone }} · {{ d.stale ? '行情滞后' : d.clock.state }}
+            </span>
+          </header>
+          <article v-for="g in d.groups" :key="g.h" class="group">
+            <div class="between wrap group-head">
+              <h3>
+                <i :class="g.h === '5' ? 'quick' : 'patient'" />
+                {{ horizonName(g.h) }} {{ g.h }} 日
+                <small>{{ g.h === '5' ? '约一周' : '约三个月' }}</small>
+              </h3>
+              <button class="link" :class="{ warn: !g.diagnostic.scale }" @click="review(d.market, g.h)">
+                {{ g.diagnostic.notes[0] || '查看历史验证' }}
+                <ArrowUpRight />
+              </button>
+            </div>
+            <div v-if="g.show.length" class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>候选 / 行业</th>
+                    <th>代码</th>
+                    <th>开盘日</th>
+                    <th>观察区间</th>
+                    <th>失效线</th>
+                    <th>上方复核</th>
+                    <th>复核 / 到期</th>
+                    <th>模拟股数</th>
+                    <th>占用资金</th>
+                    <th>估算损失</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="p in g.show"
+                    :key="p.symbol"
+                    @click="openStock(p.market, p.symbol, undefined, g.h)"
+                  >
                     <td>
-                      <b>{{ num(p.sizing.shares, 0) }}</b>
+                      <button class="name" :title="p.name">
+                        <b>{{ p.name }}</b>
+                        <small>{{ p.sector }}</small>
+                      </button>
                     </td>
-                    <td>{{ num(p.sizing.cost) }}</td>
-                    <td>{{ num(p.sizing.loss) }}</td>
-                  </template>
-                  <td v-else colspan="3" class="muted">
-                    <span class="reason" :title="p.sizing.reason">{{ p.sizing.reason }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div v-else class="unfilled">
-            <Info />
-            当前范围暂无符合条件的计划，本周期保留现金。
-          </div>
-        </article>
-        <section class="print-only print-notes">
-          <p v-for="g in d.groups" :key="g.h">
-            <b>{{ horizonName(g.h) }}验证</b>
-            {{ g.diagnostic.notes.join('。') || '仅供模拟，过往表现不能保证未来收益' }}。
-          </p>
-          <p>
-            量价回测按往返 {{ d.constraints.costBps }} 个基点估算成本，加压情景另计 20
-            个基点。当前计划还受财报、公告、仓位和整手限制影响。
-          </p>
+                    <td>{{ p.symbol }}</td>
+                    <td>{{ shortDate(p.entry) }}</td>
+                    <td>{{ price(p.levels.low, d.market) }} – {{ price(p.levels.high, d.market) }}</td>
+                    <td>{{ price(p.levels.invalid, d.market) }}</td>
+                    <td>{{ price(p.levels.review, d.market) }}</td>
+                    <td class="review-dates">
+                      <span>
+                        {{ shortDate(p.midReview) }}
+                        <template v-if="p.secondReview">、{{ shortDate(p.secondReview) }}</template>
+                      </span>
+                      <small>到期 {{ shortDate(p.expires) }}</small>
+                    </td>
+                    <template v-if="p.sizing.shares">
+                      <td>
+                        <b>{{ num(p.sizing.shares, 0) }}</b>
+                      </td>
+                      <td>{{ num(p.sizing.cost) }}</td>
+                      <td>{{ num(p.sizing.loss) }}</td>
+                    </template>
+                    <td v-else colspan="3" class="muted">
+                      <span class="reason" :title="p.sizing.reason">{{ p.sizing.reason }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="unfilled">
+              <Info />
+              当前范围暂无符合条件的计划，本周期保留现金。
+            </div>
+          </article>
+          <section class="print-only print-notes">
+            <p v-for="g in d.groups" :key="g.h">
+              <b>{{ horizonName(g.h) }}验证</b>
+              {{ g.diagnostic.notes.join('。') || '仅供模拟，过往表现不能保证未来收益' }}。
+            </p>
+            <p>
+              量价回测按往返 {{ d.constraints.costBps }} 个基点估算成本，加压情景另计 20
+              个基点。当前计划还受财报、公告、仓位和整手限制影响。
+            </p>
+          </section>
         </section>
-      </section>
-      <div class="hint">
-        <Info />
-        <span>
-          所有开盘与复核日期均按交易所当地时间。价格越过开盘区间即放弃该次模拟，失效线用于人工复核，不保证能按该价退出。上方资金和风险始终按三地完整计划分别测算，筛选仅影响下方清单和导出。
-        </span>
-      </div>
+        <div class="hint">
+          <Info />
+          <span>
+            所有开盘与复核日期均按交易所当地时间。价格越过开盘区间即放弃该次模拟，失效线用于人工复核，不保证能按该价退出。上方资金和风险始终按三地完整计划分别测算，筛选仅影响下方清单和导出。
+          </span>
+        </div>
+      </template>
     </template>
   </div>
 </template>
@@ -522,6 +540,10 @@ const printPage = () => window.print()
 }
 .book-page {
   min-width: 0;
+}
+.reading-caption {
+  font-size: 13px;
+  color: var(--sub);
 }
 .book-top p {
   font-size: 13px;

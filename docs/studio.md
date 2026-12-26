@@ -32,6 +32,14 @@ python -m rl_quant_trading.studio
 8. 在「计划复盘 → 候选检验」比较全部首版候选与开盘符合区间的候选。零股观察也会跟踪，单独显示净回报、同期指数和额外 20 个基点的成本压力。汇总只采用已到期的不重叠批次。通过「到期待补」查看数据缺口。导出与屏幕上的筛选条件一致，筛选不会改变总体统计。
 9. 「历史验证」展示量价方法、成本压力、不同起始日、历史名单和财报可用性对照。请同时阅读[验证方法](studio_validation.md)。短窗受成本影响较大，长窗完成的独立周期较少。分数高、历史盈利或同一方法多次入选均不能证明未来可获得超额收益。
 
+### 逐项核查候选
+
+打开「三地计划 → 核查依据」，按市场、周期、是否有模拟股数筛选。先看「标题待核」，再看「资料缺口」和「公司日程」。各项可重叠，同一只股票可能同时有需要核实的标题和缺失的资料。
+
+- 每项计划各列一条公告和逐股新闻。快照生成前 21 天内命中风险词、监管与纠纷主题或董事会会议日期通知的标题优先，同级取最近一条。点标题查看原文，点公司名查看个股和完整的跟踪条件。风险标记可能误判，查无匹配也不能排除风险。
+- 报告过旧、日期或指标缺失、来源不全、沿用旧缓存、未查询或无匹配标题都会列入资料缺口。公司日程限于收盘日之后至计划到期日，政策和行业数据按主题匹配，供交叉核对。
+- 「导出依据」生成带链接的 CSV。「打印核查表」按市场和周期分页，可保存为 PDF。两种格式均按当前筛选范围生成，不含个人笔记、持仓数量、预算和模拟股数。计划页另有包含资金安排的导出。
+
 ### 开盘前检查
 
 「三地计划」的「盘前检查」用北京时间并排列出三个市场的观察窗口，美股按纽约当地时区换算。点开一个市场，先看短期和长期的模拟数量及限制，再检查持仓、计划和自选股最近 7 天需要复核的公告，以及按来源所在地计算、含今天在内的 7 个自然日的公司和宏观日程。只标注日期的日程在当天不会提前消失。若行情已过期或已过首次开盘，不再使用旧价格带。
@@ -100,16 +108,26 @@ python -m rl_quant_trading.studio.replication --market us --offline
 
 在「数据中心 → 量价以外的覆盖」查看评分股中已查与匹配的数量。需要扩大范围时选择「扩充个股新闻」。它按短期与长期的排序交替选取，每轮在各行业取一只，批次内尽量避免同一发行人。A 股查询东方财富，港股使用 Yahoo 财经及东方财富，美股查询 Yahoo 财经。Google 资讯保留给重点查证。批量查询不对新增股票同时补做逐股公告核查，也不会把它们直接放入模拟组合。
 
-逐只新闻会按公司名或代码复核标题，结果按证券归属，保留每只最多 8 条。相同标题可能属于多只股票。最近 48 小时成功的查询可在下一次更新中复用，含无匹配结果的查询。中途取消会保留已下载的缓存，不覆盖上次完整快照。筛选页能区分有新闻、已查无匹配、来源不全和未查询。新闻查询次数和命中股票数均不等于独立媒体数量。来源可能暂时限流或遗漏，新闻少不能证明风险低。
+美股会过滤行情页标题，并检查交易所前缀、同名数字资产、外汇交易对等歧义，单凭代码仍可能误配。逐只新闻会按公司名或代码复核标题，结果按证券归属，保留每只最多 8 条。相同标题可能属于多只股票。最近 48 小时成功的查询可在下一次更新中复用，含无匹配结果的查询。中途取消会保留已下载的缓存，不覆盖上次完整快照。筛选页能区分有新闻、已查无匹配、来源不全和未查询。新闻查询次数和命中股票数均不等于独立媒体数量。来源可能暂时限流或遗漏，新闻少不能证明风险低。
 
 「信息追踪」把逐股新闻和关联快讯分开。[东方财富上市公司快讯](https://kuaixun.eastmoney.com/ssgs.html)与[新浪财经公司快讯](https://finance.sina.com.cn/7x24/)在三地共用抓取结果。按媒体提供的证券代码匹配当前名录，保留近 5 天内每只股票最多 8 条不同线索。受请求页数、来源和标签质量限制，覆盖可能不完整，标记也可能指同行或上下游。关联快讯不充当公司公告、逐股新闻核查或评分依据。点击标题回到原网站核对。
 
 - A 股名录和公告可查[巨潮资讯](https://www.cninfo.com.cn/)、[中证指数](https://www.csindex.com.cn/)、[东方财富公告](https://data.eastmoney.com/notices/)及[分红送配](https://data.eastmoney.com/yjfp/)。[国家统计局日程](https://www.stats.gov.cn/sj/fbrc/bnxxfb/)和[证监会](https://www.csrc.gov.cn/csrc/index.shtml)提供宏观、政策线索。
-- 港股证券与交易单位参考[港交所证券名单](https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx)，另看[披露易](https://www.hkexnews.hk/index_c.htm)、[主板董事会会议](https://www3.hkexnews.hk/reports/bmn/ebmn.htm)、[主板权益表](https://www3.hkexnews.hk/reports/doe/eent.htm)、[创业板权益表](https://www3.hkexnews.hk/reports/doe/eentgem.htm)及[香港金管局](https://apidocs.hkma.gov.hk/documentation/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity/)。
+- 港股还可查阅[香港金管局](https://apidocs.hkma.gov.hk/documentation/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity/)及下文的证券资料。
 - 美股使用 [Nasdaq Trader 证券名录](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs)、公开申报索引和 [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) 链接。需要直接请求 EDGAR 时可在本机按 [SEC 的访问指引](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)设置 `SEC_USER_AGENT`，只对具有 CIK 的部分公司生效。不开启也可以使用其他来源。第三方[预估财报](https://www.investing.com/earnings-calendar/)、[近期财报日](https://screenercharts.com/us/calendar)及[除息日](https://screenercharts.com/us/dividends)均需核实。
 - 收盘报价主要取自[腾讯证券](https://stock.qq.com/)，历史序列来自 [Yahoo Finance](https://finance.yahoo.com/)、[东方财富](https://quote.eastmoney.com/)或腾讯。全量加载检查证券代码、末日及收盘价一致性，同一供应商的两个端点并非独立证据。已知除权除息日尝试重新取历史，仍可能遗漏公司行动或遇到数据更正。财报口径、币种和可比性请以发行人披露为准。
 - 外部环境涵盖[国家统计局](https://www.stats.gov.cn/sj/zxfbhjd/)、[世界银行大宗商品](https://www.worldbank.org/en/research/commodity-markets)、[纽约联储全球供应链压力指数](https://www.newyorkfed.org/research/policy/gscpi)、[美国财政部](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed)、[美联储议息日历](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)、[美国劳工统计局](https://www.bls.gov/schedule/news_release/cpi.htm)和[美国经济分析局](https://www.bea.gov/news/schedule/next-year)等。重点核查每个周期最多 24 家公司，另查最多 60 只指定、持仓、自选或跟踪证券。市场级公告匹配和逐公司核对是两种不同覆盖。每次更新的实际范围以数据中心为准。
 - 交易日历核对范围为 2026 至 2027 年。参考[上交所 2026](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)、[上交所 2027](https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml)、[港交所 2026](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf)、[港交所 2027](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf)及[纽交所](https://www.nyse.com/trade/hours-calendars)。软件处理美东夏令时间和预定半日市。临时休市、特殊交易安排及个股停复牌应以最新公告为准。
+
+### 港股的名录、公告和日程
+
+默认从[东方财富港股](https://hk.eastmoney.com/)的公司资料初选港元股票，筛除可识别的基金、信托、非港元证券等，再用腾讯行情核对证券类别、币种和每手股数。交易单位存在疑问时只观察。名录可能遗漏新股或特殊证券。
+
+市场公告索引覆盖最近 7 天，另有重点公司的逐股查询。董事会日期通知列入待核标题，具体会议日留给使用者查公告。除净日只收录已公告、最近一次更新时间未超前、在今后 105 天内的交易日。未收录的事件和临时调整仍需在开盘前核对。
+
+「指标源披露日」与「业绩公告日」分别展示。部分港股财务指标缺少披露日，软件另查[东方财富公告](https://data.eastmoney.com/notices/)。只为采用自然年度、能对齐期间和报表类型的重点公司补查，每轮至多请求 28 页。代码、类别、标题、日期及返回页数均需核对。多条冲突、延迟披露通知或日期不明时保留空白。匹配到的公告供阅读，原指标缺少的披露日期保持空白，历史验证和评分沿用各自的可见性规则。
+
+可手动查阅[港交所证券名单](https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx)、[披露易](https://www1.hkexnews.hk/search/titlesearch.xhtml?lang=zh)、[主板董事会会议](https://www3.hkexnews.hk/reports/bmn/ebmn.htm)、[主板权益表](https://www3.hkexnews.hk/reports/doe/eent.htm)和[创业板权益表](https://www3.hkexnews.hk/reports/doe/eentgem.htm)。参见[港交所使用条款](https://www.hkex.com.hk/Global/Exchange/Terms-of-Use?sc_lang=en)和[披露易使用条款](https://www2.hkexnews.hk/Global/Exchange/Terms-of-Use?sc_lang=en)。软件默认禁止程序访问这两个网站。仅在另行取得覆盖相应用途的明确书面许可后才可配置 `ZHIHENG_HKEX_AUTHORIZED=1`。
 
 ## 隐私、维护和测试
 

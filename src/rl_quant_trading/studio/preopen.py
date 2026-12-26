@@ -120,7 +120,10 @@ def checklist(db, data, view, now: datetime):
                 }
             )
         for item in feed.get("items", []):
-            if item["kind"] != "filing" or item.get("level") not in ("hold", "review"):
+            meeting = "董事會召開日期" in item.get("category", "")
+            if item["kind"] != "filing" or (
+                not meeting and item.get("level") not in ("hold", "review")
+            ):
                 continue
             if now - timedelta(days=7) <= datetime.fromisoformat(item["published"]) <= now:
                 flags.append({**item, **meta})

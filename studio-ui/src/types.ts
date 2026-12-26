@@ -225,7 +225,21 @@ export interface OpeningCheck {
   upcoming: (Upcoming & { roles: string[]; estimated?: boolean })[]
   changes: PlanChange[]
 }
+export interface ReferenceLead {
+  status: 'checked' | 'unchecked' | 'partial'
+  count: number
+  lead: News | null
+  priority: boolean
+}
+export interface PlanReferences {
+  report: Partial<Report>
+  financialUrl: string
+  recent: boolean
+  filing: ReferenceLead
+  news: ReferenceLead
+}
 export interface MarketData {
+  references?: Record<string, PlanReferences>
   preopen?: OpeningCheck
   holdings: Inventory
   portfolio: Portfolio
@@ -499,6 +513,7 @@ export interface Stock {
   search: string
 }
 export interface Report {
+  resultsNotice?: News
   period?: string
   published: string
   observed: string

@@ -144,6 +144,29 @@ class Handler(BaseHTTPRequestHandler):
             code, gzip.compress(body, compresslevel=3) if compress else body, compressed=compress
         )
 
+    def _reject(self, status):
+        """Finish a rejected local request without parsing or dispatching its body."""
+        if status == 403:
+            self._json({"error": "仅允许本机应用访问"}, status)
+        else:
+            self._send(status)
+        # Closing a socket with unread bytes can reset the connection on Windows,
+        # hiding the rejection from the UI. Send the error first, then discard
+        # only a short, unambiguous body with a tight timeout before closing.
+        if self.command != "POST" or "Transfer-Encoding" in self.headers:
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) != 1 or len(lengths[0]) > 5 or not lengths[0].isdecimal():
+            return
+        length = int(lengths[0])
+        if 0 < length <= 65_536:
+            self.wfile.flush()
+            self.connection.settimeout(0.25)
+            try:
+                self.rfile.read1(length)
+            except OSError:
+                pass  # The response has already been sent, and the socket will close.
+
     def _allowed(self, *, api=False):
         if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
             return False
@@ -175,13 +198,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         if len(self.path) > 2048:
-            return self._send(414)
+            return self._reject(414)
         split = urlsplit(self.path)
         api = split.path.startswith("/api/")
         if split.scheme or split.netloc or not self._allowed(api=api):
-            return self._json({"error": "仅允许本机应用访问"}, 403)
+            return self._reject(403)
         if not api:
-            return self._static(split.path) if self.command == "GET" else self._send(405)
+            return self._static(split.path) if self.command == "GET" else self._reject(405)
         route = split.path[5:]
         srv = self.server
         srv.last_active = time.monotonic()
@@ -193,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400)
             length = int(self.headers["Content-Length"])
             if not 0 < length <= 24000:
-                return self._send(413)
+                return self._reject(413)
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError("无效请求")

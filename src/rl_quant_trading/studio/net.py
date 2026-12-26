@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import os
 import threading
 import time
 from urllib.parse import urlparse
+
+
+def restricted_hkex(url: str) -> bool:
+    """HKEX websites require express permission for programmatic access."""
+    host = (urlparse(url).hostname or "").rstrip(".")
+    return os.getenv("ZHIHENG_HKEX_AUTHORIZED") != "1" and any(
+        host == domain or host.endswith("." + domain) for domain in ("hkex.com.hk", "hkexnews.hk")
+    )
 
 
 class FeedError(RuntimeError):
@@ -15,6 +24,22 @@ class FeedError(RuntimeError):
 
 class Cancelled(RuntimeError):
     pass
+
+
+def _research_session():
+    # Keep the network stack out of an offline desktop startup.
+    import requests
+
+    class ResearchSession(requests.Session):
+        def send(self, request, **kwargs):
+            # requests follows redirects internally. Check each prepared URL before I/O.
+            if urlparse(request.url).scheme != "https":
+                raise FeedError("数据源连接已降级")
+            if restricted_hkex(request.url):
+                raise FeedError("港交所页面仅供手动核对")
+            return super().send(request, **kwargs)
+
+    return ResearchSession()
 
 
 def parse_html(document, parser="html.parser"):
@@ -71,11 +96,13 @@ class Client:
         parts = urlparse(url)
         if parts.scheme != "https" or not parts.hostname:
             raise ValueError("Only fixed HTTPS sources are supported")
+        if restricted_hkex(url):
+            raise FeedError("港交所页面仅供手动核对")
         host = parts.hostname
         self._throttle(host, gap)
         session = getattr(self.sessions, "session", None)
         if not session:
-            session = requests.Session()
+            session = _research_session()
             session.headers.update(
                 {
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LocalMarketResearch/1.0",

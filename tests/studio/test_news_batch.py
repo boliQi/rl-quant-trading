@@ -144,3 +144,33 @@ def test_unavailable_extra_news_remains_distinct_from_empty_result(store, monkey
     assert missing["newsIncomplete"] and not missing["newsChecked"]
     assert empty["newsChecked"] and not empty["newsIncomplete"]
     assert sources[0]["state"] == "partial" and sources[0]["requested"] == 2
+
+
+def test_company_news_rejects_currency_pairs_foreign_ticker_collisions_and_quote_pages():
+    row = {"symbol": "LTC", "english": "LTC Properties, Inc.", "name": "LTC房产"}
+    for title in (
+        "Litecoin price (LTC - EUR) price chart - example",
+        "Litecoin (LTC) rallied with cryptocurrency markets",
+        "LTC/USD falls after inflation data",
+        "BTC-LTC price update",
+        "A different telecom firm (UPCOM:LTC) approves payout",
+        "LTC Properties, Inc. (LTC) Stock Forecasts - Yahoo Finance",
+        "LTC270115C00023000 call interactive stock chart",
+        "LTC Company Market Cap – NASDAQ:LTC - TradingView",
+    ):
+        assert not context.mentions(title, "us", row), title
+    for title in (
+        "LTC updates investment guidance",
+        "Stocks to watch on Thursday: LTC, AAPL",
+        "Market Chatter: LTC increases payout",
+        "LTC Properties, Inc. expands a blockchain trial",
+        "NYSE:LTC board reviews crypto exposure",
+        "LTC Properties (TSX:LTC) announces financing",
+    ):
+        assert context.mentions(title, "us", row), title
+    other = {"symbol": "ECO", "english": "Sample Shipping", "name": "Sample"}
+    assert not context.mentions("A different energy firm (TSX-V:ECO) expands", "us", other)
+    assert context.mentions("Sample Shipping (TSX-V:ECO) expands", "us", other)
+    assert context.mentions("Shipbuilder (NASDAQ:ECO) announces earnings", "us", other)
+    canadian = {"symbol": "TRP", "name": "能源", "english": "TC Energy Corporation"}
+    assert context.mentions("TC Energy (TSX:TRP) files a company update", "us", canadian)

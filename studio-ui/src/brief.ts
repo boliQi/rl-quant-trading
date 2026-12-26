@@ -88,6 +88,13 @@ export function brief(d: Detail, m: MarketData, mode: Question) {
         r.kind,
         r.period,
         '披露 ' + (r.published || '日期未知'),
+        ...(r.resultsNotice
+          ? [
+              '匹配的业绩公告（指标可能经过后续修订）' + r.resultsNotice.day,
+              r.resultsNotice.title,
+              safeLink(r.resultsNotice.url) || '',
+            ]
+          : []),
         '采集 ' + (r.observed || '未知'),
         '报表币种 ' + (r.ccy || '未知'),
       ].join(' · '),

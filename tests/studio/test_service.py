@@ -60,6 +60,25 @@ def test_loopback_origin_and_session_guards(store, tmp_path):
         assert not session.get(get, timeout=5).headers.get("Access-Control-Allow-Origin")
 
 
+def test_repeated_rejections_deliver_status_without_changing_settings(store, tmp_path):
+    with serving(store, tmp_path / "ui") as (app, session):
+        url = app.url + "/api/settings"
+        token = session.get(app.url + "/api/session", timeout=5).json()["token"]
+        before = session.get(app.url + "/api/home", timeout=5).json()["prefs"]
+        for _ in range(8):
+            forbidden = session.post(url, json={"maxPct": 9}, timeout=5)
+            assert forbidden.status_code == 403
+            assert forbidden.headers.get("Connection") == "close"
+            rejected = session.post(
+                url,
+                headers={"X-Session": token, "Origin": app.url},
+                json={"maxPct": 9, "extra": "x" * 26_000},
+                timeout=5,
+            )
+            assert rejected.status_code == 413
+        assert session.get(app.url + "/api/home", timeout=5).json()["prefs"] == before
+
+
 def test_snapshot_reads_and_watch_and_saved_changes(store, tmp_path):
     seed(store, "cn", count=15, sessions=500)
     state = engine.calculate(store, Client(), "cn", now=NOW, mode="cached", publish=False)

@@ -10,7 +10,7 @@ from time import perf_counter
 
 import numpy as np
 
-from . import wires
+from . import hk_results, wires
 from .bulletins import collect
 from .context import NEWS_BATCH, company_context, environment
 from .events import classify
@@ -131,7 +131,7 @@ def calculate(
     ctx, exchange = environment(
         db, client, market, observed, offline=mode in {"cached", "news"}, refresh=mode == "research"
     )
-    if m in ("cn", "us"):
+    if m in ("cn", "us") or not exchange:
         exchange, notice_feed = collect(
             db,
             client,
@@ -146,6 +146,18 @@ def calculate(
     candidates = shortlist(rows, ratings, order, disclosures=exchange)
     monitored = request_codes(db, m, focus)
     extra = [s for s in monitored if s not in candidates and s in rows][:60]
+    if m == "hk":
+        # Publication links enrich current research only, not panel scores or historical labels.
+        notice_dates = hk_results.attach(
+            db,
+            client,
+            rows,
+            list(dict.fromkeys([*([focus] if focus else []), *candidates, *monitored]))[:60],
+            observed,
+            offline=mode in {"cached", "news"},
+        )
+        if notice_dates:
+            sources.append(notice_dates)
     risk = macro_risk(market, index, breadth, ctx["macro"])
     schedule = {}
     for entry in ctx["agenda"]:

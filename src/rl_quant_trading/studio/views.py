@@ -147,6 +147,61 @@ def stock_links(m, row):
     return links
 
 
+def plan_references(snapshot, symbol):
+    """Compact evidence for one company at publication, independent of budgets and scores."""
+    records = snapshot.get("evidence", {}).get(symbol, {})
+    end = datetime.fromisoformat(snapshot["created"])
+    start = end - timedelta(days=21)
+
+    def lead(kind, checked, partial):
+        # Only explicit company items. Vendor wire tags are not a company news check.
+        found = []
+        for item in records.get("items", ()):
+            if item["kind"] != kind or item.get("symbol") != symbol:
+                continue
+            event = datetime.fromisoformat(item["published"])
+            if event > end or (
+                item.get("observed") and datetime.fromisoformat(item["observed"]) > end
+            ):
+                continue
+            priority = event >= start and (
+                item.get("level") in {"review", "hold"}
+                or item.get("subject") == "监管与纠纷"
+                or "董事會召開日期" in item.get("category", "")
+            )
+            found.append((priority, event, item))
+        status = "checked" if records.get(checked) else "unchecked"
+        if records.get(partial):
+            status = "partial"
+        if not found:
+            return {"status": status, "count": 0, "lead": None, "priority": False}
+        priority, _, record = max(found, key=lambda x: x[:2])
+        return {"status": status, "count": len(found), "lead": record, "priority": priority}
+
+    row = snapshot["rows"][symbol]
+    report = row.get("report") or {}
+    return {
+        "report": {
+            key: report.get(key)
+            for key in (
+                "period",
+                "kind",
+                "published",
+                "source",
+                "observed",
+                "salesYoY",
+                "profitYoY",
+                "roe",
+                "resultsNotice",
+            )
+        },
+        "financialUrl": stock_links(snapshot["market"], row)[0]["url"],
+        "recent": bool(snapshot["stats"].get(symbol, {}).get("currentReport")),
+        "filing": lead("filing", "filingsChecked", "filingsFallback"),
+        "news": lead("news", "newsChecked", "newsIncomplete"),
+    }
+
+
 def chart(db: Store, data, symbol):
     m = data["market"]
     bars = db.series(m, symbol)
@@ -327,6 +382,7 @@ class Workspace:
                 followed = {
                     item["symbol"] for basket in view["plans"].values() for item in basket["items"]
                 }
+                view["references"] = {s: plan_references(data, s) for s in sorted(followed)}
                 followed.update(item["symbol"] for item in self.db.watches(m))
                 followed.update(item["symbol"] for item in positions["items"])
                 agenda = [

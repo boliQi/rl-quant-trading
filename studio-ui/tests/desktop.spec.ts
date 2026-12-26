@@ -619,3 +619,110 @@ test('news discovery requests one bounded market batch and exposes distinct cove
   await page.getByRole('button', { name: '扩充个股新闻' }).click()
   expect((await request).postDataJSON()).toEqual({ market: 'cn', mode: 'news' })
 })
+
+test('cross-market references preserve scope, keep unverified media out of exports, and use the chosen horizon', async ({
+  page,
+}) => {
+  await nav(page, '三地计划')
+  const count = await page.locator('.sheet tbody tr').count()
+  expect(count).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '核查依据' }).click()
+  await expect(page.locator('.reading-row')).toHaveCount(count)
+  await expect(page.locator('.reading-sheet .print-only').first()).toBeHidden()
+  await page.locator('.book-filters button').filter({ hasText: '港股' }).click()
+  await page.locator('.book-filters button').filter({ hasText: '63 日' }).click()
+  await expect(page.locator('.reading-sheet')).toHaveCount(1)
+  await expect(page.locator('.reading-sheet')).toContainText('港股 · 长期 63 日')
+  const rows = page.locator('.reading-row')
+  await expect(rows.first().locator('.documents')).toContainText('已查无匹配')
+  await page.locator('.reading-toolbar button').filter({ hasText: '资料缺口' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出依据' }).click()
+  const content = await readFile(await (await download).path(), 'utf8')
+  expect(content).not.toContain('模拟股数')
+  expect(content).not.toContain('资金占用')
+  expect(content).not.toContain('只写入测试工作区')
+  expect(content).toContain('公告原文链接')
+  expect(content).toContain('新闻查询情况')
+  expect(content).not.toContain('行业供应链关联')
+  const data = content.split('\r\n').slice(1)
+  expect(data.length).toBe(await rows.count())
+  expect(data.every((r) => r.startsWith('"港股"') && r.includes('"63"'))).toBeTruthy()
+  await rows.first().locator('.company').click()
+  await expect(page.locator('.drawer .plan-detail')).toContainText('63 日')
+  await page.keyboard.press('Escape')
+  for (const width of [1340, 1100, 760, 410]) {
+    await page.setViewportSize({ width, height: 880 })
+    const overflow = await page.locator('.reading-list').evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  }
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('.reading-sheet .print-only')).toBeVisible()
+  await expect(page.locator('.reading-toolbar')).toBeHidden()
+  await expect(page.locator('.reading-sheet')).toBeVisible()
+  await page.emulateMedia({ media: 'screen' })
+  await page.getByRole('button', { name: '资金计划' }).click()
+  await expect(page.locator('.sheet .group')).toHaveCount(1)
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(data.length)
+})
+
+test('priority references remain distinct from company dates, incomplete sources and market-wide events', async ({
+  page,
+}) => {
+  let code = ''
+  await page.route('**/api/home', async (route) => {
+    const response = await route.fetch()
+    const home = await response.json()
+    const market = home.markets.cn
+    const p = market.plans['63'].items[0]
+    code = p.symbol
+    market.references[code].news = {
+      status: 'partial',
+      count: 1,
+      priority: true,
+      lead: { day: p.asOf, title: '监管测试线索', source: '模拟媒体', url: 'https://example.com/article' },
+    }
+    market.references[code].filing = {
+      status: 'checked',
+      count: 1,
+      priority: false,
+      lead: { day: p.asOf, title: '普通公告示例', source: '模拟机构', url: 'javascript:alert(1)' },
+    }
+    p.events = [
+      { title: '宏观发布日期', day: p.entry, symbol: '', source: '宏观机构' },
+      {
+        title: '测试业绩披露',
+        symbol: code,
+        day: p.expires,
+        source: '发行人',
+        url: 'https://example.com/earnings',
+      },
+      { title: '计划期外', symbol: code, day: '2030-01-01', source: '发行人' },
+    ]
+    await route.fulfill({ response, json: home })
+  })
+  await page.reload()
+  await nav(page, '三地计划')
+  await page.getByRole('button', { name: '核查依据' }).click()
+  await page.locator('.reading-toolbar button').filter({ hasText: '标题待核' }).click()
+  const target = page.locator('.reading-row')
+  await expect(target).toHaveCount(1)
+  await expect(target).toContainText(code)
+  await expect(target.locator('.priority')).toContainText('监管测试线索')
+  await expect(target.locator('.priority a')).toHaveAttribute('href', 'https://example.com/article')
+  await expect(target.locator('.gap-note')).toContainText('来源不全')
+  await expect(target.locator('a[href^="javascript"]')).toHaveCount(0)
+  await expect(target).not.toContainText('宏观发布日期')
+  await expect(target).not.toContainText('计划期外')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出依据' }).click()
+  const content = await readFile(await (await download).path(), 'utf8')
+  expect(content).toContain('监管测试线索')
+  expect(content).toContain('https://example.com/article')
+  expect(content).not.toContain('javascript:')
+  await page.locator('.reading-toolbar button').filter({ hasText: '公司日程' }).click()
+  await expect(page.locator('.reading-sheet')).toContainText('测试业绩披露')
+  await page.locator('.book-filters button').filter({ hasText: '5 日' }).click()
+  await expect(page.getByRole('button', { name: '导出依据' })).toBeDisabled()
+  await expect(page.locator('.reading-list .empty')).toBeVisible()
+})

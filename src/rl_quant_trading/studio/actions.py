@@ -9,11 +9,13 @@ from bs4 import BeautifulSoup
 
 from .fundamentals import CN_DC, rows
 from .markets import MARKETS, stamp
-from .net import FeedError
+from .net import FeedError, restricted_hkex
 
 CN_SOURCE = "https://data.eastmoney.com/yjfp/"
 HK_MAIN = "https://www3.hkexnews.hk/reports/doe/eent.htm"
 HK_GEM = "https://www3.hkexnews.hk/reports/doe/eentgem.htm"
+HK_DIV = "https://hk.eastmoney.com/"
+HK_DIV_LABEL = "东方财富 · 港股除净日"
 US_DIV = "https://screenercharts.com/us/dividends"
 US_EARNINGS = "https://screenercharts.com/us/calendar"
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
@@ -174,10 +176,57 @@ def us_calendar(client, now, *, earnings=False):
     return list(out.values())
 
 
+def hk_distributions(client, now):
+    """Only public, already announced HK ex-dates, excluding payment dates and proposals."""
+    market = MARKETS["hk"]
+    today = now.astimezone(market.tz).date()
+    entries = rows(
+        client,
+        "RPT_HKF10_MAIN_DIVBASIC",
+        "SECUCODE,SECURITY_CODE,NOTICE_DATE,UPDATE_DATE,REPORT_TYPE,EX_DIVIDEND_DATE,DIVIDEND_DATE,PLAN_EXPLAIN",
+        where=f'(EX_DIVIDEND_DATE>="{today:%Y/%m/%d}")',
+        sort="NOTICE_DATE,SECUCODE",
+        limit=8,
+    )
+    out = {}
+    for row in entries:
+        code = row.get("SECUCODE") or ""
+        text = row.get("PLAN_EXPLAIN") or ""
+        if (
+            not re.fullmatch(r"0\d{4}\.HK", code)
+            or code[:5] != row.get("SECURITY_CODE")
+            or not text
+            or re.search(r"不派|未派|不分配|取消|撤回|建议|建議|尚待", text)
+        ):
+            continue
+        try:
+            notice = date.fromisoformat(row["NOTICE_DATE"][:10])
+            updated = date.fromisoformat((row.get("UPDATE_DATE") or row["NOTICE_DATE"])[:10])
+            day = date.fromisoformat(row["EX_DIVIDEND_DATE"].replace("/", "-"))
+            payment = row.get("DIVIDEND_DATE")
+            if payment and date.fromisoformat(payment.replace("/", "-")) < day:
+                continue
+        except (KeyError, ValueError, AttributeError, TypeError):
+            continue
+        if (
+            max(notice, updated) > today
+            or not today <= day <= today + timedelta(days=105)
+            or not market.session(day)
+        ):
+            continue
+        link = (
+            "https://emweb.securities.eastmoney.com/PC_HKF10/pages/home/index.html?code=" + code[:5]
+        )
+        out[code, day] = record("hk", code, day, "除净日 · 核对分配方案", HK_DIV_LABEL, link)
+    return list(out.values())
+
+
 def sources(m):
     if m == "cn":
         return [("A 股 · 除权除息", CN_SOURCE, cn_distributions)]
     if m == "hk":
+        if restricted_hkex(HK_MAIN):
+            return [(HK_DIV_LABEL, HK_DIV, hk_distributions)]
         return [
             ("港交所 · 主板权益", HK_MAIN, lambda c, n: hk_entitlements(c, n, HK_MAIN)),
             ("港交所 · 创业板权益", HK_GEM, lambda c, n: hk_entitlements(c, n, HK_GEM)),

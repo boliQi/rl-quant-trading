@@ -60,7 +60,7 @@ def profiles(client: Client, market: str) -> dict[str, dict]:
         return {}
     columns = "SECUCODE,SECURITY_CODE,SECURITY_NAME_ABBR,BELONG_INDUSTRY,BELONG_MARKET,ORG_CODE"
     if market == "hk":
-        columns += ",TRADE_UNIT,LISTING_DATE"
+        columns += ",TRADE_UNIT,LISTING_DATE,ORG_EN_ABBR,CURRENCY"
         where = '(BELONG_MARKET in ("香港主板","香港创业板"))'
     else:
         columns += ",SECURITY_TYPE"
@@ -78,6 +78,15 @@ def profiles(client: Client, market: str) -> dict[str, dict]:
             "securityType": r.get("SECURITY_TYPE"),
             "listed": (r.get("LISTING_DATE") or "")[:10],
             "tradeLot": int(number(r.get("TRADE_UNIT"), 0)),
+            **(
+                {
+                    "market": r.get("BELONG_MARKET"),
+                    "currency": r.get("CURRENCY"),
+                    "english": r.get("ORG_EN_ABBR"),
+                }
+                if market == "hk"
+                else {}
+            ),
         }
     return records
 
@@ -137,7 +146,11 @@ def _other(client, market, today, *, start=None, end=None):
         f"SECUCODE,SECURITY_CODE,REPORT_DATE,DATE_TYPE_CODE,OPERATE_INCOME,OPERATE_INCOME_YOY,"
         f"{profit},{profit}_YOY,ROE_AVG,GROSS_PROFIT_RATIO,NET_PROFIT_RATIO,DEBT_ASSET_RATIO,BASIC_EPS"
     )
-    fields = common + (",NOTICE_DATE,CURRENCY_ABBR" if is_us else ",PER_NETCASH_OPERATE,CURRENCY")
+    fields = common + (
+        ",NOTICE_DATE,CURRENCY_ABBR"
+        if is_us
+        else ",PER_NETCASH_OPERATE,CURRENCY,FISCAL_YEAR,REPORT_TYPE,START_DATE"
+    )
     cutoff = today - timedelta(days=190 if is_us else 305)
     where = f"(REPORT_DATE>='{start or cutoff}')"
     if end:
@@ -166,6 +179,15 @@ def _other(client, market, today, *, start=None, end=None):
                 "eps": number(r["BASIC_EPS"]),
                 "cashPerShare": number(r.get("PER_NETCASH_OPERATE")),
                 "ccy": r.get("CURRENCY_ABBR") or r.get("CURRENCY") or "",
+                **(
+                    {
+                        "periodType": r.get("REPORT_TYPE"),
+                        "fiscalEnd": r.get("FISCAL_YEAR"),
+                        "start": (r.get("START_DATE") or "")[:10],
+                    }
+                    if not is_us
+                    else {}
+                ),
             },
         )
 

@@ -265,6 +265,18 @@ function run() {
           <p v-if="active.sources.some((s) => s.forward)" class="warn">
             港交所名录标注下个交易日。本期同时核对最近收盘报价和每手股数。
           </p>
+          <p v-if="market === 'hk'">
+            港股默认以公司资料和港元报价核对名录及每手股数。业绩公告按代码、报告期和标题匹配。请在
+            <a
+              class="link"
+              href="https://www1.hkexnews.hk/search/titlesearch.xhtml?lang=zh"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              披露易
+            </a>
+            核对最新公告、董事会和除权除息安排。
+          </p>
           <p v-if="market === 'us'">
             美股公告可通过公开索引查询。配置本机 SEC_USER_AGENT 后，还可核对部分具备 CIK 的 SEC 申报。
           </p>

@@ -213,8 +213,12 @@ def describe(
         warnings.append("个股新闻源未完成检查")
     if not stat["currentReport"]:
         warnings.append("财报缺失或已过期")
+    elif row["report"].get("resultsNotice"):
+        warnings.append("业绩公告日来自公告索引，财务指标可能事后修订，需与原文核对")
     elif not row["report"].get("published"):
         warnings.append("来源未提供准确披露日期，财报以本机采集时间为准")
+    if market.code == "hk":
+        warnings.append("请在披露易复核最新公告、董事会安排和除权除息日")
     warnings.extend(key for key in rating["deductions"] if key not in warnings)
     warnings.append(f"近 20 日年化波动 {stat['vol20']:.1%}，跳空可能使实际损失超过预算")
     linked = [r for r in ctx.get("policy", []) if set(r["topics"]).intersection(rating["topics"])]

@@ -10,7 +10,7 @@ import pandas as pd
 
 from .fundamentals import number
 from .markets import Market
-from .net import Client, FeedError
+from .net import Client, FeedError, restricted_hkex
 
 CSI = "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/"
 CN_INFO = "https://www.cninfo.com.cn/new/data/szse_stock.json"
@@ -78,6 +78,38 @@ def _cn(client: Client, day: date) -> tuple[dict, list]:
         except (FeedError, ImportError, IndexError, TypeError, ValueError):
             logs.append({"name": f"中证指数 · {label}", "count": 0, "url": url})
     return out, logs
+
+
+def hk_profiles(profiles: dict, day: date) -> tuple[dict, list]:
+    """Candidate codes from company profiles, independently checked against the quote."""
+    out = {}
+    for code, info in profiles.items():
+        if (
+            not re.fullmatch(r"0[0-9]{4}\.HK", code)
+            or info.get("currency") not in {"港元", "港币", "HKD"}
+            or info.get("market") not in {"香港主板", "香港创业板"}
+            or re.search(
+                r"(?:基金|信托|信託|[- ](?:DRS|REITS?|ETF|R))$", info.get("name") or "", re.I
+            )
+            or not info.get("listed")
+            or info["listed"] > str(day)
+            or not info.get("tradeLot", 0) > 0
+        ):
+            continue
+        out[code] = {
+            "name": info.get("name") or code,
+            "english": info.get("english") or "",
+            "lot": info["tradeLot"],
+            "board": "GEM" if info["market"] == "香港创业板" else "HKEX",
+            "profileOnly": True,
+        }
+    return out, [
+        {
+            "name": "东方财富 · 港元股票初选",
+            "count": len(out),
+            "url": "https://hk.eastmoney.com/",
+        }
+    ]
 
 
 def _hk(client: Client, day: date) -> tuple[dict, list]:
@@ -213,6 +245,8 @@ def _us(client: Client, day: date, profiles=None) -> tuple[dict, list]:
 def directory(client: Client, market: Market, day: date, profiles=None) -> tuple[dict, list]:
     if market.code == "us":
         listings, logs = _us(client, day, profiles)
+    elif market.code == "hk" and restricted_hkex(HKEX):
+        listings, logs = hk_profiles(profiles or {}, day)
     else:
         listings, logs = {"cn": _cn, "hk": _hk}[market.code](client, day)
     if len(listings) < 100:
@@ -260,6 +294,12 @@ def parse_quotes(content: bytes, requested: dict[str, str], market: str, until: 
             "high": number(v[33]),
             "low": number(v[34]),
         }
+        if market == "hk" and len(v) > 75 and v[2] == key[:5]:
+            quotes[key].update(
+                tradeLot=int(v[60]) if re.fullmatch(r"[1-9]\d{0,6}", v[60]) else None,
+                securityClass=v[63],
+                currency=v[75],
+            )
     return quotes
 
 
@@ -288,6 +328,12 @@ def join_listings(
         q = quotes_by_code.get(code, {})
         if info.get("listed", "") > day.isoformat():
             continue
+        if (
+            market.code == "hk"
+            and row.get("profileOnly")
+            and (q.get("currency") != "HKD" or q.get("securityClass") != "GP")
+        ):
+            continue
         sector = row.get("sector") or report.get("sector") or info.get("sector") or "未分类"
         name = q.get("name") or info.get("name") or row.get("name") or code
         group = row.get("group")
@@ -299,6 +345,8 @@ def join_listings(
             else:
                 group = "其他美股"
         lot_confirmed = market.code != "hk" or row.get("lot") == info.get("tradeLot")
+        if market.code == "hk" and (row.get("profileOnly") or "tradeLot" in q):
+            lot_confirmed = lot_confirmed and row.get("lot") == q.get("tradeLot")
         org = str(info.get("orgCode") or report.get("orgCode") or "")
         issuer_key = "em:" + org if re.fullmatch(r"[1-9]\d{6,11}", org) else ""
         result[code] = {
