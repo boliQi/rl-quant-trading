@@ -1,0 +1,722 @@
+export type Market = 'cn' | 'hk' | 'us'
+export type Horizon = '5' | '63'
+export type Page =
+  | 'home'
+  | 'book'
+  | 'screener'
+  | 'watch'
+  | 'journal'
+  | 'events'
+  | 'industry'
+  | 'compare'
+  | 'validation'
+  | 'sources'
+  | 'settings'
+export type Mode = 'daily' | 'expand' | 'cached' | 'inspect' | 'rebuild' | 'replicate' | 'research'
+export type Num = number | null
+export type KeyMap<T> = Record<string, T>
+
+export interface Job {
+  barsMinutes?: number | null
+  id: number
+  running: boolean
+  cancelled?: boolean
+  progress: number
+  stage?: string
+  focus?: string
+  targets?: string[]
+  mode?: Mode
+  errors: KeyMap<string>
+  market?: Market
+  completed?: number
+  total?: number
+  finished?: string
+  done: { market: Market; id: number }[]
+}
+export interface Status {
+  job: Job
+  versions: Record<Market, number>
+  revision: number
+}
+export interface Prefs {
+  budget: Record<Market, number>
+  maxPct: number
+  riskPct: number
+  shortPct: number
+  skipSectors: string[]
+  sectorPct: number
+  riskCapPct: number
+}
+export interface Pair {
+  a: string
+  b: string
+  rho: number
+}
+export interface Position {
+  market: Market
+  symbol: string
+  name: string
+  sector: string
+  issuer: string
+  version: string
+  updated: string
+  shares: number
+  stressPct: number
+  basis: Num
+  value: Num
+  risk: Num
+  price: Num
+  pnl: Num
+  profitRate: Num
+  quoteDay: string | null
+  listed: boolean
+}
+export interface Inventory {
+  items: Position[]
+  missing: number
+  value: number
+  risk: number
+  free: number
+  availableRisk: number
+  warnings: string[]
+  sectorValue: Record<string, number>
+}
+export interface Portfolio {
+  count: number
+  watch: number
+  budget: number
+  cost: number
+  cash: Num
+  notional: number
+  costReserve: number
+  loss: number
+  cap: number
+  sectorCap: number
+  sectors: { name: string; weight: number; cost: number }[]
+  stats: {
+    samples: number
+    span: number
+    beta: Num
+    vol: Num
+    worst: Num
+    worstDay?: string
+    pairs: Pair[]
+    maxPair?: Pair | null
+  }
+}
+export interface Edition {
+  market: Market
+  day: string
+  horizon: number
+  entry: string
+  expires: string
+  created: string
+  id: number
+  revision: string
+  method: Method
+  diagnostic: Basket['diagnostic']
+  budget: number
+  risk: string
+  rated: number
+  state: string
+  label: string
+  net: Num
+  index: Num
+  deployed: Num
+  gain: Num
+  due: boolean
+  independent: boolean
+  funded: number
+  triggered: number
+  missed: number
+  missing: number
+  items: {
+    symbol: string
+    name: string
+    shares: number
+    why: string
+    low: number
+    high: number
+    review: Saved['review']
+  }[]
+}
+export interface Forward {
+  market: Market
+  horizon: number
+  currency: string
+  benchmark: string
+  limit: number
+  count: number
+  matured: number
+  matched: number
+  gaps: number
+  funded: number
+  triggered: number
+  missed: number
+  cash: number
+  mean: Num
+  index: Num
+  rows: Edition[]
+}
+export interface Watch {
+  market: Market
+  symbol: string
+  note: string
+  updated: string
+  created: string
+}
+export interface Home {
+  markets: Record<Market, MarketData>
+  prefs: Prefs
+  version: string
+  watching: Watch[]
+  now: string
+  revision: number
+}
+export interface PlanChange {
+  horizon: Horizon
+  day: string
+  sameDay: boolean
+  budgetChanged: boolean
+  modelChanged: boolean
+  retained: number
+  rows: {
+    symbol: string
+    name: string
+    available: boolean
+    kind: 'added' | 'removed' | 'resized' | 'rescored'
+    before: Num
+    after: Num
+    oldScore: Num
+    score: Num
+    reason: string
+  }[]
+}
+export interface OpeningCheck {
+  opening: string
+  status: 'unverified' | 'stale' | 'closed' | 'ready'
+  monitored: number
+  missing: { symbol: string; name: string; roles: string[]; fallback: boolean; available: boolean }[]
+  filings: (News & { roles: string[] })[]
+  upcoming: (Upcoming & { roles: string[]; estimated?: boolean })[]
+  changes: PlanChange[]
+}
+export interface MarketData {
+  preopen?: OpeningCheck
+  holdings: Inventory
+  portfolio: Portfolio
+  id: number
+  market: Market
+  name: string
+  currency: string
+  timezone: string
+  clock: { local: string; state: string; expected: string; next: string; verified: boolean }
+  asOf: string
+  created: string
+  elapsed: number
+  mode: Mode
+  stale: boolean
+  index: IndexData
+  breadth: Breadth & { sectors: (Breadth & { name: string })[] }
+  coverage: Coverage
+  risk: { state: string; factor: number; reasons: string[] }
+  constraints: { minCap: number; researchCap?: number; minTurnover: number; costBps: number }
+  weights: Record<Horizon, KeyMap<number>>
+  sources: Source[]
+  industry?: Record<string, { question: string; keys: string[] }>
+  context: { drivers?: Driver[]; macro: Macro[]; policy: News[]; agenda: Upcoming[] }
+  watch: Stock[]
+  sectors: string[]
+  plans: Record<Horizon, Basket>
+}
+export interface IndexData {
+  name: string
+  symbol: string
+  price: number
+  r1: number
+  r5: number
+  r20: number
+  r63: number
+  ma20: number
+  ma60: number
+  trend: string
+  series: [string, number][]
+}
+export interface Breadth {
+  count: number
+  amount: number
+  advance: Num
+  median: Num
+  up: number
+  flat: number
+  down: number
+}
+export interface Coverage {
+  drivers?: number
+  extended?: number
+  marketNotices?: number
+  onHold?: number
+  listings: number
+  traded: number
+  histories: number
+  rated: number
+  reports: number
+  recentReports: number
+  disclosureQueries: number
+  newsQueries: number
+  withFilings: number
+  withNews: number
+  wireCompanies?: number
+  wireStories?: number
+  wireLinks?: number
+  news: number
+  filings: number
+  excluded: KeyMap<number>
+  macro: number
+  policies: number
+  scheduled?: number
+  exDates?: number
+  target: number
+  shortlist: number
+  studyReused: boolean
+  historySources: KeyMap<number>
+  progress: KeyMap<number>
+}
+export interface Upcoming {
+  kind?: string
+  title: string
+  symbol: string
+  day: string
+  name?: string
+  url: string
+  source: string
+  timezone: string
+  observed: string
+}
+export interface News {
+  subject?: string
+  title: string
+  source: string
+  url: string
+  day: string
+  published: string
+  observed: string
+  kind: 'policy' | 'news' | 'filing' | 'wire'
+  precision: string
+  symbol: string
+  name?: string
+  sector?: string
+  level: 'info' | 'review' | 'hold'
+  category: string
+  topics: string[]
+}
+export interface Source {
+  requested?: number
+  fresh?: number
+  fallback?: number
+  failed?: number
+  days?: number
+  daysExpected?: number
+  pagesIncomplete?: number
+  name: string
+  url: string
+  count: number
+  fetched?: string
+  date?: string
+  forward?: boolean
+  state: string
+  kind: string
+}
+export interface Indicator {
+  key: string
+  name: string
+  value: number
+  day: string
+  unit: string
+  change: Num
+  delta: Num
+  source: string
+  url: string
+  stale: boolean
+  observed: string
+  published?: string
+  period: string
+  frequency: '旬' | '月' | '日'
+  caption?: string
+}
+export interface Driver extends Indicator {
+  group: string
+  history: [string, number][]
+}
+export interface Macro {
+  name: string
+  key: string
+  value: number
+  change: Num
+  day: string
+  unit: string
+  stale: boolean
+  monthly: boolean
+  url: string
+  observed: string
+  source: string
+}
+export interface Basket {
+  budget: number
+  remaining: number
+  loss: number
+  items: Plan[]
+  diagnostic: { title: string; notes: string[]; scale: number }
+}
+export interface Sizing {
+  shares: number
+  cost: number
+  loss: number
+  exposure: number
+  riskBudget: number
+  oneLot: number
+  step: number
+  reason: string
+}
+export interface Plan {
+  baseline?: { method: string; revision: string; period?: string; rated: number }
+  industry?: { question: string; items: Indicator[] }
+  market: Market
+  asOf: string
+  name: string
+  symbol: string
+  issuer: string
+  sector: string
+  currency: string
+  lot: number
+  horizon: number
+  entry: string
+  opening: string
+  midReview: string
+  expires: string
+  price: number
+  change: Num
+  score: number
+  rank: number
+  parts: KeyMap<number>
+  deductions: KeyMap<number>
+  levels: {
+    low: number
+    high: number
+    invalid: number
+    review: number
+    atr: number
+    lossPerShare: number
+    risk: number
+  }
+  status: 'observe' | 'paper' | 'conditional'
+  style: string
+  costBps: number
+  blockers: string[]
+  reason: string[]
+  warnings: string[]
+  alert: News | null
+  policy: News[]
+  condition: string
+  exit: string
+  events?: Upcoming[]
+  scale: number
+  sizing: Sizing
+  member?: boolean
+}
+export interface Stock {
+  exDate?: { day: string; days: number }
+  reportDate?: { day: string; days: number }
+  filingTopics?: string[]
+  wireCount?: number
+  lastNotice?: string
+  appointment?: string
+  daysAhead?: number
+  securityType?: string
+  extended?: boolean
+  market: Market
+  symbol: string
+  name: string
+  sector: string
+  group: string
+  board: string
+  price: Num
+  change: Num
+  date: string | null
+  pe: Num
+  amount: Num
+  cap: Num
+  roe: Num
+  profitYoY: Num
+  salesYoY: Num
+  period?: string
+  r5: Num
+  r20: Num
+  r63: Num
+  vol: Num
+  dd: Num
+  short: Num
+  long: Num
+  checked: boolean
+  alert: string | null
+  reason: string
+  shortBlock: string
+  longBlock: string
+  search: string
+}
+export interface Report {
+  period?: string
+  published: string
+  observed: string
+  kind: string
+  ccy: string
+  salesYoY: Num
+  profitYoY: Num
+  roe: Num
+  eps: Num
+  profit: Num
+  sales: Num
+  grossMargin: Num
+  netMargin: Num
+  cashPerShare: Num
+  debt: Num
+  source: string
+}
+export type Bar = [string, number, number, number, number, number, Num]
+export interface Detail {
+  related?: Stock[]
+  market: Market
+  asOf: string
+  id: number
+  facts: Stock
+  row: {
+    report: Report
+    name: string
+    symbol: string
+    lot: number
+    lotConfirmed: boolean
+    english?: string
+    quote: { pb: Num; prev: Num; amount: Num; open: Num; high: Num; low: Num }
+  }
+  stat: KeyMap<Num> | null
+  source?: string
+  chart: Bar[]
+  history: { source: string; count: number; fetched: string } | null
+  plans: Partial<Record<Horizon, Plan>>
+  evidence: {
+    items?: News[]
+    newsChecked?: boolean
+    filingsChecked?: boolean
+    filingsFallback?: boolean
+    newsIncomplete?: boolean
+  }
+  topics: string[]
+  policy: News[]
+  agenda?: Upcoming[]
+  links: { name: string; url: string }[]
+}
+export interface FollowUp {
+  steps: { day: string; step: number; closed: boolean }[]
+  score: Num
+  change: Num
+  notices: number
+  labels: string[]
+  unavailable: boolean
+  checked?: boolean
+  latest?: News
+  upcoming: Upcoming[]
+  newReport: boolean
+  currentPeriod?: string
+  changedModel: boolean
+  reason?: string
+  asOf?: string
+  attention: boolean
+}
+export interface Saved {
+  followUp: FollowUp
+  id: number
+  status: string
+  market: Market
+  symbol: string
+  horizon: number
+  created: string
+  day: string
+  note: string
+  payload: Plan
+  review: {
+    state: string
+    label: string
+    opening?: number
+    last?: string
+    return?: number
+    index?: Num
+    gain?: number
+    invalidOn?: string
+    reviewOn?: string
+    worst?: number
+    best?: number
+    sessions?: number
+  }
+}
+export interface Metric {
+  return: number
+  drawdown: number
+  mean: number
+  win: number
+  worst: number
+  best: number
+  stressed?: number
+  beat?: number
+  ic?: Num
+  missedEntries?: number
+  unresolvedExits?: number
+  stalePositionDays?: number
+  positions?: number
+}
+export interface Test {
+  periods: number
+  start: string
+  end: string
+  index: Metric
+  equalUniverse: number
+  metrics: KeyMap<Metric>
+  curve: { day: string; rule: number; blend?: number; rolling?: number; momentum: number; index: number }[]
+  cycles: {
+    signal: string
+    entry: string
+    exit: string
+    count: number
+    index: number
+    rule: number
+    blend?: number
+    rolling?: number
+    momentum: number
+  }[]
+}
+export interface MembershipTrial {
+  start: string
+  end: string
+  periods: number
+  universe: number
+  minEligible: number
+  maxEligible: number
+  rule: Metric
+  momentum: Metric
+  index: Metric
+}
+export type Method = 'rule' | 'momentum' | 'rolling' | 'blend'
+export interface Timing {
+  count: number
+  minPeriods: number
+  maxPeriods: number
+  median: number
+  lo: number
+  hi: number
+  medianIndex: number
+  medianStressed: number
+  positive: number
+  positiveStressed: number
+  fractionBeating: number
+  stressedBeating: number
+  lowerQuartile: number
+  medianExcess: number
+  fill: number
+  cash: number
+}
+export type Trials = Partial<Record<Method, { open: Timing; range: Timing }>>
+export interface ArchiveTrial {
+  low: number
+  high: number
+  metrics: Partial<Record<Method, Metric>>
+  timing: Trials
+}
+export interface FinanceTrial {
+  n: number
+  periods: number
+  required: number
+  minPeriods: number
+  skipped: number
+  coverage: number
+  includedCoverage?: Num
+  start?: string
+  end?: string
+  base?: Metric
+  overlay?: Metric
+  index?: Metric
+  positive?: number
+  difference?: number
+  qualityWeight?: number
+  growthWeight?: number
+  dates: { day: string; coverage: number; included: boolean }[]
+}
+export interface Monthly {
+  from: string
+  through: string
+  months: number
+  created: string
+  sessions: number
+  gaps: string[]
+  coverage: number
+  coverageMin: number
+  series: number
+  unique: number
+  fixedAt: string
+  targetMin: number
+  targetMax: number
+  quotedMin: number
+  quotedMax: number
+  start: string
+  end: string
+  periods: number
+  lagged: ArchiveTrial
+  fixed: ArchiveTrial
+  index: Metric
+  finance?: FinanceTrial
+}
+export interface Study {
+  conditional?: {
+    count: number
+    active: number
+    fill: number
+    positions: number
+    blocked: number
+    index: number
+    extra: number
+    worst: number
+    bestSignal: string
+    withoutBest: Num
+    minimum: number
+    interval: { lo: number; hi: number; block: number; draws: number } | null
+    table: { add: number; net: number; average: number; positive: number }[]
+  }
+  monthly?: Monthly
+  control?: {
+    through: string
+    quotedMin: number
+    quotedMax: number
+    fixed: MembershipTrial
+    historical: MembershipTrial
+  }
+  horizon: number
+  selected: Method
+  costBps: number
+  picks: number
+  universe: number
+  timing?: Trials
+  validationTiming?: Trials
+  validationSupported?: boolean
+  stressBps?: number
+  rollingFit?: {
+    ready: boolean
+    lastLabel?: string
+    matured: number
+    halfLife?: number
+    lookback?: number
+    trainedDays: number
+  }
+  features: number
+  benchmark: string
+  validation: Test
+  test: Test
+  testFit: { backend: string; rows: number; lastLabel?: string; split: string; sessions?: number }
+}

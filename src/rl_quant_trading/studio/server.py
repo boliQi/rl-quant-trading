@@ -1,0 +1,242 @@
+"""Loopback-only desktop service. No remote listener, broker credentials or trade routes."""
+
+from __future__ import annotations
+
+import gzip
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+from pathlib import Path
+import secrets
+import threading
+import time
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .jobs import Jobs
+from .markets import MARKETS
+from .store import Store, dump
+from .views import Workspace, events_for
+
+logger = logging.getLogger(__name__)
+MIME = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+}
+
+
+class Service(ThreadingHTTPServer):
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def __init__(self, db: Store, dist: Path, port=0):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.dist = dist.resolve()
+        self.url = f"http://127.0.0.1:{self.server_port}"
+        self.secret = secrets.token_urlsafe(24)
+        self.view = Workspace(db)
+        self.jobs = Jobs(self.view)
+        self.last_active = time.monotonic()
+        self.payloads = {}
+        self.lock = threading.RLock()
+
+    def dispatch_get(self, route, data):
+        m = data.get("m", "")
+        view = self.view
+        if route == "session":
+            return {"token": self.secret, "app": "zhiheng", "server": 1}
+        if route == "status":
+            return {
+                "job": self.jobs.status(),
+                "versions": {key: view.db.latest(key, version_only=True) for key in MARKETS},
+                "revision": view.revision,
+            }
+        if route == "home":
+            return view.home()
+        if route == "stocks":
+            return view.listing(m)
+        if route == "search":
+            return view.search(data.get("q", ""), m)
+        if route == "stock":
+            return view.detail(m, data.get("symbol", ""))
+        if route == "journal":
+            return view.journal()
+        if route == "forward":
+            from .forward import track
+
+            return track(view.db, m, int(data.get("h", 0)))
+        if route == "study":
+            studies = {h: dict(study) for h, study in view.state(m)["studies"].items()}
+            control = view.db.get("membership_check", m)
+            monthly = view.db.get("monthly_check", m)
+            for h, study in studies.items():
+                if control:
+                    study["control"] = {
+                        **control["studies"][h],
+                        "through": control["through"],
+                        "quotedMin": control["quotedMin"],
+                        "quotedMax": control["quotedMax"],
+                    }
+                if monthly:
+                    study["monthly"] = {
+                        **{k: v for k, v in monthly.items() if k != "studies"},
+                        **monthly["studies"][h],
+                    }
+            return studies
+        if route == "feed":
+            state = view.state(m)
+            return {"id": state["id"], "items": events_for(state)}
+        raise ValueError("读取请求无效")
+
+    def dispatch_post(self, route, data):
+        if route == "refresh":
+            return self.jobs.start(data.get("market"), data.get("mode"), data.get("symbol", ""))
+        if route == "cancel":
+            return self.jobs.cancel()
+        return self.view.mutate(route, data)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Zhiheng"
+    sys_version = ""
+    timeout = 12
+    server: Service
+
+    def log_message(self, *args):
+        pass  # Keep typed stock names and notes out of local logs.
+
+    def _send(self, status, body=b"", mime="application/json; charset=utf-8", *, compressed=False):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header(
+            "Cache-Control", "no-store" if self.path.startswith("/api/") else "no-cache"
+        )
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; "
+            "form-action 'none'; base-uri 'none'; object-src 'none'",
+        )
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        if status >= 400:
+            self.close_connection = True
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, code=200):
+        body = dump(data)
+        compress = len(body) >= 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
+        self._send(
+            code, gzip.compress(body, compresslevel=3) if compress else body, compressed=compress
+        )
+
+    def _allowed(self, *, api=False):
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+            return False
+        if self.headers.get("Origin", self.server.url) != self.server.url:
+            return False
+        if not api:
+            return True
+        if self.headers.get("X-Zhiheng") != "1":
+            return False
+        if self.command != "POST":
+            return True
+        return (
+            self.headers.get("Origin") == self.server.url
+            and self.headers.get_content_type() == "application/json"
+            and secrets.compare_digest(
+                self.headers.get("X-Session", "").encode(), self.server.secret.encode()
+            )
+        )
+
+    def _static(self, path):
+        dist = self.server.dist
+        rel = unquote(path[1:]) if path != "/" else "index.html"
+        if any(t in rel for t in ("..", "\\", ":", "\0")) or rel.startswith("/"):
+            return self._send(404)
+        file = (dist / rel).resolve()
+        if not file.is_relative_to(dist) or file.suffix not in MIME or not file.is_file():
+            return self._send(404)
+        self._send(200, file.read_bytes(), MIME[file.suffix])
+
+    def _handle(self):
+        if len(self.path) > 2048:
+            return self._send(414)
+        split = urlsplit(self.path)
+        api = split.path.startswith("/api/")
+        if split.scheme or split.netloc or not self._allowed(api=api):
+            return self._json({"error": "仅允许本机应用访问"}, 403)
+        if not api:
+            return self._static(split.path) if self.command == "GET" else self._send(405)
+        route = split.path[5:]
+        srv = self.server
+        srv.last_active = time.monotonic()
+        if self.command == "POST":
+            if (
+                self.headers.get("Transfer-Encoding")
+                or len(self.headers.get_all("Content-Length") or []) != 1
+            ):
+                return self._send(400)
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 24000:
+                return self._send(413)
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("无效请求")
+            return self._json(srv.dispatch_post(route, payload))
+        query = {k: values[-1] for k, values in parse_qs(split.query, max_num_fields=8).items()}
+        market = query.get("m")
+        if (
+            route in {"stocks", "feed", "study"}
+            and market in MARKETS
+            and "gzip" in self.headers.get("Accept-Encoding", "")
+        ):
+            key = (route, market)
+            with srv.lock:
+                version = srv.view.db.latest(market, version_only=True)
+                if route == "study":
+                    version = (
+                        version,
+                        srv.view.db.updated("monthly_check", market),
+                        srv.view.db.updated("membership_check", market),
+                        srv.view.revision,
+                    )
+                cached = srv.payloads.get(key)
+                if not cached or cached[0] != version:
+                    packed = gzip.compress(dump(srv.dispatch_get(route, query)), compresslevel=3)
+                    srv.payloads[key] = (version, packed)
+                body = srv.payloads[key][1]
+            return self._send(200, body, compressed=True)
+        return self._json(srv.dispatch_get(route, query))
+
+    def do_GET(self):
+        try:
+            self._handle()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            msg = (
+                str(exc)
+                if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError)
+                else "请检查请求参数"
+            )
+            self._json({"error": msg[:200]}, 400)
+        except Exception:
+            logger.exception("Desktop request failed")
+            self._json({"error": "读取失败，请查看本地日志"}, 500)
+
+    do_POST = do_GET

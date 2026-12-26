@@ -6,11 +6,12 @@
 - Compare PPO against the zero-residual, equal-weight and signal-ranked portfolios. Track both CSI 300 total return and price return.
 - Before reusing rankings in a decision-support product, review missing quotes, corporate actions, and costs. Reserve a fresh forward period for evaluation.
 
-## Planned investment research software
+## Local investment research desktop
 
-- Keep research and replay callable without a UI. The first integration points are the data manifest, workflow metadata, daily return files and replay report.
-- Add time-stamped filings and events with source links and correction history. Filter by the time information became available.
-- Show a watchlist and portfolio review with supporting evidence, uncertainty and risk. Leave investment decisions to the user. Evaluate any added model against the existing controls.
+- [Zhiheng](studio.md) now separates 5-session and 63-session plans across three markets. It includes a searchable equity directory, filings, news, industry observations, watchlists and locally recorded positions.
+- Compare four price rankings, delayed constituent snapshots, dated financial reports and opening conditions in the [validation workflow](studio_validation.md). The first pre-open allocation for each date and horizon remains frozen for forward review.
+- The next research priority is to grow the point-in-time archive and test full plans prospectively. Track revisions and omitted issuers, compare with simple investable baselines and retain decisions that stayed in cash.
+- Any future language model integration should link claims to timestamped sources and expose disagreements. Evaluate omissions and unsupported claims separately from financial performance. Keep allocation and order placement under human control.
 
 ## Track 2: Rule-Based Quant
 

@@ -1,0 +1,454 @@
+"""Read models for the desktop. Quotes and facts belong to a specific snapshot version."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from itertools import chain
+import re
+from threading import RLock
+from urllib.parse import quote
+
+import numpy as np
+
+from . import holdings
+from .industry import links as industry_links
+from .events import dedup, tags
+from .journal import follow_up, review
+from .markets import HORIZONS, MARKETS, UTC, VERSION, iso
+from .plans import allocate, defaults, expired, preferences, size
+from .portfolio import overview
+from .prices import SOURCES, yahoo_symbol
+from .preopen import checklist
+from .ranking import rounded
+from .store import Store
+
+
+def event_fields(snapshot, symbol):
+    """Window anchored to the local research date, including weekend disclosures."""
+    evidence = snapshot.get("evidence", {}).get(symbol, {})
+    agenda = snapshot.get("schedule", {}).get(symbol, [])
+    if not evidence.get("items") and not agenda:
+        return {}
+    market = MARKETS[snapshot["market"]]
+    local = datetime.fromisoformat(snapshot["created"]).astimezone(market.tz).date()
+    lower = (local - timedelta(days=13)).isoformat()
+    today = local.isoformat()
+    disclosures = [
+        v for v in evidence.get("items", []) if v["kind"] == "filing" and lower <= v["day"] <= today
+    ]
+    fields = {}
+    linked = sum(v["kind"] == "wire" for v in evidence.get("items", ()))
+    if linked:
+        fields["wireCount"] = linked
+    if disclosures:
+        fields["filingTopics"] = sorted({v.get("subject") or "其他" for v in disclosures})
+        fields["lastNotice"] = max(v["day"] for v in disclosures)
+    upcoming = min((x["day"] for x in agenda if x["day"] >= today), default=None)
+    if upcoming:
+        fields["appointment"] = upcoming
+        fields["daysAhead"] = (date.fromisoformat(upcoming) - local).days
+    for field, is_ex in (("exDate", True), ("reportDate", False)):
+        first = min(
+            (
+                x["day"]
+                for x in agenda
+                if x["day"] >= today and (x.get("kind") == "exDate") == is_ex
+            ),
+            default=None,
+        )
+        if first:
+            fields[field] = {"day": first, "days": (date.fromisoformat(first) - local).days}
+    return fields
+
+
+def compact(snapshot, symbol):
+    row = snapshot["rows"][symbol]
+    q, rpt = row["quote"], row["report"]
+    stat = snapshot["stats"].get(symbol, {})
+    ratings = snapshot["ratings"]
+    short, long = (ratings[str(h)].get(symbol, {}) for h in HORIZONS)
+    return {
+        **event_fields(snapshot, symbol),
+        "market": snapshot["market"],
+        "symbol": symbol,
+        "name": row["name"],
+        "securityType": row.get("securityType"),
+        "extended": bool(short and q.get("cap", 0) < MARKETS[snapshot["market"]].min_cap),
+        "sector": row["sector"],
+        "group": row["group"],
+        "board": row["board"],
+        "price": q.get("price"),
+        "change": q.get("change"),
+        "date": q.get("date"),
+        "pe": q.get("pe"),
+        "cap": q.get("cap"),
+        "amount": q.get("amount"),
+        "roe": rpt.get("roe"),
+        "profitYoY": rpt.get("profitYoY"),
+        "salesYoY": rpt.get("salesYoY"),
+        "period": rpt.get("period"),
+        "r5": stat.get("r5"),
+        "r63": stat.get("r63"),
+        "vol": stat.get("vol20"),
+        "r20": stat.get("r20"),
+        "dd": stat.get("dd63"),
+        "short": short.get("score"),
+        "long": long.get("score"),
+        "checked": bool(short.get("checked")),
+        "alert": short.get("alert", {}).get("level"),
+        "reason": snapshot["reasons"].get(symbol),
+        "shortBlock": "、".join(short.get("blockers", [])),
+        "longBlock": "、".join(long.get("blockers", [])),
+        "search": " ".join(s for s in [row.get("english"), row.get("pinyin")] if s),
+    }
+
+
+def stock_links(m, row):
+    code = row["symbol"]
+    yahoo = quote(yahoo_symbol(m, code), safe="")
+    trading = {
+        "cn": "https://quote.eastmoney.com/" + code[-2:].lower() + code[:6] + ".html",
+        "hk": "https://quote.eastmoney.com/hk/" + code[:5] + ".html",
+        "us": "https://quote.eastmoney.com/us/" + quote(code) + ".html",
+    }[m]
+    links = [
+        {"name": "行情与财务", "url": trading},
+        {"name": "Yahoo Finance", "url": f"https://finance.yahoo.com/quote/{yahoo}/"},
+    ]
+    if m == "cn" and row.get("org"):
+        links.append(
+            {
+                "name": "巨潮资讯",
+                "url": "https://www.cninfo.com.cn/new/disclosure/stock?stockCode="
+                + code[:6]
+                + "&orgId="
+                + quote(row["org"]),
+            }
+        )
+    elif m == "hk":
+        links.append(
+            {"name": "披露易", "url": "https://www1.hkexnews.hk/search/titlesearch.xhtml?lang=zh"}
+        )
+    elif m == "us":
+        links.append(
+            {
+                "name": "SEC EDGAR",
+                "url": "https://www.sec.gov/edgar/browse/?CIK=" + quote(row.get("cik") or code),
+            }
+        )
+    return links
+
+
+def chart(db: Store, data, symbol):
+    m = data["market"]
+    bars = db.series(m, symbol)
+    index = db.series(m, MARKETS[m].benchmark)
+    if bars is None or index is None or symbol not in data["bars"]:
+        return []
+    through = int(data["asOf"].replace("-", ""))
+    bars = bars[bars[:, 0] <= through][-760:]
+    if not len(bars):
+        return []
+    # Rebase adjusted bars to the last displayed close. Timestamp joins never forward-fill.
+    idx = dict(zip(index[:, 0].tolist(), index[:, 4].tolist()))
+    scale = bars[:, 6] / bars[:, 4] * (bars[-1, 4] / bars[-1, 6])
+    values = np.round(bars[:, 1:5] * scale[:, None], 4)
+    return [
+        [iso(d), *ohlc, int(vol), rounded(idx.get(d), 3)]
+        for d, ohlc, vol in zip(bars[:, 0], values.tolist(), bars[:, 5])
+    ]
+
+
+def events_for(snapshot, limit=None):
+    """Preserve all categories in the bounded snapshot. The UI filters before pagination."""
+    return dedup(
+        chain(
+            snapshot["context"]["policy"],
+            (
+                {**v, "name": snapshot["rows"][s]["name"], "sector": snapshot["rows"][s]["sector"]}
+                for s, events in snapshot["evidence"].items()
+                for v in events["items"]
+            ),
+        ),
+        limit=limit,
+    )
+
+
+def _lookup_key(text):
+    return re.sub(r"[\s.\-_]", "", text).casefold()
+
+
+class Workspace:
+    def __init__(self, db):
+        self.db: Store = db
+        self.lock = RLock()
+        self.cache = {}
+        self.lists = {}
+        self.search_keys = {}
+        self.issuers = {}
+        self.revision = 0
+
+    def state(self, m, *, required=True):
+        if m not in MARKETS:
+            raise ValueError("请选择有效市场")
+        with self.lock:
+            key = self.db.latest(m, version_only=True)
+            if not key:
+                if required:
+                    raise ValueError("此市场尚未生成数据，请先更新")
+                return None
+            if self.cache.get(m, {}).get("id") != key:
+                self.cache[m] = self.db.latest(m)
+                self.lists.pop(m, None)
+                self.search_keys.pop(m, None)
+                self.issuers.pop(m, None)
+            return self.cache[m]
+
+    def related(self, snapshot, symbol):
+        """Exact provider organization identifier, never ticker or partial-name matching."""
+        key = snapshot["rows"][symbol].get("issuerKey")
+        if not key:
+            return []
+        result = []
+        with self.lock:
+            for market in MARKETS:
+                other = self.state(market, required=False)
+                if not other:
+                    continue
+                if market not in self.issuers:
+                    table = {}
+                    for code, row in other["rows"].items():
+                        if row.get("issuerKey"):
+                            table.setdefault(row["issuerKey"], []).append(code)
+                    self.issuers[market] = table
+                for code in self.issuers[market].get(key, ()):
+                    if (market, code) != (snapshot["market"], symbol):
+                        result.append(compact(other, code))
+        return result
+
+    def listing(self, m):
+        with self.lock:
+            data = self.state(m)
+            if m not in self.lists:
+                self.lists[m] = [compact(data, s) for s in data["rows"]]
+            return {"market": m, "id": data["id"], "asOf": data["asOf"], "items": self.lists[m]}
+
+    def search(self, query, preferred="cn"):
+        key = _lookup_key(query[:100])
+        if not key:
+            return []
+        results = []
+        for m in MARKETS:
+            with self.lock:
+                data = self.state(m, required=False)
+                if not data:
+                    continue
+                if m not in self.search_keys:
+                    self.search_keys[m] = {
+                        code: (
+                            _lookup_key(code),
+                            _lookup_key(row["name"]),
+                            _lookup_key(row.get("pinyin") or ""),
+                            _lookup_key(row.get("english") or ""),
+                            _lookup_key(code.split(".")[0]),
+                        )
+                        for code, row in data["rows"].items()
+                    }
+                keys = self.search_keys[m]
+            for code, names in keys.items():
+                if key in names:
+                    priority = 0
+                elif any(item.startswith(key) for item in names):
+                    priority = 1
+                elif any(key in item for item in names):
+                    priority = 2
+                else:
+                    continue
+                q = data["rows"][code]["quote"]
+                results.append(((priority, m != preferred, -q.get("amount", 0), code), data, code))
+        return [
+            compact(data, symbol) for _, data, symbol in sorted(results, key=lambda x: x[0])[:18]
+        ]
+
+    def prefs(self):
+        return preferences(self.db.get("settings", "all", default=defaults()))
+
+    def home(self, now=None):
+        now = now or datetime.now(UTC)
+        markets = {}
+        prefs = self.prefs()
+        for m, market in MARKETS.items():
+            data = self.state(m, required=False)
+            view = {
+                "market": m,
+                "name": market.name,
+                "currency": market.currency,
+                "clock": market.clock(now),
+                "id": 0,
+                "timezone": market.timezone,
+            }
+            markets[m] = view
+            if data:
+                view.update(
+                    {
+                        key: data[key]
+                        for key in (
+                            "index",
+                            "asOf",
+                            "id",
+                            "created",
+                            "risk",
+                            "coverage",
+                            "elapsed",
+                            "mode",
+                            "breadth",
+                            "context",
+                            "sources",
+                            "weights",
+                            "constraints",
+                            "diagnostics",
+                        )
+                    }
+                )
+                positions = holdings.evaluate(data, prefs, self.db.holdings(m))
+                view["holdings"] = positions
+                view["plans"] = allocate(data, prefs, now, inventory=positions)
+                view["portfolio"] = overview(
+                    self.db, data, view["plans"], prefs, inventory=positions
+                )
+                followed = {
+                    item["symbol"] for basket in view["plans"].values() for item in basket["items"]
+                }
+                followed.update(item["symbol"] for item in self.db.watches(m))
+                followed.update(item["symbol"] for item in positions["items"])
+                agenda = [
+                    {**event, "name": data["rows"][sym]["name"]}
+                    for sym in followed
+                    for event in data.get("schedule", {}).get(sym, [])
+                ]
+                view["context"] = {
+                    **data["context"],
+                    "agenda": sorted(
+                        data["context"].get("agenda", []) + agenda, key=lambda item: item["day"]
+                    ),
+                }
+                view["stale"] = data["asOf"] < view["clock"]["expected"]
+                view["watch"] = [
+                    compact(data, row["symbol"])
+                    for row in self.db.watches(m)
+                    if row["symbol"] in data["rows"]
+                ]
+                view["preopen"] = checklist(self.db, data, view, now)
+                view["sectors"] = sorted(set(r["sector"] for r in data["rows"].values()))
+                view["industry"] = {s: industry_links(s) for s in view["sectors"]}
+        return {
+            "markets": markets,
+            "prefs": prefs,
+            "watching": self.db.watches(),
+            "version": VERSION,
+            "now": now.isoformat(timespec="seconds"),
+            "revision": self.revision,
+        }
+
+    def detail(self, m, code, now=None):
+        from .engine import make_plan
+
+        now = now or datetime.now(UTC)
+        data = self.state(m)
+        if code not in data["rows"]:
+            raise ValueError("找不到证券")
+        row = data["rows"][code]
+        evidence = data["evidence"].get(code, {})
+        bar = data["bars"].get(code)
+        source = SOURCES.get(bar["source"].split("+")[0]) if bar else None
+        topics = tags(row["sector"])
+        plans = {}
+        prefs = self.prefs()
+        positions = holdings.evaluate(data, prefs, self.db.holdings(m))
+        baskets = allocate(data, prefs, now, inventory=positions)
+        for h in HORIZONS:
+            if code not in data["ratings"][str(h)]:
+                continue
+            plan = next((item for item in baskets[str(h)]["items"] if item["symbol"] == code), None)
+            member = plan is not None
+            if not member:
+                plan = make_plan(data, code, h)
+                plan["sizing"] = size(plan, prefs, expired=expired(plan, now), inventory=positions)
+            plans[str(h)] = {**plan, "member": member}
+        return {
+            "market": m,
+            "asOf": data["asOf"],
+            "id": data["id"],
+            "row": row,
+            "related": self.related(data, code),
+            "facts": compact(data, code),
+            "stat": data["stats"].get(code),
+            "source": source,
+            "history": bar,
+            "chart": chart(self.db, data, code),
+            "plans": plans,
+            "evidence": evidence,
+            "topics": topics,
+            "policy": [
+                v for v in data["context"]["policy"] if set(v["topics"]).intersection(topics)
+            ][:8],
+            "links": stock_links(m, row),
+            "agenda": data.get("schedule", {}).get(code, []),
+        }
+
+    def journal(self, now=None):
+        now = now or datetime.now(UTC)
+        plans = self.db.saved()
+        for m, market in MARKETS.items():
+            records = [r for r in plans if r["market"] == m]
+            if not records:
+                continue
+            data = self.state(m, required=False)
+            bars = self.db.read_market(m, {r["symbol"] for r in records} | {market.benchmark})
+            for item in records:
+                item["review"] = review(
+                    item["payload"],
+                    item["created"],
+                    bars.get(item["symbol"]),
+                    now,
+                    bars.get(market.benchmark),
+                )
+                item["followUp"] = follow_up(
+                    data, item["payload"], item["created"], item["review"], now
+                )
+        return plans
+
+    def mutate(self, action: str, payload: dict):
+        m, symbol = payload.get("market"), payload.get("symbol")
+        note = payload.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > 2400):
+            raise ValueError("请将笔记限制在 2400 字以内")
+        if action == "watch":
+            enabled = payload.get("enabled")
+            if type(enabled) is not bool or m not in MARKETS or not isinstance(symbol, str):
+                raise ValueError("参数无效")
+            if enabled and symbol not in self.state(m)["rows"]:
+                raise ValueError("证券不在当前市场")
+            self.db.watch(m, symbol, enabled, note)
+        elif action == "save":
+            data = self.state(m)
+            h = str(payload.get("horizon"))
+            if h not in ("5", "63") or payload.get("id") != data["id"]:
+                raise ValueError("研究已更新，请重新查看计划")
+            plan = self.detail(m, symbol)["plans"].get(h)
+            if not plan:
+                raise ValueError("此股票尚无计划")
+            self.db.save_plan(m, plan)
+        elif action == "journal":
+            if type(payload.get("id")) is not int or not self.db.change_plan(
+                payload["id"], payload.get("status"), note or ""
+            ):
+                raise ValueError("该记录已移除")
+        elif action == "holding":
+            holdings.save(self.db, self.state(m), payload)
+        elif action == "settings":
+            self.db.put("settings", "all", preferences(payload))
+        else:
+            raise ValueError("未知操作")
+        self.revision += 1
+        return {"ok": True, "revision": self.revision}

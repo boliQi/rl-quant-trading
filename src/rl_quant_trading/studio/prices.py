@@ -1,0 +1,326 @@
+"""Daily histories, independent quote checks, and bounded incremental updates."""
+
+from __future__ import annotations
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime
+import re
+from urllib.parse import quote
+
+import numpy as np
+
+from .markets import Market, date_id, iso
+from .net import Client, FeedError
+from .store import Store
+from .universe import vendor_code
+
+CSI_INDEX = "https://www.csindex.com.cn/csindex-home/perf/index-perf"
+YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
+EM_KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+TENCENT_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/"
+SOURCES = {
+    "yahoo": "Yahoo Finance",
+    "em": "东方财富",
+    "tencent": "腾讯证券",
+    "csi": "中证指数",
+}
+LIMIT = 1550
+PRICE_EPS = 0.003
+
+
+def yahoo_symbol(market: str, symbol: str) -> str:
+    if symbol.startswith("^"):
+        return symbol
+    if market == "cn":
+        return symbol.replace(".SH", ".SS")
+    if market == "hk":
+        return str(int(symbol.split(".")[0])).zfill(4) + ".HK"
+    return symbol.replace(".", "-")
+
+
+def clean_bars(rows, through: date, *, index=False) -> np.ndarray:
+    x = np.asarray(rows, dtype="<f8")
+    if x.ndim != 2 or x.shape[1] != 7 or not len(x):
+        raise FeedError("日线为空")
+    valid = np.isfinite(x).all(axis=1) & (x[:, 0] <= date_id(through))
+    valid &= (x[:, 0] >= 19900101) & (x[:, 1:5] > 0).all(axis=1) & (x[:, 6] > 0)
+    valid &= x[:, 2] >= np.maximum(x[:, 1], x[:, 4]) * 0.9999
+    valid &= x[:, 3] <= np.minimum(x[:, 1], x[:, 4]) * 1.0001
+    valid &= x[:, 5] >= 0
+    if not index:
+        valid &= x[:, 5] > 0
+    x = x[valid]
+    if not len(x) or not (np.diff(x[:, 0]) > 0).all():
+        raise FeedError("无有效交易日或日线时间重复")
+    return x[-LIMIT:]
+
+
+def _agrees(a, b, tolerance=PRICE_EPS):
+    return bool(a and b and a > 0 and b > 0 and abs(a / b - 1) <= tolerance)
+
+
+def _point(quote_row: dict) -> np.ndarray | None:
+    if not all(
+        quote_row.get(k) and quote_row[k] > 0 for k in ("open", "high", "low", "price", "shares")
+    ):
+        return None
+    price = quote_row["price"]
+    return np.array(
+        [
+            int(quote_row["date"].replace("-", "")),
+            quote_row["open"],
+            quote_row["high"],
+            quote_row["low"],
+            price,
+            quote_row["shares"],
+            price,
+        ],
+        dtype="<f8",
+    )
+
+
+def append_session(existing: np.ndarray, quote_row: dict, previous_day: date, through: date):
+    """Append a single session only if the reported reference price still agrees."""
+    if (
+        not len(existing)
+        or existing[-1, 0] != date_id(previous_day)
+        or quote_row.get("date") != str(through)
+    ):
+        return None
+    if not _agrees(existing[-1, 4], quote_row.get("prev"), 0.0001):
+        # An ex-rights day or a corporate action requires the full adjusted path.
+        return None
+    point = _point(quote_row)
+    if point is None or abs(point[4] / existing[-1, 4] - 1) > 0.35:
+        return None
+    point[6] *= existing[-1, 6] / existing[-1, 4]
+    result = clean_bars(np.vstack([existing, point]), through)
+    return result if result[-1, 0] == date_id(through) else None
+
+
+def _yahoo(client: Client, market: Market, symbol: str, quote_row: dict, day: date) -> np.ndarray:
+    ticker = yahoo_symbol(market.code, symbol)
+    raw = client.json(
+        YAHOO + quote(ticker, safe=""),
+        params={"interval": "1d", "range": "5y", "events": "div,splits"},
+        gap=1.35,
+        timeout=12,
+    )
+    data = raw["chart"]["result"][0]
+    meta = data["meta"]
+    if meta["symbol"].upper() != ticker.upper() or meta.get("currency") != market.currency:
+        raise FeedError("证券代码或币种不一致")
+    q = data["indicators"]["quote"][0]
+    closes = data["indicators"]["adjclose"][0]["adjclose"]
+    days = [date_id(datetime.fromtimestamp(t, market.tz).date()) for t in data["timestamp"]]
+    x = np.column_stack(
+        [days, q["open"], q["high"], q["low"], q["close"], q["volume"], closes]
+    ).astype("<f8")
+    # Some HK half-day bars arrive with zero volume. Use the independently
+    # timestamped full OHLC quote, never an invented volume or a carried fill.
+    if (
+        len(x)
+        and x[-1, 0] == date_id(day)
+        and not x[-1, 5] > 0
+        and quote_row.get("date") == str(day)
+    ):
+        point = _point(quote_row)
+        if point is not None and _agrees(meta.get("regularMarketPrice"), point[4]):
+            x[-1] = point
+    return clean_bars(x, day, index=symbol == market.benchmark)
+
+
+def _em(client: Client, market: Market, symbol: str, quote_row: dict, day: date) -> np.ndarray:
+    if market.code == "cn":
+        sid = ("1." if symbol.endswith(".SH") else "0.") + symbol[:6]
+    elif market.code == "hk":
+        sid = "116." + symbol[:5]
+    else:
+        suffix = quote_row.get("id", "").split(".")[-1]
+        sid = {"OQ": "105.", "N": "106.", "A": "107.", "AM": "107."}.get(suffix, "105.") + symbol
+    raw = client.json(
+        EM_KLINE,
+        params={
+            "secid": sid,
+            "klt": 101,
+            "fqt": 1,
+            "lmt": 1400 if market.code == "hk" else LIMIT,
+            "end": 20500101,
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+        },
+        gap=0.78,
+    )
+    data = raw["data"]
+    if not data or data["code"] != sid.split(".", 1)[1]:
+        raise FeedError("未匹配历史代码")
+    rows = []
+    multiplier = 100 if market.code == "cn" else 1
+    for line in data["klines"]:
+        dt, op, close, high, low, vol = line.split(",")[:6]
+        rows.append(
+            [int(dt.replace("-", "")), op, high, low, close, float(vol) * multiplier, close]
+        )
+    return clean_bars(rows, day)
+
+
+def _tencent(client: Client, market: Market, symbol: str, quote_row: dict, day: date) -> np.ndarray:
+    ticker = vendor_code(market.code, symbol)
+    if market.code == "us":
+        full = quote_row.get("id", "")
+        if not re.fullmatch(r"[A-Z.]+\.(?:OQ|N|AM|A)", full):
+            raise FeedError("美股缺少交易所标识")
+        ticker = "us" + full
+    prefix = {"cn": "", "hk": "hk", "us": "us"}[market.code]
+    url = TENCENT_KLINE + prefix + "fqkline/get"
+    data = client.json(url, params={"param": f"{ticker},day,,,640,qfq"}, gap=1.12)["data"][ticker]
+    rows = []
+    for bar in data.get("qfqday") or data["day"]:
+        dt, op, close, high, low, vol = bar[:6]
+        rows.append(
+            [
+                int(dt.replace("-", "")),
+                op,
+                high,
+                low,
+                close,
+                float(vol) * (100 if market.code == "cn" else 1),
+                close,
+            ]
+        )
+    return clean_bars(rows, day)
+
+
+def fetch_index(client: Client, market: Market, day: date) -> tuple[str, np.ndarray]:
+    if market.code != "cn":
+        bars = _yahoo(client, market, market.benchmark, {}, day)
+        name = "yahoo"
+    else:
+        raw = client.json(
+            CSI_INDEX,
+            params={"indexCode": "000300", "startDate": "20200102", "endDate": str(date_id(day))},
+        )
+        rows = [
+            [
+                d["tradeDate"],
+                d["open"],
+                d["high"],
+                d["low"],
+                d["close"],
+                d.get("tradingVol") or 0,
+                d["close"],
+            ]
+            for d in raw["data"]
+            if d["indexCode"] == "000300"
+        ]
+        bars = clean_bars(rows, day, index=True)
+        name = "csi"
+    if len(bars) < 300:
+        raise FeedError("基准数据不足")
+    return name, bars
+
+
+def fetch_history(client: Client, market: Market, row: dict, day: date):
+    code, q = row["symbol"], row["quote"]
+    if q.get("date") != day.isoformat():
+        raise FeedError("缺少同日交叉报价")
+    order = {
+        "cn": ["em", "yahoo", "tencent"],
+        "hk": ["em", "yahoo", "tencent"],
+        "us": ["yahoo", "tencent", "em"],
+    }[market.code]
+    if code.endswith(".BJ"):
+        order = ["em", "tencent"]
+    issues = []
+    for key in order:
+        try:
+            method = {"yahoo": _yahoo, "em": _em, "tencent": _tencent}[key]
+            bars = method(client, market, code, q, day)
+            if iso(bars[-1, 0]) != str(day):
+                raise FeedError("未同步至最近收盘")
+            if not _agrees(bars[-1, 4], q.get("price")):
+                raise FeedError("收盘价交叉核对不一致")
+            return key, bars
+        except (ValueError, IndexError, TypeError, KeyError, FeedError) as exc:
+            issues.append(f"{key} {str(exc)[:60]}")
+    raise FeedError(" / ".join(issues))
+
+
+def update_panel(
+    client: Client,
+    db: Store,
+    market: Market,
+    rows: dict,
+    symbols: list[str],
+    day: date,
+    *,
+    workers=3,
+    deep=False,
+    network_budget=None,
+    renew=(),
+) -> dict:
+    """All downloads are restartable. Old snapshots remain visible while warming the cache."""
+    info = db.bar_info(market.code)
+    counts, errors = Counter(), {}
+    adjusted = set(renew)
+    needed = []
+    prev = market.shift(day, -1)
+    total = len(symbols)
+    previous_id, current_id = date_id(prev), date_id(day)
+    for start in range(0, total, 128):
+        client.check()
+        batch = symbols[start : start + 128]
+        previous = {
+            s
+            for s in batch
+            if not deep and s not in adjusted and info.get(s, {}).get("last_day") == previous_id
+        }
+        histories = db.read_market(market.code, previous) if previous else {}
+        updates = []
+        for symbol in batch:
+            if not deep and info.get(symbol, {}).get("last_day") == current_id:
+                counts["cache"] += 1
+                continue
+            if symbol in histories:
+                fresh = append_session(histories[symbol], rows[symbol]["quote"], prev, day)
+                if fresh is not None:
+                    source = info[symbol]["source"].split("+")[0] + "+qt"
+                    updates.append((symbol, source, fresh))
+                    continue
+            needed.append(symbol)
+        if updates:
+            client.check()
+            db.write_bars_many(market.code, updates)
+            counts["incremental"] += len(updates)
+            client.report(market.code, "bars", start + len(batch) - len(needed), total)
+    if network_budget is not None and len(needed) > network_budget:
+        counts["deferred"] = len(needed) - network_budget
+        needed = needed[:network_budget]
+    done = total - len(needed)
+    client.report(market.code, "bars", done, total)
+
+    def collect(code):
+        client.check()
+        source, series = fetch_history(client, market, rows[code], day)
+        db.write_bars(market.code, code, source, series)
+        return source
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = {pool.submit(collect, code): code for code in needed}
+        try:
+            for f in as_completed(pending):
+                client.check()
+                code = pending[f]
+                try:
+                    counts[f.result()] += 1
+                except FeedError as exc:
+                    counts["skipped"] += 1
+                    errors[code] = str(exc)
+                done += 1
+                client.report(market.code, "bars", done, total)
+        finally:
+            for future in pending:
+                future.cancel()
+    db.put("quote_errors", market.code, errors)
+    return dict(counts)

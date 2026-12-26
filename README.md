@@ -1,11 +1,34 @@
 # RL Quant Trading
 
 [![Tests](https://github.com/boliQi/rl-quant-trading/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/boliQi/rl-quant-trading/actions/workflows/tests.yml)
-[English guide](README.en.md) · [研究路线](docs/roadmap.md) · [实验笔记](docs/research/README.md) · [模拟调仓](docs/automation_trading_system.md)
+[English guide](README.en.md) · [知衡投研使用手册](docs/studio.md) · [研究路线](docs/roadmap.md) · [实验笔记](docs/research/README.md) · [模拟调仓](docs/automation_trading_system.md)
 
-面向 A 股的量化研究项目。用同一组候选股票比较等权、按信号配权和 PPO 调权，观察收益、回撤、换手和交易约束的影响。仓库还保留了美股均线策略和单股强化学习实验。
+这个项目提供两条可以独立运行的工作流。**知衡投研**是面向 A 股、港股和美股的本机研究工作台，分别生成 5 日与 63 个交易日的条件计划。**组合实验**用同一组候选股票比较等权、按信号配权和 PPO 调权，观察收益、回撤、换手和交易约束的影响。
 
 **当前阶段为研究与模拟。** 交易适配器仅输出本地模拟指令，没有连接券商。历史模拟结果不能代表未来收益。
+
+## 启动知衡投研
+
+建议使用 Python 3.11 和 Node.js 24。在仓库根目录、已激活的 Python 环境中完成首次构建。
+
+```powershell
+python -m pip install -e ".[studio]"
+npm --prefix studio-ui ci
+npm --prefix studio-ui run build
+python -m rl_quant_trading.studio
+```
+
+在 Windows 上，已配置环境的用户可以双击 `studio.cmd`，也可以运行 `.\scripts\install_studio_shortcut.ps1` 安装快捷方式。首次启动后在数据中心更新市场。名录、日线、笔记和个人仓位各自保存在本机，仓库不分发预装行情。
+
+在「三地计划」核对当地开盘日、价格带、失效条件、行业上限和模拟资金占用。在「信息追踪」与「行业观察」查阅公告和外部证据，在「计划复盘」跟踪保存后的真实行情。综合分只表示同市场排序。历史证据薄弱时，软件会缩小模拟额度或只展示观察项。
+
+[安装、隐私与数据覆盖](docs/studio.md) · [验证方法与局限](docs/studio_validation.md)
+
+### 界面预览
+
+![知衡投研个股对比，使用离线测试数据](docs/images/studio-comparison.png)
+
+图中价格、企业与指数均由离线测试生成。桌面端可在同一市场对比四只股票，切换 5、20、63、126 或 252 个交易日，核对公告、财报、风险和计划变化。
 
 ## 先跑一个离线示例
 
@@ -20,7 +43,7 @@ python examples/offline_portfolio.py
 python -m pytest -q
 ```
 
-如果已有独立的 Python 环境，可以用 `python -m pip install -e ".[dev]"` 安装离线示例和测试所需的依赖。要运行下面的 A 股研究流程，再安装 `python -m pip install akshare lightgbm scikit-learn requests`。
+如果已有独立的 Python 环境，可以用 `python -m pip install -e ".[dev,studio]"` 安装离线示例和测试所需的依赖。要运行下面的 A 股研究流程，再安装 `python -m pip install akshare`。
 
 若 Windows 提示无权访问 pytest 默认临时目录，可在 PowerShell 中为本次测试指定一个全新的临时目录。pytest 会清空指定目录，请勿指向已有数据。
 

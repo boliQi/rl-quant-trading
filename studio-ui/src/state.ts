@@ -1,0 +1,224 @@
+import { computed, ref, shallowRef, watch } from 'vue'
+import type { Horizon, Home, Job, Market, MarketData, Mode, Page, Plan, Saved } from './types'
+import { api } from './api'
+import { labels, labelKey, markets, pages } from './format'
+
+export const home = shallowRef<Home>()
+export const isLoading = ref(false)
+export const error = ref('')
+export const offline = ref(false)
+export const saved = shallowRef<Saved[]>([])
+export const job = shallowRef<Job>()
+export const expandedJob = ref(false)
+export const time = shallowRef(new Date())
+export const page = ref<Page>('home')
+export const market = ref<Market>(markets.find((m) => m === localStorage.getItem('market')) || 'cn')
+export const horizon = ref<Horizon>(localStorage.getItem('horizon') === '5' ? '5' : '63')
+export const active = computed<MarketData>(() => home.value?.markets[market.value] as MarketData)
+export const version = computed(() => active.value?.id)
+export const dark = ref(localStorage.getItem('theme') === 'dark')
+export const greenUp = ref(localStorage.getItem('palette') === 'green')
+export const collapsed = ref(localStorage.getItem('collapsed') === 'yes')
+export const showNav = ref(false)
+export const showSearch = ref(false)
+export const refreshMenu = ref(false)
+export const drawer = shallowRef<{ m: Market; symbol: string; tab?: string; h: Horizon }>()
+export const industryFocus = ref('')
+export const sectorLink = ref('')
+export const catalogLink = ref('')
+export const notices = ref<{ id: number; message: string; type: 'info' | 'error' }[]>([])
+export const watches = computed(
+  () => new Map((home.value?.watching || []).map((w) => [labelKey(w.market, w.symbol), w])),
+)
+export const isWatched = (m: Market, symbol: string) => watches.value.has(labelKey(m, symbol))
+export const savedPlan = (p: Plan) =>
+  saved.value.find(
+    (x) => x.market === p.market && x.day === p.asOf && x.symbol === p.symbol && x.horizon === p.horizon,
+  )
+let counter = 0,
+  inflight = 0,
+  lastLoaded = 0,
+  pollTimer = 0,
+  disposed = false,
+  pollActive = false
+let clockTimer = 0
+
+export function notify(message: string, type: 'info' | 'error' = 'info') {
+  const id = ++counter
+  notices.value = [...notices.value.slice(-2), { id, message, type }]
+  window.setTimeout(() => dismiss(id), type === 'error' ? 8500 : 3600)
+}
+export function dismiss(id: number) {
+  notices.value = notices.value.filter((n) => n.id !== id)
+}
+export const message = (e: unknown) => (e instanceof Error ? e.message : '操作未完成')
+
+export function go(target: Page, m: Market = market.value) {
+  page.value = target
+  market.value = m
+  drawer.value = undefined
+  showNav.value = false
+  refreshMenu.value = false
+  showSearch.value = false
+  document.getElementById('workspace')?.scrollTo(0, 0)
+  if (location.hash !== '#/' + target + '/' + m) location.hash = '/' + target + '/' + m
+}
+function fromHash() {
+  const [p, m] = location.hash.replace(/^#\/?/, '').split('/')
+  if (markets.includes(m as Market)) market.value = m as Market
+  if (Object.hasOwn(pages, p)) page.value = p as Page
+  document.title = pages[page.value] + ' · 知衡投研'
+  drawer.value = undefined
+  document.getElementById('workspace')?.scrollTo(0, 0)
+}
+export function openStock(m: Market, symbol: string, tab?: string, h = horizon.value) {
+  showSearch.value = false
+  refreshMenu.value = false
+  drawer.value = { m, symbol, tab, h }
+}
+export function openSector(sector: string) {
+  sectorLink.value = sector
+  go('screener')
+}
+export function openGroup(group: string) {
+  catalogLink.value = group
+  go('screener')
+}
+export async function load(silent = false) {
+  const n = ++inflight
+  if (!silent) isLoading.value = true
+  try {
+    const [data, records] = await Promise.all([api.home(), api.journal()])
+    if (n !== inflight) return
+    error.value = ''
+    offline.value = false
+    home.value = data
+    saved.value = records
+    lastLoaded = Date.now()
+  } catch (e) {
+    if (n !== inflight) return
+    if (home.value) offline.value = true
+    else error.value = message(e)
+  } finally {
+    if (n === inflight) isLoading.value = false
+  }
+}
+async function poll() {
+  if (disposed || pollActive) return
+  pollActive = true
+  try {
+    const status = await api.status()
+    const old = job.value
+    job.value = status.job
+    const updated =
+      !home.value ||
+      status.revision !== home.value.revision ||
+      markets.some((m) => status.versions[m] !== home.value?.markets[m].id)
+    if ((updated || Date.now() - lastLoaded > 60_000 || offline.value) && !isLoading.value) await load(true)
+    if (old?.running && !status.job.running && old.id === status.job.id) {
+      if (Object.keys(status.job.errors).length) expandedJob.value = true
+      else {
+        expandedJob.value = false
+        notify(status.job.cancelled ? '更新已取消，已保留完整结果' : '研究数据已更新')
+      }
+    }
+  } catch {
+    offline.value = true
+  } finally {
+    pollActive = false
+    window.clearTimeout(pollTimer)
+    if (!disposed) pollTimer = window.setTimeout(poll, job.value?.running ? 1200 : 8000)
+  }
+}
+export async function refresh(m: Market | 'all', mode: Mode = 'daily', symbol?: string) {
+  refreshMenu.value = false
+  if (job.value?.running) {
+    expandedJob.value = true
+    return
+  }
+  try {
+    job.value = await api.refresh(m, mode, symbol)
+    expandedJob.value = true
+    window.clearTimeout(pollTimer)
+    pollTimer = window.setTimeout(poll, 650)
+  } catch (e) {
+    notify(message(e), 'error')
+  }
+}
+export async function cancelJob() {
+  try {
+    job.value = await api.cancel()
+  } catch (e) {
+    notify(message(e), 'error')
+  }
+}
+export async function change(action: Parameters<typeof api.update>[0], payload: object, description: string) {
+  try {
+    await api.update(action, payload)
+    await load(true)
+    if (description) notify(description)
+    return true
+  } catch (e) {
+    notify(message(e), 'error')
+    return false
+  }
+}
+export async function toggleWatch(m: Market, symbol: string, note?: string) {
+  const enabled = note !== undefined || !isWatched(m, symbol)
+  if (
+    !enabled &&
+    watches.value.get(labelKey(m, symbol))?.note &&
+    !window.confirm('移出自选也会移除这条自选笔记。确认移出？')
+  )
+    return false
+  return change(
+    'watch',
+    { market: m, symbol, enabled, note },
+    note !== undefined ? '已保存自选笔记' : enabled ? '已添加到' + labels[m] + '自选' : '已移出自选',
+  )
+}
+export function save(p: Plan) {
+  if (savedPlan(p)) {
+    go('journal', p.market)
+    return
+  }
+  const id = home.value?.markets[p.market].id
+  return change(
+    'save',
+    { market: p.market, symbol: p.symbol, horizon: p.horizon, id },
+    '已保存计划，可在「计划复盘」查看',
+  )
+}
+export async function boot() {
+  disposed = false
+  fromHash()
+  window.addEventListener('hashchange', fromHash)
+  clockTimer = window.setInterval(() => (time.value = new Date()), 15_000)
+  await load()
+  await poll()
+}
+export function release() {
+  disposed = true
+  window.removeEventListener('hashchange', fromHash)
+  window.clearInterval(clockTimer)
+  window.clearTimeout(pollTimer)
+}
+watch(
+  dark,
+  (v) => {
+    document.documentElement.dataset.theme = v ? 'dark' : 'light'
+    localStorage.setItem('theme', v ? 'dark' : 'light')
+  },
+  { immediate: true },
+)
+watch(
+  greenUp,
+  (v) => {
+    document.documentElement.dataset.up = v ? 'green' : 'red'
+    localStorage.setItem('palette', v ? 'green' : 'red')
+  },
+  { immediate: true },
+)
+watch(market, (v) => localStorage.setItem('market', v))
+watch(horizon, (v) => localStorage.setItem('horizon', v))
+watch(collapsed, (v) => localStorage.setItem('collapsed', v ? 'yes' : 'no'))

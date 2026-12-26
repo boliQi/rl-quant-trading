@@ -7,3 +7,10 @@
 *.json text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
+*.pyw text eol=lf
+*.ts text eol=lf
+*.css text eol=lf
+*.vue text eol=lf
+*.svg text eol=lf
+*.html text eol=lf
+*.cmd text eol=crlf

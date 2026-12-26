@@ -2,7 +2,24 @@
 
 [中文首页](README.md) · [Automation](docs/automation_trading_system.md) · [Roadmap](docs/roadmap.md)
 
-Compare rule-based strategies, equity selection and PPO allocation on historical data. The main workflow focuses on A-share portfolios. The execution adapter produces mock orders only.
+The local Chinese-language research desktop covers mainland China, Hong Kong and US equities. It separates 5-session observations from 63-session plans and links filings, industry data and economic calendars. The separate portfolio experiments compare rule-based strategies, equity selection and PPO allocation on historical data. All trading is simulated.
+
+## Local desktop
+
+Use Python 3.11 and Node.js 24 from the repository root.
+
+```sh
+python -m pip install -e ".[dev,studio]"
+npm --prefix studio-ui ci
+npm --prefix studio-ui run build
+python -m rl_quant_trading.studio
+```
+
+On Windows, use `studio.cmd` after building. A loopback server opens a dedicated Edge window. Use `python -m rl_quant_trading.studio --serve` to open the printed local address manually. The public repository contains no market database. Populate each market from the desktop or use `--refresh all`. Data access depends on provider availability. A full history expansion can take hours and resumes from local checkpoints. See the [guide](docs/studio.md) and [validation notes](docs/studio_validation.md).
+
+![Zhiheng desktop comparison using synthetic data](docs/images/studio-comparison.png)
+
+The screenshot uses synthetic companies, prices and index levels. The desktop compares up to four stocks on the same exchange calendar. It also tracks changes to the first published plan and lists upcoming events, disclosure checks and local opening times.
 
 ## Repository Layout
 
@@ -37,7 +54,7 @@ conda activate quant-research-execution
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,studio]"
 python -m pip install akshare lightgbm scikit-learn backtesting requests
 ```
 

@@ -29,8 +29,19 @@ jobs:
       - name: Install the package and CPU dependencies
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e ".[dev]" lightgbm scikit-learn
+          python -m pip install -e ".[dev,studio]"
       - name: Run the offline example
         run: python examples/offline_portfolio.py
       - name: Run tests
         run: python -m pytest -q
+      - name: Build local desktop interface
+        working-directory: studio-ui
+        run: |
+          node --version
+          npm ci --no-fund --no-audit
+          npm run build
+      - name: Exercise the desktop against a temporary synthetic database
+        working-directory: studio-ui
+        run: |
+          npx playwright install --with-deps chromium
+          npm test

@@ -5,9 +5,6 @@ dependencies:
   - python=3.11
   - pip
   - pip:
-      - -e .[dev]
-      - requests>=2.31
+      - -e .[dev,studio]
       - akshare>=1.16
       - backtesting>=0.3
-      - lightgbm>=4.5
-      - scikit-learn>=1.4

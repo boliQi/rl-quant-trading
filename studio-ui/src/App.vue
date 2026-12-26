@@ -1,0 +1,395 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import {
+  LayoutDashboard,
+  Star,
+  ScanSearch,
+  NotebookTabs,
+  Newspaper,
+  ChartNoAxesCombined,
+  Database,
+  Settings2,
+  Search,
+  Moon,
+  Sun,
+  RefreshCw,
+  ChevronDown,
+  PanelLeft,
+  Menu,
+  X,
+  ChevronRight,
+  LoaderCircle,
+  CircleCheck,
+  TriangleAlert,
+  AlertCircle,
+  DatabaseZap,
+  History,
+  WifiOff,
+  ShieldCheck,
+  Globe2,
+  ArrowUpRight,
+  Layers3,
+  ChartNoAxesColumn,
+  Columns3,
+} from '@lucide/vue'
+import type { Market, Page } from './types'
+import { labels, markets, pages, clock, dt, num } from './format'
+import {
+  active,
+  boot,
+  cancelJob,
+  collapsed,
+  dark,
+  dismiss,
+  drawer,
+  error,
+  expandedJob,
+  go,
+  home,
+  isLoading,
+  job,
+  load,
+  market,
+  notices,
+  offline,
+  page,
+  refresh,
+  refreshMenu,
+  release,
+  showNav,
+  showSearch,
+  time,
+} from './state'
+import Dashboard from './pages/Dashboard.vue'
+import EmptyMarket from './components/EmptyMarket.vue'
+import MarketToggle from './components/MarketToggle.vue'
+import SearchDialog from './components/SearchDialog.vue'
+
+const StockDrawer = defineAsyncComponent(() => import('./components/StockDrawer.vue'))
+const views = {
+  home: Dashboard,
+  book: defineAsyncComponent(() => import('./pages/Book.vue')),
+  screener: defineAsyncComponent(() => import('./pages/Screener.vue')),
+  watch: defineAsyncComponent(() => import('./pages/Watch.vue')),
+  journal: defineAsyncComponent(() => import('./pages/Journal.vue')),
+  compare: defineAsyncComponent(() => import('./pages/Compare.vue')),
+  industry: defineAsyncComponent(() => import('./pages/Industry.vue')),
+  events: defineAsyncComponent(() => import('./pages/Events.vue')),
+  validation: defineAsyncComponent(() => import('./pages/Validation.vue')),
+  sources: defineAsyncComponent(() => import('./pages/Sources.vue')),
+  settings: defineAsyncComponent(() => import('./pages/Settings.vue')),
+}
+const groups = [
+  {
+    title: '工作空间',
+    links: [
+      { id: 'home', icon: LayoutDashboard },
+      { id: 'book', icon: Layers3 },
+      { id: 'screener', icon: ScanSearch },
+      { id: 'watch', icon: Star },
+      { id: 'journal', icon: NotebookTabs },
+    ],
+  },
+  {
+    title: '研究工具',
+    links: [
+      { id: 'compare', icon: Columns3 },
+      { id: 'industry', icon: ChartNoAxesColumn },
+      { id: 'events', icon: Newspaper },
+      { id: 'validation', icon: ChartNoAxesCombined },
+      { id: 'sources', icon: Database },
+    ],
+  },
+] as const
+const noTabs: Page[] = ['home', 'book', 'settings', 'watch', 'journal']
+const noDataOK: Page[] = ['home', 'book', 'settings', 'sources', 'watch', 'journal']
+const menuRoot = ref<HTMLElement>()
+const total = computed(() => markets.reduce((n, m) => n + (home.value?.markets[m].coverage?.traded || 0), 0))
+const dateStamp = computed(() =>
+  time.value.toLocaleDateString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  }),
+)
+const navLabel = computed(() => (active.value?.id ? '行情截至 ' + active.value.asOf : '暂无市场数据'))
+const showBar = computed(() => !noTabs.includes(page.value))
+const issues = computed(() => Object.entries(job.value?.errors || {}))
+function keydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (showSearch.value) showSearch.value = false
+    else if (refreshMenu.value) refreshMenu.value = false
+    else if (showNav.value) showNav.value = false
+    else if (drawer.value) drawer.value = undefined
+    else expandedJob.value = false
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && home.value) {
+    e.preventDefault()
+    showSearch.value = !showSearch.value
+  }
+}
+function outside(e: MouseEvent) {
+  if (!menuRoot.value?.contains(e.target as Node)) refreshMenu.value = false
+}
+function toggleNav() {
+  if (window.innerWidth <= 980) showNav.value = !showNav.value
+  else collapsed.value = !collapsed.value
+}
+onMounted(() => {
+  document.addEventListener('keydown', keydown)
+  document.addEventListener('click', outside)
+  boot()
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', keydown)
+  document.removeEventListener('click', outside)
+  release()
+})
+function showSources(m: Market) {
+  go('sources', m)
+  expandedJob.value = false
+}
+</script>
+
+<template>
+  <div class="shell" :class="{ collapsed, 'nav-open': showNav }">
+    <div v-if="showNav" class="nav-mask" @click="showNav = false"></div>
+    <aside class="sidebar">
+      <button class="logo" aria-label="知衡投研首页" @click="go('home')">
+        <img src="/mark.svg" alt="" width="40" height="40" />
+        <span>
+          知衡投研
+          <small>ZHIHENG</small>
+        </span>
+      </button>
+      <nav aria-label="主导航">
+        <section v-for="g in groups" :key="g.title" class="nav-group">
+          <h4>{{ g.title }}</h4>
+          <button
+            v-for="p in g.links"
+            :key="p.id"
+            :class="['nav-link', { selected: page === p.id }]"
+            :aria-current="page === p.id ? 'page' : undefined"
+            :title="pages[p.id]"
+            @click="go(p.id)"
+          >
+            <component :is="p.icon" />
+            <span>{{ pages[p.id] }}</span>
+            <span v-if="p.id === 'watch' && home?.watching.length" class="nav-number">
+              {{ home.watching.length }}
+            </span>
+          </button>
+        </section>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-data" v-if="home && !offline">
+          <button @click="go('sources')" title="查看数据中心">
+            <span class="dot"></span>
+            本机研究库
+            <ArrowUpRight />
+          </button>
+          <div class="side-total">
+            {{ num(total, 0) }}
+            <span>只</span>
+          </div>
+          <small>三地最近收盘有成交</small>
+        </div>
+        <button
+          :class="['nav-link', { selected: page === 'settings' }]"
+          title="偏好设置"
+          @click="go('settings')"
+        >
+          <Settings2 />
+          <span>偏好设置</span>
+        </button>
+        <div class="version-row">
+          <ShieldCheck />
+          <span>本机运行</span>
+          <small>v{{ home?.version || '1.0' }}</small>
+        </div>
+      </div>
+    </aside>
+
+    <div class="app-body">
+      <header class="app-head">
+        <button class="icon menu-toggle" @click="toggleNav" title="切换侧栏" aria-label="切换侧栏">
+          <PanelLeft class="wide-menu" />
+          <Menu class="narrow-menu" />
+        </button>
+        <h1>{{ pages[page] }}</h1>
+        <div class="header-date">
+          <i></i>
+          {{ dateStamp }}
+          <span>{{ clock(time) }}</span>
+        </div>
+        <div class="head-actions">
+          <button
+            class="search-trigger"
+            title="搜索股票 (Ctrl + K)"
+            aria-label="搜索股票"
+            @click="showSearch = true"
+          >
+            <Search />
+            <span>搜索股票名称或代码</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            class="icon theme-btn"
+            :title="dark ? '切换浅色' : '切换深色'"
+            :aria-label="dark ? '切换浅色' : '切换深色'"
+            @click="dark = !dark"
+          >
+            <Sun v-if="dark" />
+            <Moon v-else />
+          </button>
+          <span class="split-line"></span>
+          <div class="action-set" ref="menuRoot">
+            <button
+              class="btn primary sync-main"
+              @click="job?.running ? (expandedJob = !expandedJob) : refresh(market)"
+              :title="job?.running ? '查看进度' : '更新' + labels[market]"
+            >
+              <RefreshCw :class="{ spin: job?.running }" />
+              <span>{{ job?.running ? job.progress + '%' : '更新数据' }}</span>
+            </button>
+            <button
+              class="btn primary sync-more"
+              aria-label="更多更新选项"
+              :aria-expanded="refreshMenu"
+              @click="refreshMenu = !refreshMenu"
+            >
+              <ChevronDown />
+            </button>
+            <div class="sync-menu card" v-if="refreshMenu">
+              <small>更新范围</small>
+              <button @click="refresh(market)">
+                <RefreshCw />
+                更新{{ labels[market] }}
+                <span>增量</span>
+              </button>
+              <button @click="refresh('all')">
+                <Globe2 />
+                更新全部市场
+              </button>
+              <button v-if="active.id && !active.stale" @click="refresh(market, 'research')">
+                <Newspaper />
+                仅刷新资讯与公告
+              </button>
+              <button @click="refresh(market, 'cached')">
+                <History />
+                从本机缓存重算
+              </button>
+              <button @click="go('sources')">
+                <DatabaseZap />
+                数据源与扩充范围
+                <ChevronRight class="push" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main id="workspace" :inert="!!(drawer || showSearch)">
+        <div v-if="!home" class="empty app-loading">
+          <template v-if="error && !isLoading">
+            <WifiOff />
+            <h2>本机服务暂不可用</h2>
+            <p>{{ error }}</p>
+            <button class="btn primary" @click="load()">
+              <RefreshCw />
+              重试连接
+            </button>
+          </template>
+          <template v-else>
+            <LoaderCircle class="spin" />
+            <h3>正在读取本机研究库</h3>
+          </template>
+        </div>
+        <div v-else class="content">
+          <div v-if="offline" class="hint caution between">
+            <span class="rows">
+              <WifiOff />
+              本机服务已断开，页面保留上次数据。
+            </span>
+            <button class="link" @click="load()">重新连接</button>
+          </div>
+          <div v-if="showBar" class="between wrap section-switch">
+            <MarketToggle dates />
+            <small class="rows">
+              <span class="dot" :class="active.stale ? 'warn' : 'brand'"></span>
+              {{ navLabel }}
+              <i class="split-line"></i>
+              {{ active.currency }}
+              <span>{{ active.clock.state }}</span>
+            </small>
+          </div>
+          <div v-if="active.stale && page !== 'settings'" class="hint caution between">
+            <span class="rows">
+              <TriangleAlert />
+              现有行情截至 {{ active.asOf }}，落后于该市场最近收盘 {{ active.clock.expected }}，请先更新。
+            </span>
+            <button class="link" @click="refresh(market)">更新{{ active.name }}</button>
+          </div>
+          <component v-if="active.id || noDataOK.includes(page)" :is="views[page]" />
+          <EmptyMarket v-else />
+          <footer class="disclaimer">
+            <span>用于个人研究与模拟，历史表现不能预示未来收益。</span>
+            <button v-if="active.id" @click="go('sources')" title="查看数据来源">
+              {{ active.name }} · {{ dt(active.created) }} 生成
+              <ChevronRight />
+            </button>
+          </footer>
+        </div>
+      </main>
+    </div>
+    <section class="job-box card" v-if="expandedJob && job" aria-live="polite">
+      <div class="between">
+        <h3 class="rows">
+          <LoaderCircle v-if="job.running" class="spin brand" />
+          <AlertCircle v-else-if="issues.length" class="warn" />
+          <CircleCheck v-else class="brand" />
+          {{ job.running && job.market ? labels[job.market] + ' · ' : '' }}{{ job.stage }}
+        </h3>
+        <button
+          class="icon sm"
+          @click="expandedJob = false"
+          :aria-label="job.running ? '收起更新进度' : '关闭提示'"
+        >
+          <X />
+        </button>
+      </div>
+      <div class="progress-track" v-if="job.running"><div :style="{ width: job.progress + '%' }"></div></div>
+      <div v-if="job.running" class="between">
+        <small>
+          {{ job.progress }}%
+          <span v-if="job.total && job.total > 1">· {{ job.completed }} / {{ job.total }}</span>
+          · 可继续浏览
+        </small>
+        <button class="link" @click="cancelJob">停止更新</button>
+      </div>
+      <small v-if="job.running && job.barsMinutes">
+        按近期速度，本市场剩余日线约需 {{ job.barsMinutes }} 分钟
+      </small>
+      <p v-for="[key, msg] in issues" :key="key" class="warn small">
+        {{ labels[key as keyof typeof labels] || '服务' }} · {{ msg }}
+        <button
+          v-if="msg.includes('扩充日线') && key in labels"
+          class="link"
+          @click="showSources(key as Market)"
+        >
+          打开数据中心
+          <ChevronRight />
+        </button>
+      </p>
+    </section>
+    <StockDrawer v-if="drawer" />
+    <SearchDialog v-if="showSearch" />
+    <div class="toasts" aria-live="polite">
+      <button v-for="n in notices" :key="n.id" @click="dismiss(n.id)" :class="n.type">
+        <CircleCheck v-if="n.type === 'info'" />
+        <AlertCircle v-else />
+        {{ n.message }}
+      </button>
+    </div>
+  </div>
+</template>
