@@ -810,6 +810,8 @@ const printPage = () => window.print()
   }
   :root:has(.book-page) {
     color-scheme: light;
+    /* Static faces keep exported figures selectable without Chromium's Type 3 glyphs. */
+    font-family: Arial, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
     --ink: #182931;
     --text: #25394b;
     --sub: #41525f;
@@ -822,6 +824,11 @@ const printPage = () => window.print()
     --soft: #f8fafa;
     --flat: #fff;
     --space: 8px;
+  }
+  .book-page .stress select {
+    appearance: none;
+    border: 0;
+    padding-inline: 0;
   }
   html:has(.book-page),
   body:has(.book-page),
