@@ -276,7 +276,7 @@ function select(index: number) {
             <span class="ellipsis">{{ v.title }}</span>
             <ArrowUpRight />
           </a>
-          <small v-if="!active.context.policy.length">本期没有可用政策资讯，详见数据中心。</small>
+          <small v-if="!active.context.policy.length">本期没有可用机构发布，详见数据中心。</small>
         </div>
       </article>
     </section>

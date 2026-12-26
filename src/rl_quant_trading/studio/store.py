@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -90,6 +90,18 @@ class Store:
                 (kind, market, item),
             ).fetchone()
         return unpack(row[0]) if row else default
+
+    def recent_news(self, market: str, since: datetime):
+        """Bulk-load bounded public news caches without one connection per ticker."""
+        with self.db() as con:
+            records = con.execute(
+                """SELECT kind,item,payload FROM records
+                   WHERE market=? AND kind IN ('market_news','stock_news','search_news')
+                     AND updated>=? ORDER BY item,kind""",
+                (market, since.astimezone(timezone.utc).isoformat(timespec="seconds")),
+            ).fetchall()
+        for kind, item, payload in records:
+            yield kind, item, unpack(payload)
 
     def updated(self, kind: str, market: str, item: str = "") -> str:
         with self.db() as con:

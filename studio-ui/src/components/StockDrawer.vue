@@ -362,7 +362,7 @@ const facts = computed(() => {
                     ['filing', '公司公告'],
                     ['news', '个股新闻'],
                     ['wire', '关联快讯'],
-                    ['policy', '相关政策'],
+                    ['policy', '政策与数据'],
                   ]"
                   :key="k"
                   :class="{ on: k === storyType }"

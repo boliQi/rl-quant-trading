@@ -243,11 +243,13 @@ def supply(
     previous_count=0,
     renew=(),
 ):
-    """Modes: cached (air-gapped), research (fresh context), daily (bounded), expand, rebuild."""
+    """Modes: cached (air-gapped), research (fresh context), news (wider coverage), daily (bounded), expand, rebuild."""
     m, day = market.code, market.completed(now)
-    if mode not in {"daily", "cached", "research", "expand", "rebuild", "inspect"}:
+    if mode not in {"daily", "cached", "research", "news", "expand", "rebuild", "inspect"}:
         raise ValueError("未知更新模式")
-    rows, feeds = _supply(db, client, market, now, mode in {"cached", "research", "inspect"})
+    rows, feeds = _supply(
+        db, client, market, now, mode in {"cached", "research", "news", "inspect"}
+    )
     if focus and focus not in rows:
         raise ValueError("缺少该证券")
     info = db.bar_info(m)

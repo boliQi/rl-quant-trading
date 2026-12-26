@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   ArrowUpRight,
   Database,
+  Newspaper,
   Download,
   RefreshCw,
   History,
@@ -29,7 +30,7 @@ const sourceNames: Record<string, string> = {
   reports: '财报',
   bars: '历史',
   issuer: '个股',
-  policy: '政策',
+  policy: '机构发布',
   exchange: '披露',
   macro: '宏观',
   calendar: '日程',
@@ -193,9 +194,42 @@ function run() {
               <b>{{ c.macro }} / {{ c.drivers || 0 }}</b>
             </div>
             <div>
-              <small>政策线索</small>
+              <small>机构发布</small>
               <b>{{ c.policies }} 条</b>
             </div>
+          </div>
+          <div class="news-coverage">
+            <div class="between wrap">
+              <div>
+                <h4>评分股逐只查新闻</h4>
+                <small>
+                  {{ num(c.ratedNewsChecked || 0, 0) }} / {{ num(c.rated, 0) }} 只已查 · 匹配
+                  {{ num(c.ratedWithNews || 0, 0) }} 只
+                </small>
+              </div>
+              <button
+                class="btn sm"
+                :disabled="job?.running || active.stale || (c.ratedNewsChecked || 0) >= c.rated"
+                @click="refresh(market, 'news')"
+                :title="active.stale ? '请先日常更新收盘数据' : '用当前日线扩大逐股新闻查询，按行业轮流选取'"
+              >
+                <Newspaper />
+                {{ (c.ratedNewsChecked || 0) >= c.rated ? '已查完本期' : '扩充个股新闻' }}
+              </button>
+            </div>
+            <progress
+              :max="Math.max(1, c.rated)"
+              :value="c.ratedNewsChecked || 0"
+              aria-label="评分股新闻查询进度"
+            ></progress>
+            <p>
+              每批最多 {{ c.newsBatchSize || 72 }} 只，按双周期排名交替取样、行业轮换。48
+              小时内复用有效查询，可重复扩充。查过的股票可能没有匹配标题。批量查询使用东方财富或 Yahoo
+              财经，补查新闻不会放宽模拟限制。
+            </p>
+            <p v-if="c.ratedNewsIncomplete" class="warn">
+              其中 {{ num(c.ratedNewsIncomplete, 0) }} 只存在来源缺失或使用旧缓存，可在股票筛选中查看。
+            </p>
           </div>
           <p v-if="c.wireCompanies">
             另有 {{ num(c.wireStories || 0, 0) }} 条快讯关联
@@ -211,7 +245,8 @@ function run() {
             {{ num(c.onHold, 0) }} 只因重大风险词暂停入选。索引命中不等于已逐一核查。
           </p>
           <p>
-            优先核查双周期候选及自选股，未逐一检索整个名录。个股来源的覆盖数是实际查询的证券数，命中标题的证券数可能更少。
+            优先核查双周期候选及自选股。近期逐股新闻查询共 {{ num(c.newsQueries, 0) }} 只，含重点名单以外的
+            {{ num(c.expandedNews || 0, 0) }} 只评分股。公司公告另行核查。
           </p>
         </article>
         <article class="card card-pad">
@@ -344,6 +379,42 @@ function run() {
 .stages strong {
   font-size: 26px;
   letter-spacing: -0.7px;
+}
+.news-coverage {
+  margin-top: 16px;
+  background: var(--flat);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 15px;
+}
+.news-coverage h4 {
+  font-size: 13px;
+  color: var(--ink);
+  margin: 0 0 5px;
+}
+.news-coverage small {
+  font-size: 12px;
+}
+.news-coverage p {
+  margin-top: 9px;
+}
+.news-coverage progress {
+  display: block;
+  margin-top: 12px;
+  height: 6px;
+  width: 100%;
+  background: var(--edge);
+  border: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  accent-color: var(--brand);
+}
+.news-coverage progress::-webkit-progress-bar {
+  background: var(--edge);
+}
+.news-coverage progress::-webkit-progress-value {
+  background: var(--brand);
+  border-radius: 5px;
 }
 .source-grid {
   display: grid;

@@ -12,7 +12,7 @@ export type Page =
   | 'validation'
   | 'sources'
   | 'settings'
-export type Mode = 'daily' | 'expand' | 'cached' | 'inspect' | 'rebuild' | 'replicate' | 'research'
+export type Mode = 'daily' | 'expand' | 'cached' | 'inspect' | 'rebuild' | 'replicate' | 'research' | 'news'
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
 
@@ -288,6 +288,11 @@ export interface Coverage {
   recentReports: number
   disclosureQueries: number
   newsQueries: number
+  expandedNews?: number
+  ratedNewsChecked?: number
+  ratedWithNews?: number
+  ratedNewsIncomplete?: number
+  newsBatchSize?: number
   withFilings: number
   withNews: number
   wireCompanies?: number
@@ -454,6 +459,10 @@ export interface Stock {
   reportDate?: { day: string; days: number }
   filingTopics?: string[]
   wireCount?: number
+  newsCount?: number
+  newsChecked?: boolean
+  newsIncomplete?: boolean
+  latestNews?: string
   lastNotice?: string
   appointment?: string
   daysAhead?: number

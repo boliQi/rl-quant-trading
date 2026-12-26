@@ -224,7 +224,7 @@ const detailText = computed(() => {
     <section v-if="plan.policy.length">
       <h3 class="title-icon">
         <Landmark />
-        相关政策线索
+        相关政策与数据
       </h3>
       <a
         v-for="story in plan.policy"

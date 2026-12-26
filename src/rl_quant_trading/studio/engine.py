@@ -12,7 +12,7 @@ import numpy as np
 
 from . import wires
 from .bulletins import collect
-from .context import company_context, environment
+from .context import NEWS_BATCH, company_context, environment
 from .events import classify
 from .factors import panel, factors, LatestFactors
 from .forward import freeze
@@ -129,11 +129,17 @@ def calculate(
     client.report(m, "macro", 0, 1)
     observed = now if supplied_clock else datetime.now(UTC)
     ctx, exchange = environment(
-        db, client, market, observed, offline=mode == "cached", refresh=mode == "research"
+        db, client, market, observed, offline=mode in {"cached", "news"}, refresh=mode == "research"
     )
     if m in ("cn", "us"):
         exchange, notice_feed = collect(
-            db, client, m, rows, observed, offline=mode == "cached", refresh=mode == "research"
+            db,
+            client,
+            m,
+            rows,
+            observed,
+            offline=mode in {"cached", "news"},
+            refresh=mode == "research",
         )
         sources.append(notice_feed)
     exchange = {s: [classify(v) for v in items] for s, items in exchange.items() if s in rows}
@@ -148,7 +154,7 @@ def calculate(
     ctx["agenda"] = [record for record in ctx["agenda"] if not record["symbol"]]
     sources += ctx.pop("sources")
     leads, wire_sources = wires.collect(
-        db, client, rows, observed, offline=mode == "cached", refresh=mode == "research"
+        db, client, rows, observed, offline=mode in {"cached", "news"}, refresh=mode == "research"
     )
     sources += wire_sources
     client.report(m, "macro", 1, 1)
@@ -163,6 +169,8 @@ def calculate(
         offline=mode == "cached",
         refresh=mode == "research",
         focus=focus,
+        order=order,
+        broaden=mode == "news",
     )
     sources += issuer_feeds
     # Exchange-wide coverage is useful even if this issuer was not shortlisted.
@@ -193,6 +201,15 @@ def calculate(
                 bool(r.get("alert", {}).get("level") == "hold") for r in ratings[5].values()
             ),
             "newsQueries": sum(r["newsChecked"] for r in comp.values()),
+            "ratedNewsChecked": sum(bool(comp.get(s, {}).get("newsChecked")) for s in order[5]),
+            "expandedNews": sum(bool(r.get("expandedNews")) for r in comp.values()),
+            "newsBatchSize": NEWS_BATCH,
+            "ratedNewsIncomplete": sum(
+                bool(comp.get(s, {}).get("newsIncomplete")) for s in order[5]
+            ),
+            "ratedWithNews": sum(
+                any(v["kind"] == "news" for v in comp.get(s, {}).get("items", ())) for s in order[5]
+            ),
             "withFilings": sum(
                 any(v["kind"] == "filing" for v in x["items"]) for x in comp.values()
             ),

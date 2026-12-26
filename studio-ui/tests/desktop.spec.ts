@@ -541,3 +541,81 @@ test('mature signal comparisons show matched exposure, missing data suppresses a
   await page.getByLabel('筛选候选记录').selectOption('missing')
   await expect(page.locator('.signals tbody')).toContainText('指数待补')
 })
+
+test('official releases filter by agency without hiding or changing company notices', async ({ page }) => {
+  await nav(page, '信息追踪')
+  const grid = page.locator('.events-grid')
+  await page.getByLabel('股票范围').selectOption('plans')
+  await page.getByText('仅待复核', { exact: true }).click()
+  await grid.locator('nav.tabs').getByText('政策与数据').click()
+  await expect(grid.locator('.wire-note')).toContainText('2 个发布来源')
+  await expect(grid.locator('.event-line')).toHaveCount(2)
+  await page.getByLabel('按发布机构筛选').selectOption('统计机构示例')
+  await expect(grid.locator('.event-line')).toHaveCount(1)
+  await expect(grid.locator('.event-line')).toContainText('模拟经济数据')
+  await expect(grid.locator('.event-line')).not.toContainText('模拟监管通报')
+  await expect(grid.locator('.event-line a')).toHaveAttribute('target', '_blank')
+  await grid.locator('nav.tabs').getByText('公司公告').click()
+  await expect(page.getByLabel('按发布机构筛选')).toHaveCount(0)
+  await expect(grid.locator('.event-line')).toContainText('回购股份（测试）')
+  await grid.locator('nav.tabs').getByText('政策与数据').click()
+  await expect(page.getByLabel('按发布机构筛选')).toHaveValue('')
+  await expect(grid.locator('.event-line')).toHaveCount(2)
+})
+
+test('news discovery requests one bounded market batch and exposes distinct coverage states', async ({
+  page,
+}) => {
+  await page.route('**/api/stocks?*', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    for (const [i, row] of data.items.entries()) {
+      row.newsChecked = i < 2
+      row.newsIncomplete = i === 2
+      if (i === 0) {
+        row.newsCount = 2
+        row.latestNews = '2026-12-23'
+      }
+    }
+    await route.fulfill({ response, json: data })
+  })
+  await nav(page, '股票筛选')
+  await page.getByText('更多筛选').click()
+  const select = page.getByLabel('个股新闻查询')
+  for (const [key, title] of [
+    ['matched', '已匹配'],
+    ['empty', '已查无匹配'],
+    ['partial', '来源不可用'],
+  ]) {
+    await select.selectOption(key)
+    await expect(page.locator('.catalog tbody tr')).toHaveCount(1)
+    await expect(page.locator('.catalog tbody')).toContainText(title)
+  }
+  await select.selectOption('unchecked')
+  await expect(page.locator('.catalog tbody tr')).toHaveCount(21)
+  await select.selectOption('matched')
+  const download = page.waitForEvent('download')
+  await page.getByText('导出 CSV').click()
+  const file = await download
+  const values = await readFile(await file.path(), 'utf8')
+  expect(values).toContain('个股新闻条数')
+  expect(values).toContain('2026-12-23')
+  expect(values.trim().split('\r\n').length).toBe(2)
+  await nav(page, '数据中心')
+  await expect(page.locator('.news-coverage')).toContainText('48 小时')
+  await expect(page.getByRole('button', { name: '已查完本期' })).toBeDisabled()
+  await page.route('**/api/home', async (route) => {
+    const response = await route.fetch()
+    const home = await response.json()
+    home.markets.cn.coverage.ratedNewsChecked = 7
+    await route.fulfill({ response, json: home })
+  })
+  await page.reload()
+  await expect(page.locator('.news-coverage')).toContainText('7 / 24')
+  await page.route('**/api/refresh', async (route) => {
+    await route.fulfill({ json: { id: 55, running: false, errors: {}, done: [], progress: 100 } })
+  })
+  const request = page.waitForRequest('**/api/refresh')
+  await page.getByRole('button', { name: '扩充个股新闻' }).click()
+  expect((await request).postDataJSON()).toEqual({ market: 'cn', mode: 'news' })
+})

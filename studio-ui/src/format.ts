@@ -34,7 +34,7 @@ export const names = {
   momentum: '20 日动量',
   index: '市场基准',
 }
-export const newsNames = { policy: '政策', news: '新闻', filing: '公告', wire: '关联快讯' }
+export const newsNames = { policy: '机构发布', news: '新闻', filing: '公告', wire: '关联快讯' }
 export const horizonName = (h: Horizon | number) => (Number(h) === 5 ? '短期' : '长期')
 export function num(x: Num | undefined, places = 2, sign = false): string {
   return x == null || !Number.isFinite(x)

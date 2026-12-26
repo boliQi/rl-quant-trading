@@ -24,6 +24,8 @@ def test_market_local_filing_window_and_nearest_appointment():
     }
     assert views.event_fields(state, "X") == {
         "filingTopics": ["业绩与财报"],
+        "newsCount": 1,
+        "latestNews": "2026-12-24",
         "lastNotice": "2026-12-24",
         "appointment": "2026-12-30",
         "daysAhead": 5,

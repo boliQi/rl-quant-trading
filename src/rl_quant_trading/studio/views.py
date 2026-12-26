@@ -27,8 +27,13 @@ def event_fields(snapshot, symbol):
     """Window anchored to the local research date, including weekend disclosures."""
     evidence = snapshot.get("evidence", {}).get(symbol, {})
     agenda = snapshot.get("schedule", {}).get(symbol, [])
+    fields = {}
+    if evidence.get("newsChecked"):
+        fields["newsChecked"] = True
+    if evidence.get("newsIncomplete"):
+        fields["newsIncomplete"] = True
     if not evidence.get("items") and not agenda:
-        return {}
+        return fields
     market = MARKETS[snapshot["market"]]
     local = datetime.fromisoformat(snapshot["created"]).astimezone(market.tz).date()
     lower = (local - timedelta(days=13)).isoformat()
@@ -36,8 +41,11 @@ def event_fields(snapshot, symbol):
     disclosures = [
         v for v in evidence.get("items", []) if v["kind"] == "filing" and lower <= v["day"] <= today
     ]
-    fields = {}
     linked = sum(v["kind"] == "wire" for v in evidence.get("items", ()))
+    news = [r for r in evidence.get("items", ()) if r["kind"] == "news"]
+    if news:
+        fields["newsCount"] = len(news)
+        fields["latestNews"] = max(r["day"] for r in news)
     if linked:
         fields["wireCount"] = linked
     if disclosures:

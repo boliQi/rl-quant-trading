@@ -176,7 +176,9 @@ def main():
     group.add_argument("--serve", action="store_true", help="启动本机服务，手动打开浏览器")
     group.add_argument("--refresh", choices=["all", *MARKETS])
     parser.add_argument(
-        "--mode", choices=["daily", "research", "expand", "cached", "rebuild"], default="daily"
+        "--mode",
+        choices=["daily", "research", "news", "expand", "cached", "rebuild"],
+        default="daily",
     )
     parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args()

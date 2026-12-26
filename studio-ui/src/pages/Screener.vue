@@ -65,7 +65,13 @@ const group = ref(''),
 const matter = ref(''),
   upcoming = ref(''),
   wireOnly = ref(false),
+  newsScope = ref(''),
   schedule = ref<'' | 'exDate' | 'reportDate'>('')
+function newsState(row: Stock) {
+  if (row.newsIncomplete) return row.newsChecked ? '来源不全' : '来源不可用'
+  if (row.newsCount) return '已匹配'
+  return row.newsChecked ? '已查无匹配' : '尚未查询'
+}
 function dateHint(row: Stock) {
   if (schedule.value) return row[schedule.value]
   if (row.appointment && row.daysAhead != null) return { day: row.appointment, days: row.daysAhead }
@@ -104,6 +110,7 @@ const criteria = computed(
     [
       matter.value,
       wireOnly.value,
+      newsScope.value,
       upcoming.value,
       schedule.value,
       check.value,
@@ -129,6 +136,10 @@ const filtered = computed(() => {
     if (industry.value && row.sector !== industry.value) return false
     if (key && !clean(row.name + row.symbol + row.search).includes(key)) return false
     if (wireOnly.value && !row.wireCount) return false
+    if (newsScope.value === 'matched' && !row.newsCount) return false
+    if (newsScope.value === 'empty' && (!row.newsChecked || row.newsIncomplete || row.newsCount)) return false
+    if (newsScope.value === 'unchecked' && (row.newsChecked || row.newsIncomplete)) return false
+    if (newsScope.value === 'partial' && !row.newsIncomplete) return false
     if (matter.value === 'any' && !row.lastNotice) return false
     if (matter.value && matter.value !== 'any' && !row.filingTopics?.includes(matter.value)) return false
     if (upcoming.value || schedule.value) {
@@ -173,6 +184,7 @@ function reset() {
   direction.value = true
   scope.value = 'rated'
   sort.value = horizon.value === '5' ? 'short' : 'long'
+  newsScope.value = ''
   wireOnly.value = false
   group.value = industry.value = query.value = matter.value = upcoming.value = schedule.value = ''
   minScore.value = minCap.value = maxPE.value = maxVol.value = ''
@@ -218,6 +230,9 @@ function download() {
       '状态',
       '近14日公告类型',
       '最近公告日',
+      '个股新闻查询',
+      '个股新闻条数',
+      '最近个股新闻日期',
       '关联快讯条数',
       '下次日程',
       '除权除息日',
@@ -239,6 +254,9 @@ function download() {
       note(r),
       r.filingTopics?.join('、') || '',
       r.lastNotice || '',
+      newsState(r),
+      r.newsCount || 0,
+      r.latestNews || '',
       r.wireCount || 0,
       r.appointment || '',
       r.exDate?.day || '',
@@ -337,10 +355,20 @@ function download() {
           </select>
         </label>
         <label>
+          个股新闻
+          <select v-model="newsScope" aria-label="个股新闻查询">
+            <option value="">不限</option>
+            <option value="matched">有个股新闻</option>
+            <option value="empty">已查无匹配</option>
+            <option value="partial">来源不全</option>
+            <option value="unchecked">尚未查询</option>
+          </select>
+        </label>
+        <label>
           <input v-model="wireOnly" type="checkbox" />
           有关联快讯
         </label>
-        <small v-if="matter || upcoming || schedule || wireOnly">
+        <small v-if="matter || upcoming || schedule || wireOnly || newsScope">
           以研究生成日为准。公告按标题归类，预约日期可能变化，覆盖有限。
         </small>
       </div>
@@ -469,6 +497,10 @@ function download() {
               >
                 {{ note(r) }}
               </span>
+              <small v-if="newsScope" :class="{ warn: r.newsIncomplete }">
+                {{ newsState(r) }}
+                <template v-if="r.newsCount">· {{ r.newsCount }} 条 · {{ shortDate(r.latestNews) }}</template>
+              </small>
               <small v-if="wireOnly && r.wireCount">关联快讯 · {{ r.wireCount }} 条</small>
               <small v-if="matter && r.lastNotice" :title="r.filingTopics?.join('、')">
                 最近公告 · {{ shortDate(r.lastNotice) }}

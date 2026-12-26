@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from itertools import zip_longest
 import logging
 import os
 import re
 
-from . import agenda, events, industry, macro
+from . import agenda, events, industry, macro, publications
 from .markets import Market, stamp
 from .net import Cancelled, Client, FeedError
+from .ranking import issuer
 from .store import Store
 
 logger = logging.getLogger(__name__)
@@ -151,6 +153,7 @@ def environment(
     tasks = [("policy", *t) for t in events.market_feeds(m)] + [
         ("macro", *t) for t in macro.indicators(m)
     ]
+    tasks += [("policy", feed.name, feed.url, feed) for feed in publications.sources(m)]
     tasks += [("calendar", *t) for t in agenda.sources(m)]
     tasks += [("industry", *t) for t in industry.sources(m)]
     if m == "hk":
@@ -160,6 +163,20 @@ def environment(
 
     def one(task):
         kind, label, url, method = task
+        if isinstance(method, publications.Agency):
+            return cached(
+                db,
+                client,
+                kind,
+                "global",
+                label,
+                url,
+                lambda: publications.publications(client, method, now),
+                now,
+                offline=offline,
+                ttl=0.25 if refresh else 4,
+                max_age=72,
+            )
         if kind == "industry":
             # Shared observations should only be downloaded once per refresh.
             return cached(
@@ -227,7 +244,7 @@ def environment(
         metric["stale"] = dt > today or (today - dt).days > (65 if metric["monthly"] else 10)
     dates = sorted([d for d in dates if d["day"] >= str(today)], key=lambda e: e["day"])
     return {
-        "policy": events.dedup(releases),
+        "policy": events.dedup(releases, limit=None),
         "macro": metrics,
         "sources": coverage,
         "agenda": dates,
@@ -345,6 +362,53 @@ def _disclosures(db, client, market, rows, codes, now, offline, recheck):
     return result, mirror, direct
 
 
+NEWS_BATCH = 72
+
+
+def news_batch(rows, order, excluded, *, limit=NEWS_BATCH):
+    """Alternate the two rankings and give each industry one turn per pass."""
+    if not order or limit <= 0:
+        return []
+    universe = {}
+    for pair in zip_longest(order[5], order[63]):
+        for code in pair:
+            if code and code in rows and code not in excluded:
+                universe.setdefault(code, rows[code]["sector"])
+    sectors = defaultdict(deque)
+    for code, sector in universe.items():
+        sectors[sector].append(code)
+    selected = []
+    issuers = set()
+    while sectors:
+        for sector, queue in list(sectors.items()):
+            while queue:
+                code = queue.popleft()
+                company = issuer(rows[code])
+                if company in issuers:
+                    continue
+                issuers.add(company)
+                selected.append(code)
+                if len(selected) >= limit:
+                    return selected
+                break
+            if not queue:
+                del sectors[sector]
+    return selected
+
+
+def _recent_articles(db, m, now, eligible):
+    """Reuse recently checked tickers, including completed lookups with no matching titles."""
+    if not eligible:
+        return {}
+    articles = defaultdict(dict)
+    for kind, code, record in db.recent_news(m, now - timedelta(hours=48)):
+        if code not in eligible or not recent(record.get("fetched"), now, hours=48):
+            continue
+        if isinstance(record.get("data"), list):
+            articles[code][kind] = record
+    return articles
+
+
 def company_context(
     db: Store,
     client: Client,
@@ -357,18 +421,24 @@ def company_context(
     offline=False,
     refresh=False,
     focus="",
+    order=None,
+    broaden=False,
 ):
-    """Check only requested symbols. Titles prompt review, they never earn positive points."""
+    """Check requested symbols, then reuse optional public news for the broader rated universe."""
     m = market.code
     codes = list(dict.fromkeys(c for c in codes if c in rows))
     recheck = set(codes) if refresh else {focus} if focus else set()
-    total = len(codes)
+    primary = set(codes)
+    eligible = set(order[5]) - primary if order else set()
+    saved = _recent_articles(db, m, now, eligible)
+    extra = news_batch(rows, order, primary | set(saved)) if broaden and not offline else []
+    total = len(codes) + len(extra)
     client.report(m, "evidence", 0, total + 1)
     feeds = defaultdict(list)
     checked = set()
     searched = defaultdict(dict)
 
-    def news(code):
+    def news(code, prior=None):
         row = rows[code]
         stories, ok, attempts = [], False, {}
         sources = {
@@ -378,43 +448,68 @@ def company_context(
         }[m]
         for feed in sources:
             client.check()
+            # Search aggregators are reserved for focused research. Use existing cached articles only.
+            if code not in primary and feed is events.search_news and prior is None:
+                continue
             if feed is events.market_news and not re.search(r"[一-鿿]", row["name"]):
                 continue
-            values, meta = cached(
-                db,
-                client,
-                feed.__name__,
-                m,
-                code,
-                "",
-                lambda: feed(client, market, row, now),
-                now,
-                ttl=0.25 if code in recheck else 4,
-                empty_ok=True,
-                max_age=48,
-                offline=offline,
-            )
+            if prior is not None:
+                if feed.__name__ not in prior:
+                    continue
+                item = prior[feed.__name__]
+                values = item["data"]
+                meta = {"state": "cached", "fetched": item["fetched"]}
+            else:
+                values, meta = cached(
+                    db,
+                    client,
+                    feed.__name__,
+                    m,
+                    code,
+                    "",
+                    lambda: feed(client, market, row, now),
+                    now,
+                    ttl=0.25 if code in recheck else 4,
+                    empty_ok=True,
+                    max_age=48,
+                    offline=offline or (broaden and code in primary),
+                )
             attempts[feed.__name__] = meta
             if values is not None:
                 ok = True
-                stories.extend(r for r in values if mentions(r["title"], m, row))
+                stories.extend(
+                    r
+                    for r in values
+                    if r.get("symbol") == code
+                    and r.get("kind") == "news"
+                    and now - timedelta(days=35) <= datetime.fromisoformat(r["published"]) <= now
+                    and mentions(r["title"], m, row)
+                )
             if len(stories) >= 4:
                 break
         return code, events.dedup(stories, limit=8), ok, attempts
 
+    def record(answer):
+        code, articles, ok, attempts = answer
+        for name, meta in attempts.items():
+            searched[name][code] = meta
+        feeds[code] = articles
+        if ok:
+            checked.add(code)
+
+    for code, prior in saved.items():
+        client.check()
+        if code in rows:
+            record(news(code, prior))
+
     with ThreadPoolExecutor(max_workers=4) as pool:
         disclosures = pool.submit(
-            _disclosures, db, client, market, rows, codes, now, offline, recheck
+            _disclosures, db, client, market, rows, codes, now, offline or broaden, recheck
         )
-        futures = [pool.submit(news, code) for code in codes]
+        futures = [pool.submit(news, code) for code in codes + extra]
         for i, f in enumerate(as_completed(futures), 1):
             client.check()
-            code, articles, ok, attempts = f.result()
-            for name, meta in attempts.items():
-                searched[name][code] = meta
-            feeds[code] = articles
-            if ok:
-                checked.add(code)
+            record(f.result())
             client.report(m, "evidence", i, total + 1)
         filings, mirror, direct = disclosures.result()
     combined = {}
@@ -434,6 +529,17 @@ def company_context(
             ),
             "newsIncomplete": bool(news_states - {"ok", "cached"}),
             "newsChecked": code in checked,
+        }
+    # Supplementing a ticker's news never upgrades its filing status or its plan eligibility.
+    for code in sorted(set(extra) | set(saved)):
+        news_states = {table[code]["state"] for table in searched.values() if code in table}
+        combined[code] = {
+            "items": events.dedup([*exchange.get(code, []), *feeds[code]], limit=None),
+            "filingsChecked": False,
+            "newsChecked": code in checked,
+            "newsIncomplete": code not in checked or bool(news_states - {"ok", "cached"}),
+            "expandedNews": code in checked,
+            "indexOnly": bool(exchange.get(code)),
         }
     client.report(m, "evidence", total + 1, total + 1)
     sources = []

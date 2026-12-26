@@ -24,13 +24,24 @@ const tab = ref('all'),
   onlyFlag = ref(false)
 const panel = ref<HTMLElement>()
 const subject = ref('')
-const subjects = computed(() =>
-  [...new Set((feed.value?.items || []).map((x) => x.subject).filter((x): x is string => !!x))].sort(),
+const agency = ref('')
+const agencies = computed(() => {
+  const records = new Map<string, number>()
+  for (const row of feed.value?.items || []) {
+    if (row.kind === 'policy') records.set(row.source, (records.get(row.source) || 0) + 1)
+  }
+  return [...records].sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))
+})
+const catalog = computed(() =>
+  (feed.value?.items || []).filter((x) => tab.value === 'all' || tab.value === x.kind),
 )
-const topics = computed(() => [...new Set(feed.value?.items.flatMap((s) => s.topics))].sort())
+const subjects = computed(() =>
+  [...new Set(catalog.value.map((x) => x.subject).filter((x): x is string => !!x))].sort(),
+)
+const topics = computed(() => [...new Set(catalog.value.flatMap((s) => s.topics))].sort())
 const tabs = [
   ['all', '全部线索'],
-  ['policy', '政策与监管'],
+  ['policy', '政策与数据'],
   ['filing', '公司公告'],
   ['news', '新闻'],
   ['wire', '关联快讯'],
@@ -55,7 +66,21 @@ const related = computed(
       )
     }) || [],
 )
-const items = computed(() => related.value.filter((v) => tab.value === 'all' || tab.value === v.kind))
+const items = computed(() =>
+  related.value.filter(
+    (v) => (tab.value === 'all' || tab.value === v.kind) && (!agency.value || v.source === agency.value),
+  ),
+)
+watch(tab, (v) => {
+  agency.value = ''
+  if (v === 'policy') scope.value = ''
+  if (v === 'wire' || v === 'policy') onlyFlag.value = false
+  if (!subjects.value.includes(subject.value)) subject.value = ''
+  if (!topics.value.includes(topic.value)) topic.value = ''
+})
+watch(agencies, (choices) => {
+  if (!choices.some(([name]) => name === agency.value)) agency.value = ''
+})
 const { page, size, count, subset } = paginate(() => items.value, 15)
 const refs = computed(() => {
   const recent = feed.value?.items.filter((s) => s.level !== 'info' && candidates.value.has(s.symbol)) || []
@@ -65,7 +90,7 @@ watch(page, () => panel.value?.scrollIntoView({ block: 'start' }))
 watch(market, reset)
 function reset() {
   tab.value = 'all'
-  filter.value = topic.value = scope.value = subject.value = ''
+  agency.value = filter.value = topic.value = scope.value = subject.value = ''
   onlyFlag.value = false
 }
 const fmt = (n: number) => num(n, Math.abs(n) < 10 ? 3 : 2)
@@ -128,8 +153,12 @@ const fmt = (n: number) => num(n, Math.abs(n) < 10 ? 3 : 2)
           <Search />
           <input type="search" v-model="filter" placeholder="关键词、公司或来源" aria-label="搜索资讯" />
         </label>
-        <select v-model="scope" aria-label="股票范围">
-          <option value="">全部来源</option>
+        <select v-if="tab === 'policy'" class="agency-select" v-model="agency" aria-label="按发布机构筛选">
+          <option value="">全部机构</option>
+          <option v-for="[name, n] in agencies" :value="name" :key="name">{{ name }} · {{ n }}</option>
+        </select>
+        <select v-else v-model="scope" aria-label="股票范围">
+          <option value="">全部范围</option>
           <option value="plans">首页候选</option>
           <option value="watch">仅自选股</option>
         </select>
@@ -141,12 +170,23 @@ const fmt = (n: number) => num(n, Math.abs(n) < 10 ? 3 : 2)
           <option value="">事件类型</option>
           <option v-for="t in subjects" :key="t">{{ t }}</option>
         </select>
-        <button :class="['btn sm', { tint: onlyFlag }]" @click="onlyFlag = !onlyFlag">
+        <button
+          v-if="tab !== 'policy' && tab !== 'wire'"
+          :class="['btn sm', { tint: onlyFlag }]"
+          @click="onlyFlag = !onlyFlag"
+        >
           <SlidersHorizontal />
           仅待复核
         </button>
         <button class="link" @click="reset">重置</button>
       </div>
+      <p v-if="tab === 'policy'" class="wire-note">
+        共
+        {{
+          agencies.length
+        }}
+        个发布来源。具体时刻按北京时间显示，只有日期时保留当地日期。主题匹配仅供查阅，点击标题可核对原文。
+      </p>
       <p v-if="tab === 'wire'" class="wire-note">
         按媒体标注的证券代码关联，可能只涉及同行或上下游。请核对报道中的主体，快讯不参与评分或仓位计算。
       </p>
@@ -346,6 +386,9 @@ p {
   font-size: 12px;
   height: 34px;
   padding: 5px 8px;
+}
+.filters .agency-select {
+  max-width: min(210px, 100%);
 }
 .query {
   flex: 1;

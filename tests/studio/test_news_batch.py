@@ -1,0 +1,146 @@
+"""Bounded, reversible news discovery tests. Only pre-seeded fixtures or simulated fetches."""
+
+from datetime import timedelta
+
+from fixtures_market import NOW
+from rl_quant_trading.studio import context, events, store as storage
+from rl_quant_trading.studio.markets import MARKETS
+from rl_quant_trading.studio.net import Client, FeedError
+from rl_quant_trading.studio.views import event_fields
+
+
+def listing(n=9):
+    rows = {
+        f"{600001 + i}.SH": {
+            "name": "模拟企业" + str(i),
+            "symbol": f"{600001 + i}.SH",
+            "sector": "行业" + str(i % 3),
+        }
+        for i in range(n)
+    }
+    return rows, {5: list(rows), 63: list(reversed(rows))}
+
+
+def title(row, t=NOW):
+    return events.evidence(
+        f"{row['name']} 发布月度报告",
+        "https://example.com/news/" + row["symbol"],
+        t,
+        "模拟新闻",
+        "news",
+        t,
+        code=row["symbol"],
+    )
+
+
+def test_interleaved_queue_prioritises_both_horizons_and_varied_sectors():
+    rows, order = listing(90)
+    queue = context.news_batch(rows, order, set())
+    assert len(queue) == context.NEWS_BATCH == len(set(queue))
+    assert queue[:2] == [order[5][0], order[63][0]]
+    assert len({rows[s]["sector"] for s in queue[:3]}) == 3
+    rows[queue[1]]["issuerKey"] = rows[queue[0]]["issuerKey"] = "same-company"
+    selected = context.news_batch(rows, order, {queue[2]}, limit=3)
+    assert queue[0] in selected and queue[1] not in selected and queue[2] not in selected
+    assert not context.news_batch(rows, order, set(rows))
+
+
+def test_widening_only_queries_new_tickers_and_does_not_upgrade_disclosures(store, monkeypatch):
+    rows, order = listing(78)
+    monkeypatch.setattr(context, "stamp", lambda: NOW.isoformat())
+    monkeypatch.setattr(storage, "stamp", lambda: NOW.isoformat())
+    queried = []
+
+    def market_news(client, market, row, now):
+        queried.append(row["symbol"])
+        return [title(row)]
+
+    def search_news(*args):
+        raise AssertionError("Expanded news must not submit batch requests to a search engine")
+
+    monkeypatch.setattr(events, "market_news", market_news)
+    monkeypatch.setattr(events, "search_news", search_news)
+    primary = list(rows)[:2]
+    supplementary = list(rows)[2]
+    exchange = {
+        supplementary: [
+            dict(
+                title(rows[supplementary]),
+                kind="filing",
+                title="公告",
+                url="https://example.com/notice",
+            )
+        ]
+    }
+    args = (store, Client(), MARKETS["cn"], rows, primary, NOW, exchange)
+    first, _ = context.company_context(*args, order=order, broaden=True)
+    assert len(queried) == len(set(queried)) == 72
+    assert not set(primary).intersection(queried)
+    assert all(first[code]["newsChecked"] and not first[code]["filingsChecked"] for code in queried)
+    assert first[supplementary]["expandedNews"]
+    assert {item["kind"] for item in first[supplementary]["items"]} == {"news", "filing"}
+    second, _ = context.company_context(*args, order=order, broaden=True)
+    assert len(queried) == len(set(queried)) == 76
+    assert len(second) == 78
+    offline, meta = context.company_context(*args, order=order, offline=True)
+    assert len(queried) == 76 and len(offline) == 78
+    assert any(v["name"] == "东方财富 · 资讯" and v["count"] == 76 for v in meta)
+    assert not offline[supplementary]["filingsChecked"] and offline[supplementary]["newsChecked"]
+    assert {r["kind"] for r in offline[supplementary]["items"]} == {"news", "filing"}
+
+
+def test_cache_rejects_future_articles_wrong_codes_and_expired_lookups(store, monkeypatch):
+    monkeypatch.setattr(storage, "stamp", lambda: NOW.isoformat())
+    rows, order = listing()
+    a, b, c, d, e = list(rows)[:5]
+
+    def cache(symbol, hours, items):
+        store.put(
+            "market_news",
+            "cn",
+            {"data": items, "fetched": (NOW - timedelta(hours=hours)).isoformat()},
+            symbol,
+        )
+
+    cache(
+        a,
+        8,
+        [
+            title(rows[b]),
+            title(rows[a], NOW + timedelta(hours=1)),
+            title(rows[a], NOW - timedelta(days=38)),
+        ],
+    )
+    cache(b, 48, [title(rows[b])])
+    cache(c, 1, [])
+    cache(d, -2, [title(rows[d])])
+    cache(e, 2, [title(rows[e])])
+    got, _ = context.company_context(
+        store, Client(), MARKETS["cn"], rows, [], NOW, {}, order=order, offline=True
+    )
+    assert set(got) == {a, c, e}
+    assert got[a]["newsChecked"] and got[a]["items"] == []
+    assert got[c]["newsChecked"] and got[c]["items"] == []
+    snapshot = {"market": "cn", "created": NOW.isoformat(), "evidence": got}
+    assert event_fields(snapshot, c) == {"newsChecked": True}
+    info = event_fields(snapshot, e)
+    assert info["newsCount"] == 1 and info["latestNews"] == NOW.date().isoformat()
+    assert not event_fields(snapshot, b)
+
+
+def test_unavailable_extra_news_remains_distinct_from_empty_result(store, monkeypatch):
+    rows, order = listing(2)
+
+    def market_news(client, market, row, now):
+        if row["symbol"] == order[5][0]:
+            raise FeedError("unavailable provider")
+        return []
+
+    monkeypatch.setattr(events, "market_news", market_news)
+    data, sources = context.company_context(
+        store, Client(), MARKETS["cn"], rows, [], NOW, {}, order=order, broaden=True
+    )
+    missing, empty = [data[s] for s in rows]
+    assert missing["newsIncomplete"] and not missing["newsChecked"]
+    assert empty["newsChecked"] and not empty["newsIncomplete"]
+    assert sources[0]["state"] == "partial" and sources[0]["requested"] == 2

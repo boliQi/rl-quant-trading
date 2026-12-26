@@ -54,6 +54,7 @@ class Jobs:
             "rebuild",
             "replicate",
             "research",
+            "news",
         ):
             raise ValueError("更新参数无效")
         if mode == "inspect":

@@ -72,6 +72,21 @@ def main():
                     stock["sector"] = "电池"
             db.put("listings", market, catalog)
             data = calculate(db, Client(), market, mode="cached", publish=False, now=NOW)
+            for topic, source, key in (
+                ("模拟经济数据", "统计机构示例", "macro"),
+                ("模拟监管通报", "监管机构示例", "regulation"),
+            ):
+                data["context"]["policy"].append(
+                    evidence(
+                        topic,
+                        "https://example.com/" + key,
+                        NOW,
+                        source,
+                        "policy",
+                        NOW,
+                        precision="date",
+                    )
+                )
             first = next(iter(data["rows"].values()))
             first["issuerKey"] = "em:11111111"
             symbol = first["symbol"]

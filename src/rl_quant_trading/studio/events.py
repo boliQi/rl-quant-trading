@@ -91,7 +91,7 @@ def classify(item):
 TOPICS = (
     (
         "金融",
-        r"利率|银行|銀行|保险|保險|证券|證券|存款|信贷|流动性|按揭|金融|货币政策|利息|bank|monetary|rate decision|FOMC",
+        r"利率|银行|銀行|保险|保險|证券|證券|存款|信贷|流动性|按揭|金融|货币政策|利息|bank|monetary|rate decision|FOMC|financial|\breits?\b",
     ),
     (
         "地产",
@@ -99,23 +99,26 @@ TOPICS = (
     ),
     (
         "科技",
-        r"人工智能|芯片|光模块|算力|半导体|半導體|软件|軟件|电子|電腦|信息技术|计算机|数字|數據|互联网|\bAI\b|semiconductor|chip|technology",
+        r"人工智能|芯片|光模块|算力|半导体|半導體|软件|軟件|电子|電腦|信息技术|计算机|大数据|大數據|数字(?:化|经济|产业|货币|技术|平台|服务|媒体|科技|安全)|數(?:字|據)(?:化|技術|經濟|貨幣|中心|安全|服務|媒體|科技)|互联网|\bAI\b|semiconductor|chip|technology",
     ),
     (
         "消费",
         r"消费|消費|食品|零售|旅游|旅遊|餐饮|饮料|白酒|服饰|纺织|商贸|家电|家居|consumer|retail",
     ),
     ("汽车", r"汽车|汽車|车辆|新能源车|充电|智能驾驶|电池|车用|vehicle|automotive"),
-    ("能源", r"光伏|风电|煤炭|原油|石化|石油|天然气|天然氣|能源|电力|電力|電池|energy|crude oil"),
+    (
+        "能源",
+        r"光伏|风电|煤炭|原油|石化|石油|天然气|天然氣|能源|电力|電力|電池|成品油|汽油|柴油|energy|crude oil|natural gas|gasoline|electricity",
+    ),
     ("医药", r"药|藥|医疗|醫療|医疗器械|生物科技|健康|医院|health|biotech|pharma|drug"),
     (
         "工业",
-        r"制造|工程|机械|设备|工業|工业|机床|物流|交通|航空|航运|船舶|铁路|industrial|shipping",
+        r"制造|工程|机械|设备|工業|工业|机床|物流|交通|航空|航运|船舶|铁路|集装箱|基礎設施|基础设施|industrial|shipping|manufacturing",
     ),
     ("资源", r"金属|金屬|矿|礦|钢铁|銅|铜|黄金|锂|原材料|稀土|materials|metals|mining"),
     (
         "外贸",
-        r"关税|贸易|国际收支|出口|进口|进出口|制裁|外汇|跨境|tariff|customs|export|foreign trade",
+        r"关税|贸易|国际收支|出口|进口|进出口|制裁|外汇|跨境|tariff|customs|\b(?:exports?|imports?)\b|foreign trade",
     ),
 )
 TOPICS = tuple((name, re.compile(pattern, re.I)) for name, pattern in TOPICS)
