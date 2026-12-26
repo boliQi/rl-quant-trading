@@ -624,9 +624,12 @@ test('cross-market references preserve scope, keep unverified media out of expor
   page,
 }) => {
   await nav(page, '三地计划')
+  // The plan page is loaded on demand. count() alone can run before the view mounts.
+  await expect(page.locator('.sheet .group')).toHaveCount(6)
   const count = await page.locator('.sheet tbody tr').count()
   expect(count).toBeGreaterThan(0)
   await page.getByRole('button', { name: '核查依据' }).click()
+  await expect(page.locator('.reading-sheet')).toHaveCount(6)
   await expect(page.locator('.reading-row')).toHaveCount(count)
   await expect(page.locator('.reading-sheet .print-only').first()).toBeHidden()
   await page.locator('.book-filters button').filter({ hasText: '港股' }).click()
