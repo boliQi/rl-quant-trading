@@ -105,7 +105,8 @@ function download() {
       '观察开盘日',
       '当地开盘时间',
       '北京时间',
-      '复核日',
+      '首次复核日',
+      '二次复核日',
       '截止日',
       '收盘价',
       '区间下沿',
@@ -118,6 +119,7 @@ function download() {
       '占总预算比例',
       '到失效线估算损失',
       '模拟限制',
+      '历史验证提示',
       '观察条件',
       '复核要求',
       '支持理由',
@@ -136,6 +138,7 @@ function download() {
       p.opening,
       dt(p.opening, true),
       p.midReview,
+      p.secondReview,
       p.expires,
       p.price,
       p.levels.low,
@@ -148,6 +151,7 @@ function download() {
       p.sizing.exposure,
       p.sizing.loss,
       p.sizing.reason,
+      data.value.markets[p.market].plans[String(p.horizon) as Horizon].diagnostic.notes.join(' | '),
       p.condition,
       p.exit,
       p.reason.join(' | '),
@@ -404,6 +408,10 @@ const printPage = () => window.print()
             {{ d.name }}
             <small>{{ d.currency }} · {{ d.asOf }} 收盘</small>
           </h2>
+          <span class="print-only" v-if="d.preopen">
+            观察开盘 · 北京 {{ dt(d.preopen.opening, true)
+            }}{{ d.preopen.status === 'ready' ? '' : ' · 本期窗口不可用' }}
+          </span>
           <span class="rows sub">
             <CalendarClock />
             {{ d.timezone }} · {{ d.stale ? '行情滞后' : d.clock.state }}
@@ -454,7 +462,13 @@ const printPage = () => window.print()
                   <td>{{ price(p.levels.low, d.market) }} – {{ price(p.levels.high, d.market) }}</td>
                   <td>{{ price(p.levels.invalid, d.market) }}</td>
                   <td>{{ price(p.levels.review, d.market) }}</td>
-                  <td>{{ shortDate(p.midReview) }} · {{ shortDate(p.expires) }}</td>
+                  <td class="review-dates">
+                    <span>
+                      {{ shortDate(p.midReview) }}
+                      <template v-if="p.secondReview">、{{ shortDate(p.secondReview) }}</template>
+                    </span>
+                    <small>到期 {{ shortDate(p.expires) }}</small>
+                  </td>
                   <template v-if="p.sizing.shares">
                     <td>
                       <b>{{ num(p.sizing.shares, 0) }}</b>
@@ -474,6 +488,16 @@ const printPage = () => window.print()
             当前范围暂无符合条件的计划，本周期保留现金。
           </div>
         </article>
+        <section class="print-only print-notes">
+          <p v-for="g in d.groups" :key="g.h">
+            <b>{{ horizonName(g.h) }}验证</b>
+            {{ g.diagnostic.notes.join('。') || '仅供模拟，过往表现不能保证未来收益' }}。
+          </p>
+          <p>
+            量价回测按往返 {{ d.constraints.costBps }} 个基点估算成本，加压情景另计 20
+            个基点。当前计划还受财报、公告、仓位和整手限制影响。
+          </p>
+        </section>
       </section>
       <div class="hint">
         <Info />
@@ -701,6 +725,12 @@ const printPage = () => window.print()
   font-size: 12px;
   margin-left: auto;
 }
+.review-dates small {
+  display: block;
+  font-size: 11px;
+  color: var(--sub);
+  margin-top: 2px;
+}
 .unfilled {
   display: flex;
   align-items: center;
@@ -740,7 +770,21 @@ const printPage = () => window.print()
 @media print {
   @page {
     size: A4 landscape;
-    margin: 10mm;
+    margin: 10mm 10mm 13mm;
+    @bottom-left {
+      content: '知衡投研     /     研究模拟     ·     不构成交易指令';
+      color: #526674;
+      font:
+        8pt 'Microsoft YaHei',
+        sans-serif;
+    }
+    @bottom-right {
+      content: '第 ' counter(page) ' / ' counter(pages) ' 页';
+      color: #526674;
+      font:
+        8pt 'Microsoft YaHei',
+        sans-serif;
+    }
   }
   :root:has(.book-page) {
     color-scheme: light;
@@ -803,6 +847,18 @@ const printPage = () => window.print()
     font-size: 9pt;
     order: -1;
   }
+  .book-page .print-notes {
+    border-top: 1px solid var(--edge);
+    padding: 7px 14px;
+    font-size: 8.5pt;
+    line-height: 1.55;
+    color: var(--sub);
+    break-inside: avoid;
+  }
+  .book-page .print-notes b {
+    margin-right: 5px;
+    color: var(--ink);
+  }
   .book-page .book-top {
     order: -2;
   }
@@ -861,6 +917,9 @@ const printPage = () => window.print()
   .book-page .group tr th {
     padding-top: 4px;
     padding-bottom: 4px;
+  }
+  .book-page .group .name {
+    max-width: 160px;
   }
   .book-page .group .name *,
   .book-page .group .reason {

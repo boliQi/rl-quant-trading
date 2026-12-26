@@ -393,6 +393,7 @@ export interface Plan {
   entry: string
   opening: string
   midReview: string
+  secondReview?: string | null
   expires: string
   price: number
   change: Num

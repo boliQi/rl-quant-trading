@@ -154,6 +154,13 @@ export function brief(d: Detail, m: MarketData, mode: Question) {
         price(p.levels.review, d.market) +
         '。',
     )
+    line(
+      '开盘北京时间 ' +
+        dt(p.opening, true) +
+        '。当地复核日 ' +
+        [p.midReview, p.secondReview].filter(Boolean).join('、') +
+        '。',
+    )
     line('核查要点  ' + Array.from(new Set([...p.blockers, ...p.warnings, ...diag.notes])).join('。'))
   }
   const lens = (b || a)?.industry

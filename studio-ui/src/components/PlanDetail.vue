@@ -13,7 +13,7 @@ import {
   ChartNoAxesCombined,
   Info,
 } from '@lucide/vue'
-import { num, pct, price, shortDate, safeLink, parts, horizonName } from '../format'
+import { num, pct, price, shortDate, safeLink, parts, horizonName, dt } from '../format'
 import { go, home } from '../state'
 import type { Plan, Horizon } from '../types'
 const props = defineProps<{ plan: Plan; historical?: boolean }>()
@@ -73,7 +73,8 @@ const detailText = computed(() => {
           v-for="p in [
             [plan.asOf, '收盘基准'],
             [plan.entry, '开盘观察'],
-            [plan.midReview, '过程复核'],
+            [plan.midReview, plan.secondReview ? '首次复核' : '过程复核'],
+            ...(plan.secondReview ? [[plan.secondReview, '二次复核']] : []),
             [plan.expires, '到期复盘'],
           ]"
           :key="p[0]"
@@ -84,7 +85,7 @@ const detailText = computed(() => {
           <small>{{ p[1] }}</small>
         </div>
       </div>
-      <p>{{ plan.condition }}</p>
+      <p>开盘北京时间 {{ dt(plan.opening, true) }}。{{ plan.condition }}</p>
       <p>{{ plan.exit }}</p>
       <div class="agenda-box" v-if="plan.events?.length">
         <small>跟踪期内日程 · 日期按来源所在地</small>
@@ -300,7 +301,8 @@ h3 {
 }
 .timeline {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   margin: 18px 0 14px;
 }
 .timeline > div {
