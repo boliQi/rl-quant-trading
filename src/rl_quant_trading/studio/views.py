@@ -15,7 +15,7 @@ from .industry import links as industry_links
 from .events import dedup, tags
 from .journal import follow_up, review
 from .markets import HORIZONS, MARKETS, UTC, VERSION, iso
-from .plans import allocate, defaults, expired, preferences, size
+from .plans import allocate, defaults, expired, make_plan, preferences, size
 from .portfolio import overview
 from .prices import SOURCES, yahoo_symbol
 from .preopen import checklist
@@ -359,8 +359,6 @@ class Workspace:
         }
 
     def detail(self, m, code, now=None):
-        from .engine import make_plan
-
         now = now or datetime.now(UTC)
         data = self.state(m)
         if code not in data["rows"]:

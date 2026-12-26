@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
-from .factors import Factors, Panel
 from .reliability import paired
+
+if TYPE_CHECKING:
+    from .factors import Factors, Panel
 
 STRESS = 0.002
 

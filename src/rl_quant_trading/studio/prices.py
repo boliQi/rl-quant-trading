@@ -13,7 +13,6 @@ import numpy as np
 from .markets import Market, date_id, iso
 from .net import Client, FeedError
 from .store import Store
-from .universe import vendor_code
 
 CSI_INDEX = "https://www.csindex.com.cn/csindex-home/perf/index-perf"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -166,6 +165,8 @@ def _em(client: Client, market: Market, symbol: str, quote_row: dict, day: date)
 
 
 def _tencent(client: Client, market: Market, symbol: str, quote_row: dict, day: date) -> np.ndarray:
+    from .universe import vendor_code
+
     ticker = vendor_code(market.code, symbol)
     if market.code == "us":
         full = quote_row.get("id", "")

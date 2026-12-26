@@ -6,15 +6,18 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 import math
 import re
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 
 from .events import tags
-from .factors import Panel, Factors, LatestFactors
 from .markets import HORIZONS, Market, iso
 from .prices import PRICE_EPS
-from .validation import Study
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from .factors import Panel, Factors, LatestFactors
+    from .validation import Study
 
 # Scores are descriptive percentiles and weighted sums, never win probabilities.
 WEIGHTS = {
@@ -138,6 +141,8 @@ def _rank(series: pd.Series, by: pd.Series | None = None, *, minimum=8):
 
 
 def _current_scores(rows: dict, metrics: dict, eligible: list[str]):
+    import pandas as pd
+
     frame = []
     for code in eligible:
         row, stat = rows[code], metrics[code]

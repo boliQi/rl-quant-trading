@@ -11,10 +11,9 @@ import re
 from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree
 
-from bs4 import BeautifulSoup
 
 from .markets import SHANGHAI, Market, stamp
-from .net import Client, FeedError
+from .net import Client, FeedError, parse_html
 from .prices import yahoo_symbol
 
 
@@ -201,7 +200,7 @@ def policy_docs(client: Client, now: datetime):
 
 
 def html_feed(client: Client, url: str, name: str, now: datetime):
-    soup = BeautifulSoup(client.get(url).decode("utf-8-sig"), "html.parser")
+    soup = parse_html(client.get(url).decode("utf-8-sig"), "html.parser")
     results = []
     for a in soup.select("a[href][title]"):
         href = a["href"]
@@ -255,7 +254,7 @@ def rss(client: Client, url: str, name: str, now: datetime, *, params=None, code
 
 
 def csrc(client, now):
-    soup = BeautifulSoup(client.get(CSRC).decode("utf8"), "html.parser")
+    soup = parse_html(client.get(CSRC).decode("utf8"), "html.parser")
     out = []
     seen = set()
     for link in soup.select("a[href]"):
@@ -266,7 +265,7 @@ def csrc(client, now):
         url = urljoin(CSRC, path)
         try:
             html_page = client.get(url, gap=1.0).decode("utf8")
-            page = BeautifulSoup(html_page, "html.parser")
+            page = parse_html(html_page, "html.parser")
             # Home displays just month/day. Only the publication page gives an unambiguous year.
             t = page.select_one('meta[name="PubDate"]')
             if t:
@@ -282,7 +281,7 @@ def csrc(client, now):
 
 
 def hk_press(client, now):
-    soup = BeautifulSoup(client.get(HKEX, timeout=15).decode("utf8"), "html.parser")
+    soup = parse_html(client.get(HKEX, timeout=15).decode("utf8"), "html.parser")
     out = []
     for link in soup.select("a[href]"):
         path = link["href"]

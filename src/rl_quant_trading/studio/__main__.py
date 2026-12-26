@@ -16,8 +16,6 @@ import urllib.request
 import webbrowser
 
 from .markets import MARKETS, UTC
-from .server import Service
-from .store import Store
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATA = ROOT / "data" / "studio"
@@ -124,6 +122,10 @@ def serve(root: Path, dist: Path, *, desktop=True, port=0):
             return
     if desktop and not (dist / "index.html").is_file():
         raise FileNotFoundError("界面尚未构建。请进入 studio-ui 目录运行 npm ci 和 npm run build。")
+    # Reopening a running window needs no numerical libraries or data model.
+    from .server import Service
+    from .store import Store
+
     db = Store(root)
     if desktop and port == 0:
         try:
@@ -187,6 +189,7 @@ def main():
     configure(args.data)
     from .engine import calculate
     from .net import Client
+    from .store import Store
 
     def progress(m, stage, i, n):
         if i == n or i % 50 == 0:

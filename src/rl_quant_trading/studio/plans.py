@@ -264,6 +264,30 @@ def describe(
     }
 
 
+def make_plan(data: dict, code: str, h: int) -> dict:
+    plan = describe(
+        MARKETS[data["market"]],
+        data["rows"][code],
+        data["stats"][code],
+        data["ratings"][str(h)][code],
+        data["context"],
+        data["index"],
+        data["risk"],
+        data["evidence"].get(code, {}),
+        data["diagnostics"][str(h)],
+        h,
+        datetime.fromisoformat(data["asOf"]).date(),
+        data.get("schedule", {}).get(code, []),
+    )
+    plan["baseline"] = {
+        "method": data["studies"][str(h)]["selected"],
+        "revision": data.get("revision"),
+        "period": data["rows"][code]["report"].get("period"),
+        "rated": data["coverage"]["rated"],
+    }
+    return plan
+
+
 def size(
     plan: dict,
     prefs: dict,

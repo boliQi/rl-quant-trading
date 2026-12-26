@@ -10,13 +10,11 @@ import re
 from urllib.parse import urljoin, urlsplit
 from zipfile import ZipFile
 
-from bs4 import BeautifulSoup
-import pandas as pd
 
 from .events import NBS
 from .fundamentals import number
 from .markets import SHANGHAI, stamp
-from .net import Cancelled, FeedError
+from .net import Cancelled, FeedError, parse_html
 
 BANK = "https://www.worldbank.org/en/research/commodity-markets"
 FED = "https://www.newyorkfed.org/research/policy/gscpi"
@@ -65,6 +63,8 @@ def _trusted_link(base, href, host, pattern):
 
 
 def _safe_book(body, sheet):
+    import pandas as pd
+
     if body.startswith(b"PK"):
         with ZipFile(BytesIO(body)) as book:
             if sum(v.file_size for v in book.infolist()) > 48_000_000:
@@ -117,7 +117,7 @@ def _series(
 
 
 def world_prices(client, now):
-    listing = BeautifulSoup(client.get(BANK).decode("utf8"), "lxml")
+    listing = parse_html(client.get(BANK).decode("utf8"), "lxml")
     url = next(
         (
             u
@@ -198,7 +198,7 @@ def supply_chain(client, now):
 
 
 def parse_domestic(page, url, now):
-    html = BeautifulSoup(page.decode("utf8"), "lxml")
+    html = parse_html(page.decode("utf8"), "lxml")
     published = html.select_one('meta[name="PubDate"]')
     match = BULLETIN.search(html.title.get_text()) if html.title else None
     if not published or not match:
@@ -249,7 +249,7 @@ def parse_domestic(page, url, now):
 
 
 def domestic_prices(client, now):
-    page = BeautifulSoup(client.get(NBS).decode("utf8"), "lxml")
+    page = parse_html(client.get(NBS).decode("utf8"), "lxml")
     urls = dict.fromkeys(
         url
         for a in page.select("a[href]")

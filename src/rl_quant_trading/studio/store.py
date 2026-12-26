@@ -16,6 +16,12 @@ import numpy as np
 
 from .markets import stamp
 
+try:
+    # Only the large, locally produced market snapshots use this optional fast reader.
+    from orjson import loads as _read_snapshot
+except ImportError:
+    _read_snapshot = json.loads
+
 # Each file is local, the reader never unpickles model objects or cached user input.
 _DDL = """
 CREATE TABLE IF NOT EXISTS bars(
@@ -250,7 +256,7 @@ class Store:
             ).fetchone()
         if version_only:
             return row[0] if row else 0
-        return {**unpack(row[1]), "id": row[0]} if row else None
+        return {**_read_snapshot(zlib.decompress(row[1])), "id": row[0]} if row else None
 
     def signals(self, market: str, limit: int = 300) -> list[dict]:
         with self.db() as con:

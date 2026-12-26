@@ -19,7 +19,7 @@ from .forward import freeze
 from .holdings import evaluate
 from .markets import HORIZONS, MARKETS, UTC, VERSION, stamp
 from .net import Client, FeedError
-from .plans import allocate, describe, diagnostic, preferences
+from .plans import allocate, diagnostic, make_plan, preferences
 from .ranking import (
     WEIGHTS,
     analyse,
@@ -285,27 +285,3 @@ def calculate(
     )
     client.report(m, "compose", 1, 1)
     return data
-
-
-def make_plan(data: dict, code: str, h: int) -> dict:
-    plan = describe(
-        MARKETS[data["market"]],
-        data["rows"][code],
-        data["stats"][code],
-        data["ratings"][str(h)][code],
-        data["context"],
-        data["index"],
-        data["risk"],
-        data["evidence"].get(code, {}),
-        data["diagnostics"][str(h)],
-        h,
-        datetime.fromisoformat(data["asOf"]).date(),
-        data.get("schedule", {}).get(code, []),
-    )
-    plan["baseline"] = {
-        "method": data["studies"][str(h)]["selected"],
-        "revision": data.get("revision"),
-        "period": data["rows"][code]["report"].get("period"),
-        "rated": data["coverage"]["rated"],
-    }
-    return plan

@@ -8,8 +8,6 @@ import threading
 import time
 from urllib.parse import urlparse
 
-import requests
-
 
 class FeedError(RuntimeError):
     """Unusable, incomplete, or unavailable data."""
@@ -17,6 +15,13 @@ class FeedError(RuntimeError):
 
 class Cancelled(RuntimeError):
     pass
+
+
+def parse_html(document, parser="html.parser"):
+    """Load the HTML parser only for online data providers."""
+    from bs4 import BeautifulSoup
+
+    return BeautifulSoup(document, parser)
 
 
 class Client:
@@ -61,6 +66,8 @@ class Client:
         form=None,
         max_bytes=8_000_000,
     ) -> bytes:
+        import requests
+
         parts = urlparse(url)
         if parts.scheme != "https" or not parts.hostname:
             raise ValueError("Only fixed HTTPS sources are supported")
