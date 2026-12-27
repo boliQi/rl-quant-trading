@@ -15,7 +15,9 @@ from .net import Cancelled, Client, FeedError
 from .store import Store
 
 logger = logging.getLogger(__name__)
-DAY_LIMIT = 45
+# The April reporting season can exceed 26,000 notices in a single day.
+# Follow the returned total, with a finite safety bound on all fetch paths.
+DAY_LIMIT = 600
 LOOKBACK = 7
 PAGE_SIZE = 100
 LABEL = "东方财富 · 市场公告索引"
@@ -56,8 +58,12 @@ def parse(item, m, lookup, now, *, retained_days=LOOKBACK):
 
 
 def get_day(client: Client, m, lookup, now, day, *, retained_days=LOOKBACK, page_limit=DAY_LIMIT):
+    if type(page_limit) is not int or not 1 <= page_limit <= DAY_LIMIT:
+        raise ValueError("公告分页上限无效")
     seen = set()
     items = []
+    initial = None
+    incomplete = False
     for i in range(1, page_limit + 1):
         params = {
             "ann_type": ANNOUNCEMENT_TYPE[m],
@@ -73,6 +79,10 @@ def get_day(client: Client, m, lookup, now, day, *, retained_days=LOOKBACK, page
         )["data"]
         total = int(response["total_hits"])
         batch = response.get("list") or []
+        if initial is None:
+            initial = total
+        expected = max(0, min(PAGE_SIZE, total - (i - 1) * PAGE_SIZE))
+        incomplete |= initial != total or len(batch) != expected
         if (
             total < 0
             or int(response["page_index"]) != i
@@ -91,9 +101,20 @@ def get_day(client: Client, m, lookup, now, day, *, retained_days=LOOKBACK, page
                 "data": items,
                 "raw": len(seen),
                 "total": total,
-                "truncated": len(seen) < total,
+                "truncated": incomplete or len(seen) != total,
             }
     return {"fetched": stamp(), "data": items, "raw": len(seen), "total": total, "truncated": True}
+
+
+def check_coverage(prior, new):
+    if not prior:
+        return
+    if new["raw"] < 0.9 * prior["raw"] or (
+        new["truncated"]
+        and new["raw"] <= prior["raw"]
+        and (not prior["truncated"] or new["raw"] < prior["raw"])
+    ):
+        raise FeedError("公告覆盖下降，保留已下载记录")
 
 
 def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=False):
@@ -110,13 +131,13 @@ def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=F
         client.report(m, "bulletins", lag, LOOKBACK)
         day = today - timedelta(days=lag)
         piece = db.get("notice_day", m, str(day))
+        failed = False
         # The vendor assigns some notices to the prior business date. Recheck the latest dates.
         ttl = timedelta(hours=(0.25 if refresh else 4) if lag <= 1 else 24)
         if not offline and (piece is None or now - datetime.fromisoformat(piece["fetched"]) >= ttl):
             try:
                 new = get_day(client, m, lookup, now, day)
-                if piece and new["raw"] < piece["raw"] * 0.9:
-                    raise FeedError("公告覆盖骤降")
+                check_coverage(piece, new)
                 client.check()
                 db.put("notice_day", m, new, str(day))
                 piece = new
@@ -124,12 +145,12 @@ def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=F
             except Cancelled:
                 raise
             except Exception as exc:
-                partial += 1
+                failed = True
                 logger.info("公告 %s %s: %s", m, day, type(exc).__name__)
+        partial += int(failed or bool(piece and piece["truncated"]))
         if not piece:
             continue
         fetched.append(piece["fetched"])
-        partial += int(piece["truncated"])
         for item in piece["data"]:
             visible = datetime.fromisoformat(item["published"])
             if now - timedelta(days=LOOKBACK) <= visible <= now and item["symbol"] in rows:

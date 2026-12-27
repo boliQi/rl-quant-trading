@@ -163,3 +163,70 @@ def test_history_capture_resumes_without_repeating_requests(tmp_path, monkeypatc
     for _ in range(2):
         nh.capture(db, db, nh.Client(), ["cn"], date(2023, 5, 8), 2)
     assert calls == [date(2023, 5, 8), date(2023, 5, 7)]
+
+
+class NoticePages:
+    def __init__(self, count, *, mismatch=False, duplicate=False):
+        self.count = count
+        self.calls = []
+        self.mismatch = mismatch
+        self.duplicate = duplicate
+
+    def json(self, _, params, **kwargs):
+        i = params["page_index"]
+        size = params["page_size"]
+        self.calls.append(i)
+        n = self.count + int(self.mismatch and i > 1)
+        start = (i - 1) * size
+        rows = [
+            {
+                "art_code": f"AN{1 if self.duplicate and j == 100 else j}",
+                "notice_date": params["begin_time"],
+            }
+            for j in range(start, min(n, start + size))
+        ]
+        return {"data": {"total_hits": n, "page_index": i, "list": rows}}
+
+
+def test_peak_reporting_day_and_bounded_partial_page():
+    day = date(2023, 7, 6)
+    client = NoticePages(26450)
+    all_rows = bulletins.get_day(client, "cn", {}, NOW, day)
+    assert all_rows["raw"] == all_rows["total"] == 26450
+    assert not all_rows["truncated"]
+    assert client.calls == list(range(1, 266))
+    subset = bulletins.get_day(NoticePages(26450), "cn", {}, NOW, day, page_limit=120)
+    assert subset["truncated"] and subset["raw"] == 12000
+    with pytest.raises(nh.FeedError):
+        bulletins.check_coverage(all_rows, subset)
+    bulletins.check_coverage(subset, all_rows)
+    with pytest.raises(ValueError):
+        bulletins.get_day(client, "cn", {}, NOW, day, page_limit=0)
+
+
+def test_total_changed_mid_download_or_duplicate_is_not_complete():
+    day = date(2023, 7, 6)
+    for client in [NoticePages(107, mismatch=True), NoticePages(107, duplicate=True)]:
+        piece = bulletins.get_day(client, "cn", {}, NOW, day)
+        assert piece["truncated"]
+        with pytest.raises(nh.FeedError):
+            bulletins.check_coverage({"raw": piece["raw"], "truncated": False}, piece)
+    assert not bulletins.get_day(NoticePages(0), "hk", {}, NOW, day)["truncated"]
+
+
+def test_recover_partial_even_when_recently_cached(tmp_path, monkeypatch):
+    db = Store(tmp_path)
+    db.publish(dict(STATE, asOf="2023-07-07", created=NOW.isoformat(), mode="cached"), [])
+    day = date(2023, 5, 1)
+    db.put(nh.KIND, "cn", {**part(1), "total": 2, "truncated": True}, str(day))
+    assert nh.capture(db, db, nh.Client(), ["cn"], day, 1) == {"cached": 1}
+
+    def fetch(*args, **kwargs):
+        assert kwargs["page_limit"] >= 265
+        return part(2, when=NOW + timedelta(minutes=1))
+
+    monkeypatch.setattr(bulletins, "get_day", fetch)
+    result = nh.capture(db, db, nh.Client(), ["cn"], day, 1, retry=True)
+    assert result["raw"] == 2 and result["partial"] == 0
+    assert nh.sync_index(db, "cn") == 1
+    assert db.get(nh.KIND, "cn", str(day))["raw"] == 2

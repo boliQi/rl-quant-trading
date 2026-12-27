@@ -21,7 +21,6 @@ from .net import Client, FeedError
 from .store import Store, unpack
 
 MAX_DAYS = 366
-PAGES = 120
 KIND = "notice_day"
 HOST = urlsplit(bulletins.ANNOUNCE).hostname
 
@@ -71,14 +70,9 @@ def capture(workspace, db, client, markets, today, days, *, retry=False, report=
                     now,
                     day,
                     retained_days=max(days + 31, (now.date() - day).days + 31),
-                    page_limit=PAGES,
+                    page_limit=bulletins.DAY_LIMIT,
                 )
-                if (
-                    prior
-                    and prior["raw"] > item["raw"]
-                    and (item["truncated"] or item["raw"] < prior["raw"] * 0.9)
-                ):
-                    raise FeedError("公告覆盖下降")
+                bulletins.check_coverage(prior, item)
             except (FeedError, IndexError, ValueError, TypeError, KeyError, OverflowError) as exc:
                 counts["error"] += 1
                 failures += 1
