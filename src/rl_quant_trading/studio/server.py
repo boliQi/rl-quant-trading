@@ -63,6 +63,8 @@ class Service(ThreadingHTTPServer):
             }
         if route == "home":
             return view.home()
+        if route == "pressure":
+            return view.pressure(data)
         if route == "library":
             from .library import inventory
 

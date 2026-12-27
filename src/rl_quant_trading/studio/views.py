@@ -563,6 +563,11 @@ class Workspace:
             "revision": self.revision,
         }
 
+    def pressure(self, query, now=None):
+        from .pressure import read
+
+        return read(self, query, now or datetime.now(UTC))
+
     def detail(self, m, code, now=None):
         from .context import IssuerNames, older_news
         from .financial_history import chart_releases

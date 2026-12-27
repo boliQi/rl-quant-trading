@@ -8,6 +8,7 @@ import {
   CircleHelp,
   Download,
   Info,
+  ChartNoAxesCombined,
   Printer,
   Smartphone,
   SlidersHorizontal,
@@ -25,6 +26,8 @@ import type { Horizon, Market, MarketData, Plan, Portfolio } from '../types'
 const data = computed(() => home.value!)
 const shock = ref(5)
 const advanced = ref(false)
+const testing = ref(false)
+const PressureDesk = defineAsyncComponent(() => import('../components/PressureDesk.vue'))
 const reading = ref(false)
 const pocket = ref(false)
 const PocketDesk = defineAsyncComponent(() => import('../components/PocketDesk.vue'))
@@ -319,10 +322,16 @@ const printPage = () => window.print()
                 <b>{{ num(forecast(d.portfolio), 0) }}</b>
               </span>
             </div>
-            <button class="link no-print" @click="advanced = !advanced" :aria-expanded="advanced">
-              {{ advanced ? '收起' : '风险明细' }}
-              <ChevronDown :class="{ rotate: advanced }" />
-            </button>
+            <div class="rows wrap">
+              <button class="btn tint sm no-print" @click="testing = !testing" :aria-expanded="testing">
+                <ChartNoAxesCombined />
+                历史压力测试
+              </button>
+              <button class="link no-print" @click="advanced = !advanced" :aria-expanded="advanced">
+                {{ advanced ? '收起' : '风险明细' }}
+                <ChevronDown :class="{ rotate: advanced }" />
+              </button>
+            </div>
           </div>
           <template v-if="advanced">
             <div class="table-scroll">
@@ -377,6 +386,13 @@ const printPage = () => window.print()
             </div>
           </template>
         </section>
+        <PressureDesk
+          v-if="testing"
+          class="no-print"
+          :books="books"
+          :revision="data.revision"
+          @close="testing = false"
+        />
         <div v-if="potentialOverlap.length || overlaps.length || outOfSync.length" class="hint caution">
           <TriangleAlert />
           <div class="grow">

@@ -94,6 +94,8 @@ export const api = {
     ),
   calendar: (m: Market, signal: AbortSignal) =>
     request<{ id: number; items: Upcoming[] }>('calendar?m=' + m, undefined, signal),
+  pressure: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./pressure').Pressure>('pressure?' + new URLSearchParams(query), undefined, signal),
   pocket: () => request<DeliveryInfo>('pocket'),
   openPocket: (host: string) =>
     request<DeliveryState & { url: string; report: BriefReport }>('pocket_open', { host }),

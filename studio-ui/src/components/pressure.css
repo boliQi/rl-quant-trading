@@ -1,0 +1,361 @@
+.pressure {
+  container: pressure / inline-size;
+  min-width: 0;
+  overflow: hidden;
+  scroll-margin-top: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pressure > header {
+  padding: 16px 20px 10px;
+}
+.pressure h3 {
+  font-size: 16px;
+}
+.pressure .rows,
+.pressure .between {
+  gap: 10px;
+}
+.pressure .link {
+  font-size: 12px;
+}
+.pressure .link .lucide {
+  width: 14px;
+  height: 14px;
+}
+.bar {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 20px 14px;
+}
+.seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--flat);
+  border-radius: 8px;
+  gap: 2px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.seg button {
+  font-size: 12px;
+  color: var(--sub);
+  padding: 6px 12px;
+  white-space: nowrap;
+  border-radius: 5px;
+  font-weight: 550;
+}
+.seg button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--brand);
+  box-shadow: 0 1px 4px #142a4217;
+}
+.seg button:hover {
+  color: var(--brand);
+}
+.bar select {
+  height: 32px;
+  font-size: 12px;
+  padding-block: 3px;
+  width: auto;
+}
+.bar .sub {
+  margin-left: auto;
+  font-size: 12px;
+}
+.body {
+  padding: 14px 20px 16px;
+}
+.pressure p,
+.pressure small {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.65;
+  margin: 0;
+}
+.meters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 15px 0;
+  gap: 10px;
+}
+.meters article {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: grid;
+  gap: 3px;
+}
+.meters b {
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.meters em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--sub);
+  font-size: 13px;
+}
+.body > .hint + .explain,
+.explain + .comparison {
+  margin-top: 12px;
+}
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--flat);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.comparison > div {
+  padding: 12px 16px;
+}
+.comparison > div + div {
+  border-left: 1px solid var(--line);
+}
+.comparison p {
+  font-size: 14px;
+  margin-block: 3px;
+  color: var(--ink);
+  font-weight: 540;
+}
+.comparison b::before {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  width: 3px;
+  height: 11px;
+  background: var(--brand);
+  margin-right: 7px;
+  border-radius: 2px;
+}
+.comparison div + div b::before {
+  background: var(--gold);
+}
+.alert {
+  display: flex;
+  gap: 8px;
+  color: var(--gold);
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 10px;
+  align-items: flex-start;
+}
+.alert .lucide,
+footer .lucide {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.cases {
+  margin: 16px 0 10px;
+}
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 32%);
+  align-items: center;
+  gap: 18px;
+}
+.plot {
+  width: 100%;
+  height: 192px;
+  min-width: 0;
+}
+.figures {
+  padding: 14px 16px;
+  display: grid;
+  align-content: center;
+  gap: 11px;
+  background: var(--flat);
+  border-radius: 8px;
+}
+.figures > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.figures strong {
+  font-weight: 600;
+}
+.figures p {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.details-title {
+  margin: 18px 0 10px;
+}
+.pressure .table-scroll {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pressure td,
+.pressure th {
+  font-size: 12px;
+  padding: 9px 12px;
+}
+td:first-child small {
+  display: block;
+  font-size: 11px;
+}
+td:first-child .link {
+  max-width: 240px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.coverage {
+  margin-top: 17px;
+  border-top: 1px solid var(--line);
+}
+.coverage summary {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--brand);
+  cursor: pointer;
+  padding-top: 12px;
+}
+.coverage p {
+  margin-top: 8px;
+}
+.coverage ul {
+  padding: 0;
+  margin: 12px 0;
+}
+.coverage li {
+  display: flex;
+  align-items: center;
+  gap: 6px 15px;
+  flex-wrap: wrap;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12px;
+}
+.coverage li span {
+  margin-left: auto;
+}
+footer {
+  margin: 14px 0 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--sub);
+}
+@container pressure (max-width:805px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .meters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .bar .sub,
+  .coverage li span {
+    margin-left: 0;
+  }
+  .pressure table,
+  .pressure tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .pressure thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .pressure tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px 0;
+  }
+  .pressure tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .pressure td {
+    text-align: start;
+    padding: 6px 11px;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pressure td:first-child {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .pressure td[data-key]::before {
+    content: attr(data-key);
+    display: block;
+    color: var(--sub);
+    font-size: 11px;
+    margin-bottom: 4px;
+  }
+}
+@container pressure (max-width:510px) {
+  .pressure > header,
+  .bar,
+  .body {
+    padding-inline: 12px;
+  }
+  .pressure h3 {
+    font-size: 14px;
+  }
+  .comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .comparison > div + div {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .comparison > div,
+  .figures {
+    padding: 12px;
+  }
+  .meters article {
+    padding: 8px 10px;
+  }
+  .meters b {
+    font-size: 18px;
+  }
+  .meters small {
+    font-size: 11px;
+  }
+  .pressure tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .seg button {
+    padding: 6px 8px;
+  }
+  .pressure .bar {
+    gap: 7px;
+  }
+}
+@container pressure (max-width:350px) {
+  .seg button {
+    padding-inline: 5px;
+  }
+  .pressure .rows {
+    gap: 6px;
+  }
+  .meters b {
+    font-size: 16px;
+  }
+  .meters article {
+    padding: 9px 6px;
+  }
+  .pressure > header {
+    gap: 6px;
+  }
+  .pressure .bar select {
+    max-width: 100%;
+  }
+}
