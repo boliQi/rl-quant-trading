@@ -174,6 +174,10 @@ class Service(ThreadingHTTPServer):
             from .periods import compare
 
             return compare(view.db, m, data)
+        if route == "filing_path":
+            from .notice_path import read
+
+            return read(view.db, view.state(m), data.get("symbol", ""), data.get("number", ""))
         if route == "filing_history":
             from .notice_history import search
 

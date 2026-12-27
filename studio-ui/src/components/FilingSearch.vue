@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, onMounted, shallowRef, nextTick } from 'vue'
+import { computed, ref, onBeforeUnmount, onMounted, shallowRef, nextTick, defineAsyncComponent } from 'vue'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -17,6 +17,9 @@ import { openStock, viewQuote, message } from '../state'
 import { dt, labels, safeLink, num } from '../format'
 import type { FilingHistory, Market } from '../types'
 const props = defineProps<{ market: Market; symbol?: string }>()
+const FilingPath = defineAsyncComponent(() => import('./FilingPath.vue'))
+const showPath = ref('')
+const pathKey = (v: FilingHistory['items'][number]) => v.symbol + '+' + v.number
 defineEmits<{ back: [] }>()
 const result = shallowRef<FilingHistory>()
 const archive = computed(() => result.value?.archive)
@@ -43,6 +46,7 @@ const applied = ref('')
 const dirty = computed(() => applied.value !== JSON.stringify(filters.value))
 let task: AbortController | undefined
 async function find(n = 1, jump = false) {
+  showPath.value = ''
   task?.abort()
   const current = (task = new AbortController())
   loading.value = true
@@ -261,6 +265,14 @@ function download() {
               <span>{{ v.subject }}</span>
               <small v-if="v.category">{{ v.category }}</small>
               <small v-if="symbol && v.issuer">{{ v.issuer }}</small>
+              <button
+                v-if="v.name"
+                class="link path-link"
+                :aria-expanded="showPath === pathKey(v)"
+                @click="showPath = showPath === pathKey(v) ? '' : pathKey(v)"
+              >
+                {{ showPath === pathKey(v) ? '收起走势' : '公告后走势' }}
+              </button>
             </div>
           </div>
           <button
@@ -272,6 +284,13 @@ function download() {
           >
             <ChartCandlestick />
           </button>
+          <FilingPath
+            v-if="showPath === pathKey(v)"
+            :market="market"
+            :symbol="v.symbol"
+            :number="v.number"
+            class="response"
+          />
         </article>
       </div>
       <footer v-if="pages > 1" class="rows">
@@ -425,6 +444,19 @@ small {
 }
 .copy {
   min-width: 0;
+}
+.tags .path-link {
+  font-size: 11.5px;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--brand);
+  background: var(--brand-bg);
+}
+.results article .response {
+  grid-column: 1/-1;
+  min-width: 0;
+  grid-row: auto;
 }
 .copy a {
   font-size: 13.5px;

@@ -210,6 +210,8 @@ python -m rl_quant_trading.studio.replication --market us --offline
 
 每日市场公告索引检查近 7 天，另有重点公司的逐股查询。历史公告保存在「信息追踪 → 公告检索」，支持名称、证券代码、公告编号、类别、日期和自选筛选。结果按北京时间展示，点入个股日 K 可核对对应的当地日期。旧公告检索不会改变今日评分。董事会日期通知列入待核标题，具体会议日留给使用者查公告。除净日只收录已公告、最近一次更新时间未超前、在今后 105 天内的交易日。未收录的事件和临时调整仍需在开盘前核对。
 
+检索结果中的「公告后走势」以来源显示时间为准，另列交易所当地时间和本机采集时间。以当时最近一次完成的指数收盘为基点，列出之后第 1、5、20、63 个交易日的个股复权涨跌、基准涨跌和二者之差。恰逢收盘归入下一窗口，半日市按当地实际收盘时间切分。表中收盘价保留原始报价。基准日缺价、零成交、异常跳变及未到期会分开标示。收盘之间可能有多份文件或其他事件，补录的公告在当时也未必可用。这项事后对照不能确定涨跌原因，不进入历史信号或候选评分。
+
 「指标源披露日」与「业绩公告日」分别展示。部分港股财务指标缺少披露日，软件另查[东方财富公告](https://data.eastmoney.com/notices/)。只为采用自然年度、能对齐期间和报表类型的重点公司补查，每轮至多请求 28 页。代码、类别、标题、日期及返回页数均需核对。多条冲突、延迟披露通知或日期不明时保留空白。匹配到的公告供阅读，原指标缺少的披露日期保持空白，历史验证和评分沿用各自的可见性规则。
 
 可手动查阅[港交所证券名单](https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx)、[披露易](https://www1.hkexnews.hk/search/titlesearch.xhtml?lang=zh)、[主板董事会会议](https://www3.hkexnews.hk/reports/bmn/ebmn.htm)、[主板权益表](https://www3.hkexnews.hk/reports/doe/eent.htm)和[创业板权益表](https://www3.hkexnews.hk/reports/doe/eentgem.htm)。参见[港交所使用条款](https://www.hkex.com.hk/Global/Exchange/Terms-of-Use?sc_lang=en)和[披露易使用条款](https://www2.hkexnews.hk/Global/Exchange/Terms-of-Use?sc_lang=en)。软件默认禁止程序访问这两个网站。仅在另行取得覆盖相应用途的明确书面许可后才可配置 `ZHIHENG_HKEX_AUTHORIZED=1`。

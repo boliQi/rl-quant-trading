@@ -39,6 +39,7 @@ pytest-cache-files-*/
 # Market data, Qlib bundles, account snapshots and experiment output stay local.
 /artifacts/
 /output/pdf/
+/output/*.ics
 /tmp/pdfs/
 /data/*
 !/data/positions/
