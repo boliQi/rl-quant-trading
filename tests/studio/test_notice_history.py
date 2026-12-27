@@ -275,3 +275,38 @@ def test_bounded_commits_and_concurrent_newer_capture_wins(tmp_path, monkeypatch
     assert updates == [0, 12, 12, 4]
     assert nh.status(db, "cn")["days"] == 28
     assert check(db, now=NOW + timedelta(seconds=2))["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "changed", [None, "published", "title", "category", "issuerName", "securityId", "filingId"]
+)
+def test_daily_rechecks_preserve_only_the_first_matching_headline_version(tmp_path, changed):
+    db = Store(tmp_path)
+    later = NOW + timedelta(hours=12)
+    day = "2023-05-01"
+    original = part()
+    newer = part(when=later)
+    if changed:
+        newer["data"][0][changed] = (
+            "2023-05-09T00:20:00+08:00" if changed == "published" else "changed"
+        )
+    bulletins.prepare_day(original, newer)
+    assert newer["fetched"] == later.isoformat()
+    assert newer["data"][1]["observed"] == NOW.isoformat()
+    assert newer["data"][0]["observed"] == (later if changed else NOW).isoformat()
+    if changed not in ("filingId",):
+        assert nh.save_day(db, "cn", day, original)
+        assert nh.save_day(db, "cn", day, newer)
+        assert check(db, now=NOW)["total"] == (1 if changed else 2)
+        assert nh.status(db, "cn")["fetched"] == later.isoformat()
+
+
+@pytest.mark.parametrize(
+    "bad", ["1999-05-08T03:09:00+00:00", "zzz", "2023-07-08T23:00:00+00:00", "2023-07-06T00:00:00"]
+)
+def test_invalid_old_stamp_never_backdates_a_new_headline(bad):
+    packet = part()
+    packet["data"][0]["observed"] = bad
+    new = part(when=NOW + timedelta(days=2))
+    bulletins.prepare_day(packet, new)
+    assert new["data"][0]["observed"] == new["fetched"]

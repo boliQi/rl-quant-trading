@@ -73,7 +73,7 @@ def capture(workspace, db, client, markets, today, days, *, retry=False, report=
                     retained_days=max(days + 31, (now.date() - day).days + 31),
                     page_limit=bulletins.DAY_LIMIT,
                 )
-                bulletins.check_coverage(prior, item)
+                bulletins.prepare_day(prior, item)
             except (FeedError, IndexError, ValueError, TypeError, KeyError, OverflowError) as exc:
                 counts["error"] += 1
                 failures += 1

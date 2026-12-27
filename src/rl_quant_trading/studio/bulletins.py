@@ -117,6 +117,51 @@ def check_coverage(prior, new):
         raise FeedError("公告覆盖下降，保留已下载记录")
 
 
+def prepare_day(prior, new):
+    """Retain evidence of seeing the same version across successful rechecks.
+
+    The sheet's fetched time advances independently. A corrected timestamp,
+    issuer, headline or category becomes a new observation, never retroactive.
+    """
+    check_coverage(prior, new)
+    if not prior or not prior.get("data") or not new.get("data"):
+        return
+    fields = (
+        "symbol",
+        "securityId",
+        "issuerName",
+        "noticeDay",
+        "filingId",
+        "published",
+        "title",
+        "url",
+        "category",
+        "source",
+        "kind",
+    )
+
+    def key(row):
+        return tuple(row.get(f) for f in fields)
+
+    previous = {key(r): r.get("observed") for r in prior["data"] if r.get("filingId")}
+    for row in new["data"]:
+        seen = previous.get(key(row))
+        if not seen:
+            continue
+        try:
+            first = datetime.fromisoformat(seen)
+            if (
+                first.tzinfo
+                and datetime.fromisoformat(row["published"])
+                <= first
+                <= datetime.fromisoformat(prior["fetched"])
+                and first < datetime.fromisoformat(row["observed"])
+            ):
+                row["observed"] = seen
+        except (TypeError, ValueError, KeyError):
+            continue
+
+
 def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=False):
     if m not in ANNOUNCEMENT_TYPE:
         raise ValueError("未知市场")
@@ -137,7 +182,7 @@ def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=F
         if not offline and (piece is None or now - datetime.fromisoformat(piece["fetched"]) >= ttl):
             try:
                 new = get_day(client, m, lookup, now, day)
-                check_coverage(piece, new)
+                prepare_day(piece, new)
                 client.check()
                 db.put("notice_day", m, new, str(day))
                 piece = new
