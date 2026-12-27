@@ -26,6 +26,7 @@ def main():
         indices,
         disclosures,
         notice_history,
+        notice_study,
     )
     from rl_quant_trading.studio.factors import panel
     from rl_quant_trading.studio import activity, close_archive
@@ -55,6 +56,7 @@ def main():
         patch("rl_quant_trading.studio.store.stamp", return_value=NOW.isoformat()),
         patch("rl_quant_trading.studio.views.datetime", Clock),
         patch("rl_quant_trading.studio.notice_history.datetime", Clock),
+        patch("rl_quant_trading.studio.notice_study.datetime", Clock),
         patch("rl_quant_trading.studio.intraday.datetime", Clock),
         patch("rl_quant_trading.studio.pocket.datetime", Clock),
         patch("rl_quant_trading.studio.handoff.interfaces", return_value=["127.0.0.1"]),
@@ -323,6 +325,7 @@ def main():
                         "kind": "filing",
                         "observed": NOW.isoformat(),
                         "published": "2026-12-22T16:12:00+08:00",
+                        "securityId": "sample",
                         "issuerName": "模拟公司",
                         "category": "上市公司公告",
                         "title": "立案调查测试" if i == 1 else "模拟公司回购报告 " + str(i),
@@ -336,6 +339,7 @@ def main():
                     "2026-12-21",
                     dict(fetched=NOW.isoformat(), data=notices, raw=43, total=43, truncated=False),
                 )
+                notice_study.compute(db, tape, market, now=NOW)
             if market == "us":
                 mock = histories("us", 24, sessions=600)
                 bench = mock[MARKETS["us"].benchmark]

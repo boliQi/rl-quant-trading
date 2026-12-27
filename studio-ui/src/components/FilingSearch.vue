@@ -10,13 +10,16 @@ import {
   ChevronLeft,
   ChevronRight,
   ChartCandlestick,
+  ChartNoAxesCombined,
 } from '@lucide/vue'
 import { api } from '../api'
 import { csv } from '../data'
 import { openStock, viewQuote, message } from '../state'
 import { dt, labels, safeLink, num } from '../format'
 import type { FilingHistory, Market } from '../types'
-const props = defineProps<{ market: Market; symbol?: string }>()
+const props = defineProps<{ market: Market; symbol?: string; studyFirst?: boolean }>()
+const showStudy = ref(!!props.studyFirst && !props.symbol)
+const FilingStudy = defineAsyncComponent(() => import('./FilingStudy.vue'))
 const FilingPath = defineAsyncComponent(() => import('./FilingPath.vue'))
 const showPath = ref('')
 const pathKey = (v: FilingHistory['items'][number]) => v.symbol + '+' + v.number
@@ -70,7 +73,18 @@ async function find(n = 1, jump = false) {
     }
   }
 }
-onMounted(() => find())
+onMounted(() => {
+  if (!showStudy.value) find()
+})
+function returnToList(topic?: string) {
+  showStudy.value = false
+  if (topic) {
+    q.value = start.value = end.value = ''
+    section.value = topic === '全部分类' || topic === '有提示的标题' ? '' : topic
+    focus.value = topic === '有提示的标题' ? 'flag' : ''
+    find()
+  } else if (!result.value && !loading.value) find()
+}
 onBeforeUnmount(() => task?.abort())
 function reset() {
   q.value = focus.value = section.value = start.value = end.value = ''
@@ -125,7 +139,9 @@ function download() {
 </script>
 
 <template>
+  <FilingStudy v-if="showStudy" @list="returnToList" @back="$emit('back')" />
   <section
+    v-else
     class="filing-history"
     :class="symbol ? 'embedded' : 'card card-pad'"
     aria-label="历史公告检索"
@@ -136,10 +152,16 @@ function download() {
         <Files />
         {{ symbol || labels[market] }} · 历史公告
       </h2>
-      <button class="link" v-if="!symbol" @click="$emit('back')">
-        <ArrowLeft />
-        返回资讯追踪
-      </button>
+      <div class="rows wrap" v-if="!symbol">
+        <button class="btn sm" @click="showStudy = true">
+          <ChartNoAxesCombined />
+          公告分类对照
+        </button>
+        <button class="link" @click="$emit('back')">
+          <ArrowLeft />
+          返回资讯追踪
+        </button>
+      </div>
     </div>
     <div class="lineage" v-if="archive">
       <span>公告日 {{ archive.from }} 至 {{ archive.to }}</span>

@@ -22,11 +22,13 @@ import Sparkline from '../components/Sparkline.vue'
 import type { Macro } from '../types'
 const { value: feed, loading, error, retry } = resource(api.feed)
 const calendarOpen = ref(false)
-const filingsOpen = ref(filingRequest.value)
+const filingsOpen = ref(!!filingRequest.value)
+const studyFirst = ref(filingRequest.value === 'study')
 filingRequest.value = false
 const FilingSearch = defineAsyncComponent(() => import('../components/FilingSearch.vue'))
 function showFilings(value: boolean) {
   filingsOpen.value = value
+  studyFirst.value = false
   document.getElementById('workspace')?.scrollTo(0, 0)
 }
 function displayCalendar(value: boolean) {
@@ -142,7 +144,13 @@ watch([market, frequency], () => (hover.value = undefined))
 </script>
 <template>
   <MarketCalendar v-if="calendarOpen" @back="displayCalendar(false)" />
-  <FilingSearch v-else-if="filingsOpen" :key="market" :market="market" @back="showFilings(false)" />
+  <FilingSearch
+    v-else-if="filingsOpen"
+    :key="market"
+    :market="market"
+    :study-first="studyFirst"
+    @back="showFilings(false)"
+  />
   <template v-else>
     <section class="card card-pad">
       <div class="between wrap">

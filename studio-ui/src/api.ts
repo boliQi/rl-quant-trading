@@ -60,6 +60,8 @@ async function request<T>(route: string, body?: object, signal?: AbortSignal, re
   return value as T
 }
 export const api = {
+  filingStudy: (m: Market, signal: AbortSignal) =>
+    request<import('./filingStudy').FilingStudyResponse>('filing_study?m=' + m, undefined, signal),
   filingPath: (m: Market, symbol: string, number: string, signal: AbortSignal) =>
     request<import('./noticePath').NoticePath>(
       'filing_path?' + new URLSearchParams({ m, symbol, number }),

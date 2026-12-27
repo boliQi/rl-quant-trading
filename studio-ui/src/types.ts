@@ -32,7 +32,7 @@ export type Freshness = {
 }
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
-export type LibraryStudy = 'study' | 'joint' | 'events'
+export type LibraryStudy = 'study' | 'joint' | 'events' | 'filing_study'
 export type LibraryAction = 'notices' | 'archive' | 'indices' | 'activity' | LibraryStudy
 export interface InventoryReport {
   id: number
@@ -50,7 +50,7 @@ export interface InventoryReport {
   activity: { count: number; partial: number; through: string | null; from: string | null; breaks: number }
   indices: { count: number; total: number }
   archive: { total: number; current: number; bars: number; through: string | null; aligned: boolean }
-  reports: Record<LibraryStudy, { asOf: string | null; created: string | null }>
+  reports: Record<LibraryStudy, { asOf: string | null; created: string | null; stale?: boolean }>
   free: number
 }
 

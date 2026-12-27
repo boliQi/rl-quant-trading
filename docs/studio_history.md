@@ -128,6 +128,7 @@ python -m rl_quant_trading.studio.replication --market all --offline
 python -m rl_quant_trading.studio.history --market all --evaluate
 python -m rl_quant_trading.studio.joint --market all
 python -m rl_quant_trading.studio.event_study --market all
+python -m rl_quant_trading.studio.notice_study --market all
 ```
 
 命令完成后重新进入对应页面查看。可在「数据中心」选择前台每日更新，或按需使用 `--refresh all --mode scan` 补查全名录新闻。资料有时效，后续更新的新闻不会替代当期已冻结的个人计划或系统首版。

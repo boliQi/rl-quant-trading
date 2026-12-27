@@ -178,6 +178,10 @@ class Service(ThreadingHTTPServer):
             from .notice_path import read
 
             return read(view.db, view.state(m), data.get("symbol", ""), data.get("number", ""))
+        if route == "filing_study":
+            from .notice_study import read
+
+            return read(view.db, view.state(m))
         if route == "filing_history":
             from .notice_history import search
 

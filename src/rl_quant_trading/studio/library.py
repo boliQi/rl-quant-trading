@@ -23,6 +23,7 @@ ACTIONS = {
     "study": (0,),
     "joint": (0,),
     "events": (0,),
+    "filing_study": (0,),
 }
 
 
@@ -47,6 +48,8 @@ def active(state):
 
 def inventory(db, state):
     """A read never creates an empty long archive or exposes account details."""
+    from . import notice_study
+
     m = state["market"]
     day = date.fromisoformat(state["asOf"])
     today = date_id(day)
@@ -79,6 +82,13 @@ def inventory(db, state):
     ):
         data = db.get(kind, m) or {}
         reports[name] = {"asOf": data.get("asOf"), "created": data.get("created")}
+    study = notice_study.read(db, state)
+    report = study["report"] or {}
+    reports["filing_study"] = {
+        "asOf": report.get("asOf"),
+        "created": report.get("created"),
+        "stale": study["stale"],
+    }
     return {
         "market": m,
         "id": state["id"],
@@ -224,9 +234,19 @@ def notices(db, m, days, client, tick):
 
 
 def research(db, tape, state, action, client, tick):
-    from . import event_study, history, joint
+    from . import event_study, history, joint, notice_study
 
     m = state["market"]
+    if action == "filing_study":
+        tick("合并同股同一收盘窗口的公告", 0, 1, 2)
+        notice_study.compute(
+            db,
+            tape,
+            m,
+            check=client.check,
+            notify=lambda a, b: tick("核对个股收盘与公告展示时间", a, b, 15 + 80 * a / max(b, 1)),
+        )
+        return
     if action == "events":
         tick("匹配交易披露与个股日期", 0, 1, 2)
         event_study.compute(

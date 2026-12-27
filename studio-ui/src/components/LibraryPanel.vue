@@ -58,13 +58,15 @@ const names: Record<LibraryAction, string> = {
   study: '跨年代回测',
   joint: '双周期组合',
   events: '披露后表现',
+  filing_study: '公告分类对照',
 }
 const groups = ['archive', 'notices', 'indices', 'activity'] as const
-const studies: LibraryStudy[] = ['study', 'joint', 'events']
+const studies: LibraryStudy[] = ['study', 'joint', 'events', 'filing_study']
 const steps: Record<LibraryStudy, string> = {
   study: '滚动训练与多起点检验',
   joint: '短期与长期共用资金',
   events: '比较披露后 5 日和 63 日涨跌',
+  filing_study: '按公告主题对照 1、5、20、63 日走势',
 }
 const feed = computed(() => ({ cn: '融资融券', hk: '申报淡仓', us: '场外卖空成交' })[market.value])
 const descriptions = computed<Record<LibraryAction, string>>(() => ({
@@ -81,6 +83,8 @@ const descriptions = computed<Record<LibraryAction, string>>(() => ({
     '按本机已有的历史样本分别训练和检验 5 日、63 日策略，包含成本压力和错开起点对照。耗时取决于证券数量与年份。',
   joint: '用历史成分重新训练两种周期，并比较不同的资金比例、调仓起点与交易成本。',
   events: '只用本机已有的交易披露和行情，保留信息可见时间差。检验披露之后的市场表现，不能据此推断因果。',
+  filing_study:
+    '按本机最近一年公告及个股行情，合并同一股票在两次收盘之间的文件。仅作事后比较，不把补录时间当作历史信号。',
 }))
 const lines = computed(() => {
   const d = view.value
@@ -92,8 +96,8 @@ const lines = computed(() => {
         key,
         detail: steps[key],
         amount: r.asOf || '未生成',
-        state: r.asOf ? (r.asOf === d.asOf ? '与本期一致' : '较行情滞后') : '待检验',
-        warn: r.asOf !== d.asOf,
+        state: r.stale ? '资料已变动' : r.asOf ? (r.asOf === d.asOf ? '与本期一致' : '较行情滞后') : '待检验',
+        warn: r.stale || r.asOf !== d.asOf,
         title: r.created ? '上次生成 ' + dt(r.created, true) : '',
       }
     })
@@ -147,8 +151,8 @@ const lines = computed(() => {
 function inspect(k: LibraryAction) {
   if (k === 'study') inspectHistory(market.value, horizon.value)
   else if (k === 'joint') inspectJoint(market.value)
-  else if (k === 'notices') {
-    filingRequest.value = true
+  else if (k === 'notices' || k === 'filing_study') {
+    filingRequest.value = k === 'notices' ? 'list' : 'study'
     go('events')
   } else {
     terminalMode.value =
