@@ -93,6 +93,14 @@ class Service(ThreadingHTTPServer):
             return view.search(data.get("q", ""), m)
         if route == "stock":
             return view.detail(m, data.get("symbol", ""))
+        if route == "issuers":
+            from .issuers import directory
+
+            return directory(view)
+        if route == "issuer":
+            from .issuers import timeline
+
+            return timeline(view, m, data.get("symbol", ""))
         if route == "windows":
             from .holding_windows import read
             from .net import FeedError

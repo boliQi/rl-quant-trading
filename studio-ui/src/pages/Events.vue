@@ -3,6 +3,7 @@ import { computed, ref, watch, defineAsyncComponent } from 'vue'
 import {
   ArrowUpRight,
   CalendarDays,
+  Network,
   Files,
   CircleHelp,
   Landmark,
@@ -22,6 +23,12 @@ import Sparkline from '../components/Sparkline.vue'
 import type { Macro } from '../types'
 const { value: feed, loading, error, retry } = resource(api.feed)
 const calendarOpen = ref(false)
+const issuersOpen = ref(false)
+const IssuerBook = defineAsyncComponent(() => import('../components/IssuerBook.vue'))
+function showIssuers(value: boolean) {
+  issuersOpen.value = value
+  document.getElementById('workspace')?.scrollTo(0, 0)
+}
 const filingsOpen = ref(!!filingRequest.value)
 const studyFirst = ref(filingRequest.value === 'study')
 filingRequest.value = false
@@ -144,6 +151,7 @@ watch([market, frequency], () => (hover.value = undefined))
 </script>
 <template>
   <MarketCalendar v-if="calendarOpen" @back="displayCalendar(false)" />
+  <IssuerBook v-else-if="issuersOpen" @back="showIssuers(false)" />
   <FilingSearch
     v-else-if="filingsOpen"
     :key="market"
@@ -185,6 +193,10 @@ watch([market, frequency], () => (hover.value = undefined))
           <span class="pill" :class="active.risk.factor === 1 ? 'positive' : 'caution'">
             {{ active.risk.state }} · 风险系数 {{ active.risk.factor }}×
           </span>
+          <button class="btn" @click="showIssuers(true)">
+            <Network />
+            多地上市
+          </button>
           <button class="btn" @click="showFilings(true)">
             <Files />
             公告检索

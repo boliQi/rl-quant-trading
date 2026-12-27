@@ -79,6 +79,12 @@ const stories = computed(() =>
 const savedNote = computed(() => watches.value.get(labelKey(m.value, options.value.symbol)))
 const ActivityTable = defineAsyncComponent(() => import('./ActivityTable.vue'))
 const FilingSearch = defineAsyncComponent(() => import('./FilingSearch.vue'))
+const IssuerTimeline = defineAsyncComponent(() => import('./IssuerTimeline.vue'))
+const otherMarkets = computed(() => detail.value?.related?.some((s) => s.market !== m.value))
+function showIssuer() {
+  storyType.value = 'issuer'
+  switchTab('news')
+}
 const tabs = computed(() => [
   ['plan', '研究计划'],
   ['chart', '行情走势'],
@@ -279,6 +285,10 @@ const facts = computed(() => {
                 {{ labels[s.market] }} {{ s.symbol }} · {{ s.name }}
                 <ArrowUpRight />
               </button>
+              <button v-if="otherMarkets" class="link" @click="showIssuer">
+                核对多地信息
+                <ChevronRight />
+              </button>
             </div>
             <small v-if="tab === 'facts'">
               依据东方财富机构编号匹配。币种、交易日、股权类别和存托比例可能不同，不能直接比较每股价格。
@@ -431,6 +441,7 @@ const facts = computed(() => {
                 <button
                   v-for="[k, label] in [
                     ['all', '全部'],
+                    ...(otherMarkets ? [['issuer', '多地上市']] : []),
                     ['filing', '公司公告'],
                     ['past', '历史公告'],
                     ['news', '个股新闻'],
@@ -453,8 +464,15 @@ const facts = computed(() => {
                 检查更新
               </button>
             </div>
+            <IssuerTimeline
+              v-if="storyType === 'issuer' && otherMarkets"
+              :key="m + options.symbol"
+              :market="m"
+              :symbol="options.symbol"
+              compact
+            />
             <FilingSearch
-              v-if="storyType === 'past'"
+              v-else-if="storyType === 'past'"
               :key="m + options.symbol"
               :market="m"
               :symbol="options.symbol"

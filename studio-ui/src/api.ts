@@ -104,6 +104,9 @@ export const api = {
   indices: (m: Market, signal?: AbortSignal) => request<IndexData>('indices?m=' + m, undefined, signal),
   indexChart: (m: Market, s: string, signal?: AbortSignal) =>
     request<IndexData>('indices?m=' + m + '&symbol=' + encodeURIComponent(s), undefined, signal),
+  issuers: (signal: AbortSignal) => request<import('./issuers').Directory>('issuers', undefined, signal),
+  issuer: (m: Market, symbol: string, signal: AbortSignal) =>
+    request<import('./issuers').Timeline>('issuer?' + new URLSearchParams({ m, symbol }), undefined, signal),
   jointStudy: (m: Market, signal?: AbortSignal) =>
     request<{ report: import('./joint').JointReport | null }>('joint?m=' + m, undefined, signal),
   longStudy: (m: Market, signal?: AbortSignal) =>
