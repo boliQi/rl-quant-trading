@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   Search,
+  TextSearch,
   SlidersHorizontal,
   Download,
   ArrowUpDown,
@@ -21,6 +22,8 @@ import { Columns3, Star } from '@lucide/vue'
 import WatchImport from '../components/WatchImport.vue'
 import PatternFilter from '../components/PatternFilter.vue'
 import EligibilityPanel from '../components/EligibilityPanel.vue'
+import SentenceFilter from '../components/SentenceFilter.vue'
+import { parseConditions, applyConditions } from '../conditions'
 import { gateMetric } from '../eligibility'
 import { applyPatterns, describePatterns } from '../patterns'
 import { api } from '../api'
@@ -74,6 +77,9 @@ const fieldNames: Record<Field, string> = {
   dd1y: '1年最大回撤',
 }
 const { value: book, error, loading, retry } = resource(api.stocks)
+const sentence = ref('')
+const showSentence = ref(false)
+const conditions = computed(() => parseConditions(sentence.value, market.value))
 const group = ref(''),
   industry = ref(''),
   query = ref(''),
@@ -166,6 +172,7 @@ const direction = ref(true),
   sort = ref<Field>(horizon.value === '5' ? 'short' : 'long'),
   table = ref<HTMLElement>()
 const refs = {
+  sentence,
   chartRules,
   anyPattern,
   depth,
@@ -212,6 +219,7 @@ function restore(event: Event) {
   const item = presets.value.find((x) => x.name === value)
   if (!item) return
   for (const [k, field] of Object.entries(refs)) field.value = item.criteria[k as keyof FilterCriteria]
+  showSentence.value = !!sentence.value
   extra.value = criteria.value > 0
   editing.value = false
   presetName.value = item.name
@@ -224,7 +232,7 @@ function restore(event: Event) {
     notify('当前名录缺少方案中的分类，请展开筛选核对', 'error')
 }
 async function persist(remove = false) {
-  if (saving.value) return
+  if (saving.value || (!remove && conditions.value.error)) return
   const name = remove ? chosen.value?.name : presetName.value.trim()
   if (!name) return
   const old = presets.value.find((x) => x.name === name)
@@ -342,14 +350,20 @@ const scopeRows = computed(() => {
   })
   return list
 })
-const pool = computed(() =>
+const chosenRows = computed(() =>
   exclusion.value ? scopeRows.value.filter((r) => r.reason === exclusion.value) : scopeRows.value,
 )
+const pool = computed(() => applyConditions(chosenRows.value, conditions.value).rows)
+const rules = computed(() => chartRules.value.split(',').filter(Boolean))
+const prior = computed(() => applyPatterns(chosenRows.value, rules.value, anyPattern.value))
+const matches = computed(() => applyConditions(prior.value, conditions.value))
 const reasonRows = computed(() =>
-  applyPatterns(scopeRows.value, chartRules.value.split(',').filter(Boolean), anyPattern.value),
+  exclusion.value
+    ? applyConditions(applyPatterns(scopeRows.value, rules.value, anyPattern.value), conditions.value).rows
+    : matches.value.rows,
 )
 const filtered = computed(() => {
-  const list = applyPatterns(pool.value, chartRules.value.split(',').filter(Boolean), anyPattern.value)
+  const list = matches.value.rows
   return [...list].sort(
     (a, b) =>
       sortValue(a[sort.value], b[sort.value], direction.value) ||
@@ -388,6 +402,8 @@ watch(
   { immediate: true },
 )
 function reset() {
+  sentence.value = ''
+  showSentence.value = false
   editing.value = false
   presetName.value = ''
   preferredName.value = ''
@@ -446,6 +462,7 @@ function download() {
       '币种',
       '图表日线源',
       '命中技术条件',
+      '选股条件句',
       ...all.map((k) => fieldNames[k]),
       '状态',
       '对照指标',
@@ -472,6 +489,7 @@ function download() {
       active.value.currency,
       r.historyFeed || '',
       describePatterns(r.patterns),
+      sentence.value,
       ...all.map((k) =>
         [
           'r5',
@@ -569,7 +587,11 @@ function download() {
         aria-label="筛选方案名"
         placeholder="为这组筛选条件命名"
       />
-      <button class="btn primary sm" type="submit" :disabled="saving || !presetName.trim()">
+      <button
+        class="btn primary sm"
+        type="submit"
+        :disabled="saving || !presetName.trim() || !!conditions.error"
+      >
         保存到{{ active.name }}
       </button>
       <button class="icon sm" type="button" aria-label="取消保存方案" @click="editing = false"><X /></button>
@@ -601,6 +623,15 @@ function download() {
         </option>
         <option v-for="s in active.sectors" :key="s">{{ s }}</option>
       </select>
+      <button
+        class="btn"
+        :class="{ tint: showSentence || sentence }"
+        :aria-expanded="showSentence"
+        @click="showSentence = !showSentence"
+      >
+        <TextSearch />
+        一句话选股
+      </button>
       <button class="btn" :class="{ tint: extra || criteria }" @click="extra = !extra">
         <SlidersHorizontal />
         更多筛选 {{ criteria || '' }}
@@ -610,6 +641,16 @@ function download() {
         重置
       </button>
     </div>
+    <SentenceFilter
+      v-if="showSentence || sentence"
+      v-model="sentence"
+      :market="market"
+      :expanded="showSentence"
+      :before="prior.length"
+      :rule="conditions"
+      :trail="matches.trail"
+      @expand="showSentence = true"
+    />
     <div v-if="extra" class="extras">
       <div class="rows wrap">
         <label>

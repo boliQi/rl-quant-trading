@@ -60,8 +60,8 @@ CHOICES = {
 }
 NUMBERS = {"minScore": 100, "maxPE": 1e8, "minCap": 1e9, "maxVol": 1e6}
 TOGGLES = {"direction", "wireOnly", "check", "watched", "profit", "clear", "anyPattern"}
-TEXT = {"query", "group", "industry", "matter", "exclusion", "chartRules"}
-DEFAULTS = {"depth": "", "exclusion": "", "anyPattern": False, "chartRules": ""}
+TEXT = {"query", "group", "industry", "matter", "exclusion", "chartRules", "sentence"}
+DEFAULTS = {"depth": "", "exclusion": "", "anyPattern": False, "chartRules": "", "sentence": ""}
 
 
 def text_ok(x, limit):

@@ -1099,6 +1099,7 @@ export type SortField =
   | 'vol'
   | 'dd'
 export interface FilterCriteria {
+  sentence: string
   chartRules: string
   anyPattern: boolean
   depth: string
