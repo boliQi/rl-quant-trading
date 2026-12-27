@@ -13,7 +13,7 @@ import {
   type Study,
   type Curve,
 } from '../technical'
-import type { Bar, SessionCount } from '../types'
+import type { Bar, SessionCount, Stock } from '../types'
 import ChartFrame from './ChartFrame.vue'
 import ChartNotes from './ChartNotes.vue'
 import BarInterval from './BarInterval.vue'
@@ -23,6 +23,7 @@ const props = defineProps<{
   bars: Bar[]
   name: string
   symbol?: string
+  listing?: Stock[]
   indexOnly?: boolean
   notes?: TapeNote[]
   highlight?: string
@@ -31,8 +32,14 @@ const props = defineProps<{
   loading?: boolean
 }>()
 const SessionChart = defineAsyncComponent(() => import('./SessionChart.vue'))
+const OverlayChart = defineAsyncComponent(() => import('./OverlayChart.vue'))
+const comparing = ref(false)
 const session = ref<SessionCount>()
 const sessions: SessionCount[] = [1, 5]
+function switchMode(n?: SessionCount) {
+  session.value = n
+  comparing.value = n == null && !comparing.value
+}
 function toggle(e: KeyboardEvent) {
   if (
     !props.symbol ||
@@ -47,6 +54,7 @@ function toggle(e: KeyboardEvent) {
   )
     return
   e.preventDefault()
+  comparing.value = false
   session.value = session.value ? undefined : 1
 }
 onMounted(() => window.addEventListener('keydown', toggle))
@@ -55,11 +63,13 @@ watch(
   () => props.symbol,
   () => {
     session.value = undefined
+    comparing.value = false
   },
 )
 defineEmits<{ history: [] }>()
 const periods: Period[] = ['日K', '周K', '月K']
 function switchPeriod(value: Period) {
+  comparing.value = false
   session.value = undefined
   period.value = value
 }
@@ -109,8 +119,9 @@ function locate(i: number) {
   frame.value?.focusBar(i, bars.value.length)
   cursor.value = i
 }
-watch([period, session, () => props.symbol], () => {
+watch([period, session, comparing, () => props.symbol], () => {
   panel.value = 'chart'
+  cursor.value = undefined
 })
 const change = computed(() => {
   const prev = bars.value[index.value - 1]?.[4]
@@ -294,7 +305,7 @@ const options = computed(() => {
             :key="n"
             :aria-pressed="session === n"
             :title="n === 1 ? '按需读取最近收盘日的分钟记录 (F5)' : '按需读取最近五个交易日的 5 分钟记录'"
-            @click="session = n"
+            @click="switchMode(n)"
           >
             {{ n === 1 ? '分时' : '五日' }}
           </button>
@@ -302,15 +313,24 @@ const options = computed(() => {
         <button
           v-for="p in periods"
           :key="p"
-          :aria-pressed="!session && period === p"
+          :aria-pressed="!session && !comparing && period === p"
           @click="switchPeriod(p)"
         >
           {{ p }}
+        </button>
+        <button
+          v-if="symbol && listing"
+          :aria-pressed="comparing"
+          title="与大盘、同行或自选股比较同一段时间的涨跌与回撤"
+          @click="switchMode()"
+        >
+          叠加
         </button>
       </div>
       <span class="session-title" v-if="session">
         收盘回看 · {{ session === 1 ? '1 分钟' : '5 分钟' }}采样
       </span>
+      <span v-else-if="comparing" class="session-title">收盘比较 · 个股复权 / 大盘点位</span>
       <template v-else>
         <i class="split-line"></i>
         <div class="k-pills" role="group" aria-label="主图指标">
@@ -346,8 +366,9 @@ const options = computed(() => {
         </div>
       </template>
     </div>
+    <OverlayChart v-if="comparing && symbol && listing" :symbol="symbol" :listing="listing" />
     <SessionChart
-      v-if="session && symbol"
+      v-else-if="session && symbol"
       :symbol="symbol"
       :name="name"
       :count="session"

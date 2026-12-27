@@ -89,6 +89,10 @@ class Service(ThreadingHTTPServer):
             return view.search(data.get("q", ""), m)
         if route == "stock":
             return view.detail(m, data.get("symbol", ""))
+        if route == "overlay":
+            from .views import overlay
+
+            return overlay(view.db, view.state(m), data.get("symbols", "").split(","))
         if route == "financials":
             from .financial_history import timeline
 

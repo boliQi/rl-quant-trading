@@ -223,7 +223,7 @@ def _earlier_benchmark(db, market, current, through):
     return np.vstack([old[old[:, 0] < current[0, 0]], current])
 
 
-def chart_bundle(db: Store, data, symbol, *, full=False):
+def _price_window(db: Store, data, symbol, *, full):
     """Choose a verified chart without admitting a stale close into research."""
     m = data["market"]
     row = data.get("rows", {}).get(symbol, {})
@@ -233,12 +233,11 @@ def chart_bundle(db: Store, data, symbol, *, full=False):
         not meta and q.get("price") and (not q.get("amount") or q.get("date") != data["asOf"])
     )
     if not meta and not archive_only:
-        return [], None
+        return None, None
     source = meta["source"] if meta else None
     bars = None if archive_only else db.series(m, symbol)
-    index = db.series(m, MARKETS[m].benchmark)
-    if (bars is None and not archive_only) or index is None:
-        return [], None
+    if bars is None and not archive_only:
+        return None, None
     through = int(data["asOf"].replace("-", ""))
     origin, old, reference = None, None, None
     if archive_only:
@@ -251,10 +250,22 @@ def chart_bundle(db: Store, data, symbol, *, full=False):
         bars, source, origin, old, q, through, row.get("listed"), reference=reference
     )
     if bars is None:
-        return [], None
+        return None, None
     if not full:
         bars = bars[-760:]
     if not len(bars):
+        return None, None
+    return bars, SOURCES.get(source.split("+")[0], "日线")
+
+
+def chart_bundle(db: Store, data, symbol, *, full=False):
+    bars, source = _price_window(db, data, symbol, full=full)
+    if bars is None:
+        return [], None
+    m = data["market"]
+    through = int(data["asOf"].replace("-", ""))
+    index = db.series(m, MARKETS[m].benchmark)
+    if index is None:
         return [], None
     if len(index) and bars[0, 0] < index[0, 0]:
         index = _earlier_benchmark(db, m, index, through)
@@ -266,7 +277,66 @@ def chart_bundle(db: Store, data, symbol, *, full=False):
         [iso(d), *ohlc, int(vol), rounded(idx.get(d), 3)]
         for d, ohlc, vol in zip(bars[:, 0], values.tolist(), bars[:, 5])
     ]
-    return result, SOURCES.get(source.split("+")[0], "日线")
+    return result, source
+
+
+def overlay(db: Store, data, symbols: list[str]):
+    """Return independent, verified close strips on the primary's date range.
+
+    Keep the index on its own calendar, including days the primary did not
+    trade. Never attach an index close to a different session.
+    """
+    if (
+        not 1 <= len(symbols) <= 4
+        or len(set(symbols)) != len(symbols)
+        or not all(s in data["rows"] for s in symbols)
+    ):
+        raise ValueError("可叠加一只主股和最多三只不同的同市场股票")
+    m = data["market"]
+    code = MARKETS[m].benchmark
+    index = db.series(m, code)
+    if index is None or not len(index):
+        raise ValueError("本机暂缺基准行情")
+    through = int(data["asOf"].replace("-", ""))
+    stocks = []
+    start = end = None
+    for symbol in symbols:
+        bars, source = _price_window(db, data, symbol, full=True)
+        points = []
+        if bars is not None:
+            if start is None:
+                start, end = bars[0, 0], min(through, bars[-1, 0])
+            visible = bars[(bars[:, 0] >= start) & (bars[:, 0] <= end)]
+            # Only ratios are used. Keep maximum precision for old split prices.
+            points = [
+                (iso(day), float(close))
+                for day, close in visible[:, [0, 6]]
+                if np.isfinite(close) and close > 0
+            ]
+        if not stocks and not points:
+            raise ValueError("主股暂无通过核对的日线")
+        stocks.append(
+            {
+                "name": data["rows"][symbol]["name"],
+                "symbol": symbol,
+                "source": source,
+                "points": points,
+            }
+        )
+    if start < index[0, 0]:
+        index = _earlier_benchmark(db, m, index, through)
+    points = [
+        (iso(day), float(close))
+        for day, close in index[(index[:, 0] >= start) & (index[:, 0] <= end)][:, [0, 4]]
+        if np.isfinite(close) and close > 0
+    ]
+    return {
+        "id": data["id"],
+        "market": m,
+        "asOf": data["asOf"],
+        "benchmark": {"symbol": code, "name": data["index"]["name"], "points": points},
+        "stocks": stocks,
+    }
 
 
 def chart(db: Store, data, symbol, *, full=False):

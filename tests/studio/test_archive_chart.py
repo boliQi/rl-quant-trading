@@ -1,9 +1,10 @@
 """Long-chart access may not silently change the current quote window."""
 
 import numpy as np
+import pytest
 
 from rl_quant_trading.studio.store import Store
-from rl_quant_trading.studio.views import with_history, chart
+from rl_quant_trading.studio.views import with_history, chart, overlay
 from rl_quant_trading.studio.markets import MARKETS
 
 
@@ -11,6 +12,35 @@ def synthetic_bars():
     days = np.busday_offset("2018-01-01", np.arange(1500))
     day = np.char.replace(days.astype(str), "-", "").astype(float)
     return np.column_stack((day, *[np.ones(len(day)) * v for v in (10, 11, 9, 10, 100, 10)]))
+
+
+def test_overlay_preserves_the_index_calendar_and_verified_adjustments(store):
+    bars = synthetic_bars()
+    through = str(int(bars[-11, 0]))
+    data = {
+        "id": 8,
+        "market": "cn",
+        "asOf": through,
+        "bars": {s: {"source": "em"} for s in "ab"},
+        "rows": {s: {"name": s, "quote": {}} for s in "abcde"},
+        "index": {"name": "index"},
+    }
+    store.write_bars("cn", MARKETS["cn"].benchmark, "csi", bars)
+    primary = np.delete(bars[500:], 20, axis=0)
+    primary[:20, 6] = 5
+    store.write_bars("cn", "a", "em", primary)
+    store.write_bars("cn", "b", "em", bars[509:1300])
+    report = overlay(store, data, ["a", "b", "c"])
+    a, b, c = (x["points"] for x in report["stocks"])
+    index = report["benchmark"]["points"]
+    assert report["id"] == 8 and index[-1][0].replace("-", "") == through
+    assert len(index) == 990 and len(a) == 989
+    assert index[20][0] not in dict(a) and b[0][0] == index[9][0] and c == []
+    assert a[20][1] / a[19][1] == 2
+    assert b[-1][0] < a[-1][0] == index[-1][0]
+    for invalid in ([], ["a", "a"], ["a", "x"], ["c"], list("abcde")):
+        with pytest.raises(ValueError):
+            overlay(store, data, invalid)
 
 
 def test_history_price_join_and_mismatch_protection(store):

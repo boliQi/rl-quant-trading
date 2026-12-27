@@ -1,0 +1,300 @@
+.overlay-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 402px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.overlay-actions,
+.seg,
+.overlay-legend,
+.range,
+.overlay-bottom,
+.dates,
+.chips,
+.value,
+.field,
+.overlay-pane button {
+  display: flex;
+  align-items: center;
+}
+.overlay-actions,
+.overlay-legend,
+.overlay-bottom,
+.range,
+.dates,
+.chips {
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 6px 12px;
+}
+.overlay-actions {
+  border-bottom: 1px solid var(--line);
+  gap: 4px 8px;
+}
+.seg {
+  background: var(--flat);
+  padding: 2px;
+  border-radius: 6px;
+}
+.seg button {
+  min-height: 24px;
+  border-radius: 4px;
+  padding: 4px 9px;
+  font-weight: 550;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.seg button:hover,
+.icon:hover,
+.value button:hover {
+  color: var(--brand);
+  background: var(--hover);
+}
+.seg button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--brand-bg);
+}
+.periods {
+  margin-left: auto;
+  flex-wrap: wrap;
+  background: none;
+}
+.periods button {
+  padding-inline: 7px;
+}
+.overlay-pane svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.overlay-pane .icon {
+  min-height: 25px;
+  min-width: 25px;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--sub);
+}
+.overlay-legend {
+  gap: 6px 14px;
+  padding-bottom: 4px;
+}
+.instrument-menu {
+  position: relative;
+}
+.add-peer,
+.chips button {
+  border: 1px solid var(--brand-edge);
+  border-radius: 5px;
+  color: var(--brand);
+  font-weight: 550;
+  gap: 4px;
+  padding: 4px 6px;
+}
+.add-peer:hover,
+.chips button:hover {
+  background: var(--brand-faint);
+}
+.menu {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  margin-top: 4px;
+  z-index: 6;
+  width: min(278px, 93cqw);
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: 0 9px 24px #09213721;
+  border-radius: 8px;
+}
+.field {
+  position: relative;
+}
+.field svg {
+  position: absolute;
+  left: 9px;
+  color: var(--sub);
+}
+.field input {
+  width: 100%;
+  font-size: 12px;
+  min-height: 31px;
+  padding: 5px 8px 5px 30px;
+}
+.menu .seg {
+  margin: 6px 0;
+}
+.menu small {
+  margin-left: auto;
+  max-width: 105px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-right: 6px;
+  font-size: 11px;
+}
+.choices {
+  max-height: min(225px, 30vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.choices button {
+  width: 100%;
+  padding: 8px;
+  border-radius: 4px;
+  gap: 7px;
+}
+.choices button:hover,
+.choices button.highlighted {
+  color: var(--brand);
+  background: var(--brand-faint);
+}
+.choices b {
+  min-width: 58px;
+  text-align: left;
+  font-weight: 550;
+}
+.choices span,
+.value span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.choices svg {
+  margin-left: auto;
+  color: var(--brand);
+  width: 14px;
+}
+.chips {
+  padding: 0;
+}
+.value {
+  min-width: 0;
+  gap: 5px;
+  min-height: 23px;
+  line-height: 1.5;
+}
+.value span {
+  max-width: 108px;
+  font-weight: 550;
+}
+.value i {
+  width: 14px;
+  height: 0;
+  border-top: 2px solid;
+  flex-shrink: 0;
+}
+.value i.dashed {
+  border-top-style: dashed;
+}
+.value button {
+  color: var(--sub);
+  justify-content: center;
+  min-width: 21px;
+  min-height: 21px;
+  margin-left: -3px;
+}
+.value button svg {
+  width: 13px;
+}
+.range,
+.dates {
+  font-size: 11px;
+  color: var(--sub);
+  padding-block: 2px;
+}
+.dates input {
+  min-width: 0;
+  max-width: 132px;
+  font-size: 12px;
+  padding: 4px;
+}
+.range b {
+  font-size: 12px;
+  color: var(--ink);
+}
+.aligned {
+  margin-left: auto;
+  color: var(--sub);
+}
+.warning {
+  color: var(--gold);
+}
+.hold {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  flex: 1;
+  color: var(--sub);
+  gap: 10px;
+  padding: 12px;
+}
+.overlay-canvas {
+  flex: 1;
+  min-height: 216px;
+  position: relative;
+}
+.overlay-chart {
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.overlay-bottom {
+  background: var(--flat);
+  border-block: 1px solid var(--edge);
+  padding: 8px 12px;
+  color: var(--sub);
+  gap: 6px 18px;
+}
+.overlay-bottom small {
+  font-size: 11px;
+  line-height: 16px;
+}
+@container (max-width:690px) {
+  .overlay-actions,
+  .overlay-legend,
+  .overlay-bottom,
+  .range,
+  .dates {
+    padding-inline: 8px;
+    gap: 4px 8px;
+  }
+  .seg button {
+    padding-inline: 5px;
+  }
+  .periods button {
+    padding-inline: 4px;
+  }
+  .value span {
+    max-width: 74px;
+  }
+  .overlay-bottom {
+    font-size: 11px;
+  }
+}
+@container (max-width:565px) {
+  .periods {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .overlay-actions .icon {
+    margin-left: auto;
+  }
+  .range .aligned {
+    margin-left: 0;
+  }
+  .overlay-pane {
+    min-height: 460px;
+  }
+  .overlay-legend {
+    font-size: 11px;
+  }
+}

@@ -157,6 +157,12 @@ export const api = {
     ),
   stocks: (m: Market, signal?: AbortSignal) =>
     request<{ id: number; market: Market; items: Stock[] }>('stocks?m=' + m, undefined, signal),
+  overlay: (m: Market, symbols: string[], signal: AbortSignal) =>
+    request<import('./overlay').OverlayReport>(
+      'overlay?' + new URLSearchParams({ m, symbols: symbols.join(',') }),
+      undefined,
+      signal,
+    ),
   feed: (m: Market, signal?: AbortSignal) =>
     request<{ id: number; items: News[] }>('feed?m=' + m, undefined, signal),
   studies: (m: Market, signal?: AbortSignal) =>

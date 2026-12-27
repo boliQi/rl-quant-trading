@@ -54,6 +54,7 @@ const DisclosureTable = defineAsyncComponent(() => import('../components/Disclos
 
 const all = computed(() => markets.map((m) => home.value!.markets[m]))
 const selected = ref('')
+const book = ref<InstanceType<typeof QuoteBook>>()
 const detail = shallowRef<Detail>(),
   error = ref(''),
   retry = ref(0)
@@ -202,7 +203,7 @@ onUnmounted(() => pending?.abort())
     <ActivityTable v-else-if="terminalMode === 'activity'" :key="market" />
     <DisclosureTable v-else-if="terminalMode === 'disclosure'" :key="market" />
     <div class="terminal-body" v-else>
-      <QuoteBook v-show="!zoom" v-model="selected" />
+      <QuoteBook ref="book" v-show="!zoom" v-model="selected" />
       <article class="instrument" v-if="detail && facts">
         <header class="instrument-head">
           <div class="instrument-name">
@@ -273,6 +274,7 @@ onUnmounted(() => pending?.abort())
           :highlight="mark?.url"
           :symbol="selected"
           :bars="chart"
+          :listing="book?.listing?.id === version ? book.listing.items : []"
           :notes="notes"
           :name="facts.name"
           :source="source || detail.source"

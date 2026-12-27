@@ -21,6 +21,7 @@ import type { Stock } from '../types'
 
 const selected = defineModel<string>({ required: true })
 const { value: listing, error, loading, retry } = resource(api.stocks)
+defineExpose({ listing })
 const groups = ['全部', '自选', '短期', '长期', '异动'] as const
 type Group = (typeof groups)[number]
 const group = ref<Group>('全部'),
