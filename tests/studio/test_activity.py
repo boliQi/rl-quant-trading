@@ -181,6 +181,52 @@ def test_period_import_keeps_committed_files_after_cancel(store, monkeypatch):
     assert len(a.catalog(store, "us", DAY)) == 5 and seen.count(DAY) == 1
 
 
+def test_large_batch_saves_checked_dates_before_cancel_and_has_no_network_write_lock(
+    store, monkeypatch
+):
+    from rl_quant_trading.studio.net import Cancelled
+
+    client = Client()
+    dates = []
+
+    def fetch(_, m, stocks, d, links):
+        with store.db() as con:
+            con.execute("PRAGMA busy_timeout=10")
+            con.execute("BEGIN IMMEDIATE")
+        dates.append(d)
+        if len(dates) == 16:
+            client.stop.set()
+        return {"A": [1, 2, 3, 4]}, URL
+
+    monkeypatch.setattr(a, "load_day", fetch)
+    with pytest.raises(Cancelled):
+        a.refresh_files(store, client, "us", {"A": STOCK}, DAY, count=24)
+    assert len(a.catalog(store, "us", DAY)) == 15
+    assert a.refresh_files(store, Client(), "us", {"A": STOCK}, DAY, count=24) == (9, [])
+    assert len(a.catalog(store, "us", DAY)) == 24
+
+
+def test_period_batches_keep_fetched_times_and_reject_a_single_corrupt_date(store, monkeypatch):
+    dates = a.wanted("us", DAY, 3)
+    stamp = "2026-07-01T00:00:00+00:00"
+    packets = [(d, URL, {"A": [4, 3, 2, 1]}, stamp) for d in dates]
+    save = a.save_sheet
+
+    def broken(con, m, day, *args, **kwargs):
+        key = save(con, m, day, *args, **kwargs)
+        if day == dates[1]:
+            raise ValueError("bad rows")
+        return key
+
+    monkeypatch.setattr(a, "save_sheet", broken)
+    misses = []
+    with store.db() as con:
+        assert a._write_batch(con, "us", packets, misses) == 2
+    rows = a.catalog(store, "us", DAY)
+    assert [(x["day"], x["fetched"]) for x in rows] == [(str(d), stamp) for d in dates[::2]]
+    assert misses == [(str(dates[1]), "bad rows")]
+
+
 def test_extended_series_retains_the_early_hk_scope_and_suppresses_zeroes(store, monkeypatch):
     links = {date(2012, 8, 31): URL, date(2017, 3, 17): URL}
     stocks = {str(i): STOCK for i in range(2200)}

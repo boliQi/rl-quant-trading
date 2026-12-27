@@ -214,7 +214,7 @@ def save(db, m, day, link, data):
         return save_sheet(con, m, day, link, data)
 
 
-def save_sheet(con, m, day, link, data):
+def save_sheet(con, m, day, link, data, *, fetched=None):
     """Write one date inside a caller-owned transaction."""
     if not data:
         raise FeedError("不能保存空文件")
@@ -235,7 +235,7 @@ def save_sheet(con, m, day, link, data):
     row = con.execute(
         """INSERT INTO activity_sheet(market,day,url,total,venues,checksum,fetched)
      VALUES(?,?,?,?,?,?,?)""",
-        (m, str(day), link, len(data), venues, digest, stamp()),
+        (m, str(day), link, len(data), venues, digest, fetched or stamp()),
     )
     key = row.lastrowid
     con.executemany(
@@ -278,6 +278,25 @@ def default_day(m, sheets):
     return next((x["day"] for x in sheets if complete(m, x)), sheets[0]["day"])
 
 
+def _write_batch(con, m, batch, misses):
+    if not batch:
+        return 0
+    checked = 0
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        for day, link, data, fetched in batch:
+            con.execute("SAVEPOINT activity_period")
+            try:
+                save_sheet(con, m, day, link, data, fetched=fetched)
+                checked += 1
+            except (FeedError, ValueError, OverflowError) as exc:
+                con.execute("ROLLBACK TO activity_period")
+                misses.append((str(day), str(exc)[:100]))
+            finally:
+                con.execute("RELEASE activity_period")
+    return checked
+
+
 def refresh_files(db, client, m, stocks, latest, *, count=2, force=False, progress=None):
     old = {d["day"]: d for d in catalog(db, m, latest, max(count, MAX_PERIODS))}
     links = sfc_links(client.get(HK, gap=1.4), latest) if m == "hk" else None
@@ -285,37 +304,46 @@ def refresh_files(db, client, m, stocks, latest, *, count=2, force=False, progre
     dates = wanted(m, latest, count, links)
     checked = 0
     consecutive = 0
-    # Keep one handle for the whole batch so the last-handle checkpoint
-    # doesn't run after every file. Never hold a transaction during a request.
+    # Older local databases have a secondary index by symbol. An individual
+    # commit per day rewrites most of its leaf pages. Bound the in-memory
+    # batch and don't hold a database write lock while waiting for a source.
+    batch = []
+    size = 12 if len(dates) > 10 else 1
     with db.db() as con:
-        con.execute("PRAGMA cache_size=-16384")
-        if len(dates) > 10:
-            con.execute("PRAGMA wal_autocheckpoint=8192")
-        for i, day in enumerate(dates):
-            client.check()
-            prev = old.get(str(day))
-            if prev and complete(m, prev) and not (force and i == 0):
-                continue
-            try:
-                data, link = load_day(client, m, stocks, day, links)
+        con.execute("PRAGMA cache_size=-49152" if size > 1 else "PRAGMA cache_size=-16384")
+        if size > 1:
+            con.execute("PRAGMA wal_autocheckpoint=16384")
+        try:
+            for i, day in enumerate(dates):
                 client.check()
-                with con:
-                    con.execute("BEGIN IMMEDIATE")
-                    save_sheet(con, m, day, link, data)
-                checked += 1
+                prev = old.get(str(day))
+                if prev and complete(m, prev) and not (force and i == 0):
+                    continue
+                try:
+                    data, link = load_day(client, m, stocks, day, links)
+                    client.check()
+                except Cancelled:
+                    raise
+                except Exception as exc:
+                    log.info("%s %s activity: %s", m, day, type(exc).__name__)
+                    misses.append((str(day), str(exc)[:100]))
+                    consecutive += 1
+                    if progress:
+                        progress(day, i + 1, len(dates), 0)
+                    if consecutive >= 4 or client.blocked:
+                        break
+                    continue
+                batch.append((day, link, data, stamp()))
                 consecutive = 0
+                if len(batch) >= size:
+                    ready, batch = batch, []
+                    checked += _write_batch(con, m, ready, misses)
+                    del ready
                 if progress:
                     progress(day, i + 1, len(dates), len(data))
-            except Cancelled:
-                raise
-            except Exception as exc:
-                log.info("%s %s activity: %s", m, day, type(exc).__name__)
-                misses.append((str(day), str(exc)[:100]))
-                consecutive += 1
-                if progress:
-                    progress(day, i + 1, len(dates), 0)
-                if consecutive >= 4 or client.blocked:
-                    break
+        finally:
+            # Cancel only the unfinished download. Preserve completed dates.
+            checked += _write_batch(con, m, batch, misses)
     return checked, misses
 
 
