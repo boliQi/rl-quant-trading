@@ -101,6 +101,10 @@ class Service(ThreadingHTTPServer):
             from .issuers import timeline
 
             return timeline(view, m, data.get("symbol", ""))
+        if route == "rate_study":
+            from .rate_study import read
+
+            return read(view.db, view.state(m), data)
         if route == "windows":
             from .holding_windows import read
             from .net import FeedError

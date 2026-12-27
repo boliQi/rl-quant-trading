@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   Network,
+  ChartNoAxesCombined,
   Files,
   CircleHelp,
   Landmark,
@@ -15,7 +16,7 @@ import {
 import { api } from '../api'
 import { resource, paginate } from '../data'
 import { safeLink, shortDate, num } from '../format'
-import { active, isWatched, market, openStock, filingRequest } from '../state'
+import { active, isWatched, market, openStock, filingRequest, rateRequest } from '../state'
 import NewsList from '../components/NewsList.vue'
 import Pager from '../components/Pager.vue'
 import MarketCalendar from '../components/MarketCalendar.vue'
@@ -23,6 +24,13 @@ import Sparkline from '../components/Sparkline.vue'
 import type { Macro } from '../types'
 const { value: feed, loading, error, retry } = resource(api.feed)
 const calendarOpen = ref(false)
+const ratesOpen = ref(rateRequest.value)
+rateRequest.value = false
+const RateStudy = defineAsyncComponent(() => import('../components/RateStudy.vue'))
+function showRates(value: boolean) {
+  ratesOpen.value = value
+  document.getElementById('workspace')?.scrollTo(0, 0)
+}
 const issuersOpen = ref(false)
 const IssuerBook = defineAsyncComponent(() => import('../components/IssuerBook.vue'))
 function showIssuers(value: boolean) {
@@ -151,6 +159,7 @@ watch([market, frequency], () => (hover.value = undefined))
 </script>
 <template>
   <MarketCalendar v-if="calendarOpen" @back="displayCalendar(false)" />
+  <RateStudy v-else-if="ratesOpen" :key="market" @back="showRates(false)" />
   <IssuerBook v-else-if="issuersOpen" @back="showIssuers(false)" />
   <FilingSearch
     v-else-if="filingsOpen"
@@ -193,6 +202,10 @@ watch([market, frequency], () => (hover.value = undefined))
           <span class="pill" :class="active.risk.factor === 1 ? 'positive' : 'caution'">
             {{ active.risk.state }} · 风险系数 {{ active.risk.factor }}×
           </span>
+          <button class="btn" @click="showRates(true)">
+            <ChartNoAxesCombined />
+            宏观对照
+          </button>
           <button class="btn" @click="showIssuers(true)">
             <Network />
             多地上市

@@ -22,6 +22,7 @@ import {
   inspectHistory,
   inspectJoint,
   filingRequest,
+  rateRequest,
   terminalMode,
   expandedJob,
 } from '../state'
@@ -55,12 +56,13 @@ const names: Record<LibraryAction, string> = {
   archive: '个股长历史',
   indices: '指数行情',
   activity: '交易统计',
+  rates: '利率与汇率',
   study: '跨年代回测',
   joint: '双周期组合',
   events: '披露后表现',
   filing_study: '公告分类对照',
 }
-const groups = ['archive', 'notices', 'indices', 'activity'] as const
+const groups = ['archive', 'notices', 'indices', 'activity', 'rates'] as const
 const studies: LibraryStudy[] = ['study', 'joint', 'events', 'filing_study']
 const steps: Record<LibraryStudy, string> = {
   study: '滚动训练与多起点检验',
@@ -70,6 +72,8 @@ const steps: Record<LibraryStudy, string> = {
 }
 const feed = computed(() => ({ cn: '融资融券', hk: '申报淡仓', us: '场外卖空成交' })[market.value])
 const descriptions = computed<Record<LibraryAction, string>>(() => ({
+  rates:
+    '联网更新三地共用的利率、国债收益率和参考汇率。更新后，前台每日刷新会一并核对，按北京时间每天最多自动检查一次。查看历史环境对照还需要本机的指数行情。',
   notices:
     '按北京时间往前补齐公告标题和链接。复用已核对日期，重试不完整页。不会把今天下载的材料当成过去已知的消息。',
   archive:
@@ -106,6 +110,15 @@ const lines = computed(() => {
     i = d.indices,
     t = d.activity
   const info = {
+    rates: {
+      amount: (d.rates?.count ?? 0) + ' 条序列',
+      detail: d.rates?.total
+        ? '三地共用 · ' + num(d.rates.total, 0) + ' 个读数'
+        : '三地共用 · 利率、国债及参考汇率',
+      warn: !!d.rates?.failure || !d.rates?.count,
+      state: d.rates?.failure ? '上次更新失败' : d.rates?.count ? '上次核对 ' + d.rates.attempt : '待更新',
+      title: d.rates?.fetched ? '最近完整更新 ' + dt(d.rates.fetched, true) : '',
+    },
     archive: {
       amount: num(a.current, 0) + ' / ' + num(a.total, 0) + ' 只',
       detail: '同日有效成交股 · ' + num(a.bars, 0) + ' 根归档日线',
@@ -149,6 +162,11 @@ const lines = computed(() => {
   return groups.map((key) => ({ key, ...info[key] }))
 })
 function inspect(k: LibraryAction) {
+  if (k === 'rates') {
+    rateRequest.value = true
+    go('events')
+    return
+  }
   if (k === 'study') inspectHistory(market.value, horizon.value)
   else if (k === 'joint') inspectJoint(market.value)
   else if (k === 'notices' || k === 'filing_study') {

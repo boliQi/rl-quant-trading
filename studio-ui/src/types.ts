@@ -33,7 +33,7 @@ export type Freshness = {
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
 export type LibraryStudy = 'study' | 'joint' | 'events' | 'filing_study'
-export type LibraryAction = 'notices' | 'archive' | 'indices' | 'activity' | LibraryStudy
+export type LibraryAction = 'notices' | 'archive' | 'indices' | 'activity' | 'rates' | LibraryStudy
 export interface InventoryReport {
   id: number
   market: Market
@@ -47,6 +47,7 @@ export interface InventoryReport {
     fetched: string
   } | null
   indexed: number
+  rates?: { attempt: string; failure: boolean; count?: number; total?: number; fetched?: string } | null
   activity: { count: number; partial: number; through: string | null; from: string | null; breaks: number }
   indices: { count: number; total: number }
   archive: { total: number; current: number; bars: number; through: string | null; aligned: boolean }

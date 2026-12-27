@@ -200,6 +200,10 @@ def calculate(
     if activity_source:
         sources.append(activity_source)
     sources.extend(indices.collect(db, client, m, day, offline=mode not in freshness.ONLINE))
+    if publish and mode in freshness.ONLINE:
+        from . import rate_archive
+
+        rate_archive.refresh(db, client, now=now, manual=False)
     reports, supplement = disclosures.collect(
         db,
         client,

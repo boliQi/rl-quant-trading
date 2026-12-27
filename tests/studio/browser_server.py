@@ -27,6 +27,7 @@ def main():
         disclosures,
         notice_history,
         notice_study,
+        rate_archive,
     )
     from rl_quant_trading.studio.factors import panel
     from rl_quant_trading.studio import activity, close_archive
@@ -92,10 +93,26 @@ def main():
             {"fetched": NOW.isoformat(), "data": [sample]},
             sources("cn")[0][0],
         )
+        readings = {
+            date_id(NOW.date() - timedelta(days=i)): 2 + (i // 75) % 3 * 0.5 for i in range(1450)
+        }
+        fixture = rate_archive.build({s: readings for s in rate_archive.METRICS}, NOW.date())
+        db.put(rate_archive.KEY, "global", fixture)
+        db.put(
+            rate_archive.STATUS,
+            "global",
+            {
+                "attempt": str(NOW.date()),
+                "failure": False,
+                "count": len(fixture["points"]),
+                "total": sum(map(len, fixture["points"].values())),
+                "fetched": fixture["fetched"],
+            },
+        )
         for market in MARKETS:
             seed(db, market, count=24, sessions=600)
             bench_daily = db.series(market, MARKETS[market].benchmark)
-            for sample in indices.BOOK[market][1:4]:
+            for sample in indices.BOOK[market][:4]:
                 db.write_bars(indices.key(market), sample.key, "mock", bench_daily)
             catalog = db.get("listings", market)
             for stock in catalog["instruments"].values():

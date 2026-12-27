@@ -9,7 +9,7 @@ import sqlite3
 
 import numpy as np
 
-from . import activity, indices, notice_history
+from . import activity, indices, notice_history, rate_archive
 from .markets import MARKETS, SHANGHAI, UTC, date_id, iso
 from .net import FeedError
 from .prices import _agrees
@@ -17,6 +17,7 @@ from .store import Store
 
 ACTIONS = {
     "notices": (30, 90, 180, 365),
+    "rates": (0,),
     "archive": (0,),
     "indices": (0,),
     "activity": (20, 60, 120, 260, 750),
@@ -94,6 +95,7 @@ def inventory(db, state):
         "id": state["id"],
         "asOf": state["asOf"],
         "filings": notice_history.status(db, m),
+        "rates": db.get(rate_archive.STATUS, "global"),
         "indexed": total,
         "activity": {
             "count": len(files),
@@ -319,6 +321,10 @@ def run(db, state, action, span, client, tick):
     today = min(date.fromisoformat(state["asOf"]), MARKETS[m].completed(datetime.now(UTC)))
     if action == "notices":
         notices(db, m, span, client, tick)
+    elif action == "rates":
+        rate_archive.refresh(
+            db, client, progress=lambda label, i, n: tick(label, i, n, 2 + 96 * i / n)
+        )
     elif action == "activity":
         tick("核对交易统计", 0, span, 2)
         _, missed = activity.refresh_files(

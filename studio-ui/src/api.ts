@@ -105,6 +105,8 @@ export const api = {
   indexChart: (m: Market, s: string, signal?: AbortSignal) =>
     request<IndexData>('indices?m=' + m + '&symbol=' + encodeURIComponent(s), undefined, signal),
   issuers: (signal: AbortSignal) => request<import('./issuers').Directory>('issuers', undefined, signal),
+  rates: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./rates').Study>('rate_study?' + new URLSearchParams(query), undefined, signal),
   issuer: (m: Market, symbol: string, signal: AbortSignal) =>
     request<import('./issuers').Timeline>('issuer?' + new URLSearchParams({ m, symbol }), undefined, signal),
   jointStudy: (m: Market, signal?: AbortSignal) =>

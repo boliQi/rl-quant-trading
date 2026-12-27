@@ -46,6 +46,7 @@ export const quoteFiling = shallowRef<{
 export const terminalMode = ref<'quote' | 'pulse' | 'activity' | 'index' | 'disclosure'>('quote')
 export const compareWall = ref(false)
 export const filingRequest = ref<false | 'list' | 'study'>(false)
+export const rateRequest = ref(false)
 export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders'>('recent')
 export function inspectJoint(m: Market) {
   go('validation', m)
