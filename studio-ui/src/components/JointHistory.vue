@@ -8,6 +8,7 @@ import { dt, num, pct, tone } from '../format'
 import { colors, themeChart, axis } from '../charts'
 import { annualReturns, nav, methods, type Method, type Trace } from '../joint'
 import ChartFrame from './ChartFrame.vue'
+import FillAnalysis from './FillAnalysis.vue'
 
 const { value, loading, error, retry } = resource(api.jointStudy)
 const source = computed(() => value.value?.report)
@@ -301,6 +302,15 @@ function exportYears() {
       </div>
     </section>
 
+    <FillAnalysis
+      v-if="arm.execution"
+      :key="report.market + dataset + method"
+      :arm="arm"
+      :short="short"
+      :method="methods[method]"
+      :sample="report.name + ' · ' + dataset"
+      :market="report.market"
+    />
     <section class="card joint-card">
       <header class="between wrap">
         <h2 class="title-icon">

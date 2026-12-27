@@ -212,3 +212,78 @@ test('a delayed merger credit remains isolated to the augmented sample and expor
   await page.getByLabel('换手样本档案').selectOption({ label: '历史成分' })
   await expect(page.getByText('现金收购结算对照', { exact: false })).toHaveCount(0)
 })
+
+test('settlement estimates reconcile mixed and standalone orders for the chosen weight', async ({ page }) => {
+  const changes: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST') changes.push(req.url())
+  })
+  await page.route('**/api/joint?m=us', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const arm = json.report.expanded.styles.budget
+    const base = {
+      attempts: 100,
+      fills: 65,
+      blocked: 1,
+      conflicts: 6,
+      other: 5,
+      full: 25,
+      unfunded: 3,
+      received: 0,
+    }
+    const pure = { ...base, conflicts: 0, other: 0, fills: 71 }
+    arm.execution = {
+      mixedShort: base,
+      mixedLong: { ...base, fills: 70, full: 20 },
+      onlyShort: pure,
+      onlyLong: { ...pure, fills: 75, full: 21 },
+    }
+    Object.values(arm.splits).forEach((v: any) => {
+      v.unreleased = 0.24
+    })
+    arm.settlements = {
+      '5': {
+        matched: 2,
+        execution: { ...arm.execution, mixedShort: { ...base, fills: 85, full: 5, received: 315 } },
+        splits: Object.fromEntries(
+          Object.entries(arm.splits).map(([key, o]) => [key, { ...(o as object), unreleased: 0.15 }]),
+        ),
+      },
+    }
+    await route.fulfill({ response, json })
+  })
+  const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
+  await page.goto('/#/validation/us')
+  await button('双周期组合').click()
+  await page.getByLabel('组合样本档案').selectOption({ label: '标普增强档案' })
+  const card = page.getByRole('region', { name: '组合成交与结算' })
+  await expect(card).toContainText('65.00%')
+  await expect(card).toContainText('5.00%')
+  await expect(card).toContainText('24.00%')
+  await card.getByLabel('组合收购处理').selectOption('5')
+  await expect(card).toContainText('85.00%')
+  await expect(card).toContainText('1.0 笔')
+  await expect(card).toContainText('15.00%')
+  const saved = page.waitForEvent('download')
+  await card.getByRole('button', { name: '导出成交核算' }).click()
+  const exported = await readFile(await (await saved).path(), 'utf8')
+  expect(exported.trim().split('\n')).toHaveLength(5)
+  expect(exported).toContain('另一周期持有')
+  expect(exported).toContain('315')
+  await button('纯长期').click()
+  await expect(card).toContainText('纯长期 · 63 组')
+  await expect(card).toContainText('75.00%')
+  await expect(card).not.toContainText('短期成交率')
+  await button('纯短期').click()
+  await expect(card).toContainText('71.00%')
+  await expect(card).not.toContainText('长期成交率')
+  await button('各一半').click()
+  for (const width of [1420, 900, 685, 390, 320]) {
+    await page.setViewportSize({ width, height: 870 })
+    expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
+  }
+  await page.getByLabel('组合样本档案').selectOption({ label: '历史成分' })
+  await expect(page.getByLabel('组合收购处理')).toHaveCount(0)
+  expect(changes.filter((x) => x.includes('settings'))).toEqual([])
+})

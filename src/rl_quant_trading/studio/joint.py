@@ -2,7 +2,8 @@
 
 Run the Cartesian product of timing offsets on a common calendar. Each pair
 starts with a single unit of wealth split into two independent cash reserves.
-No margin, periodic transfers or recovery of locked sale proceeds. The same
+No margin or periodic transfers. Separate settlement sensitivities credit
+identified cash proceeds only after a dated delay. The same
 security cannot be opened twice. The two single-horizon controls are separate
 accounts, so a zero-sized reserve cannot block another portfolio's orders.
 
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import netting
+from . import cash_exits, netting
 from .long_range import TradingBands, PICKS, VOL_TARGET, risk_budget, annual, calendar_days
 from .markets import MARKETS, iso, stamp
 from .net import FeedError
@@ -58,6 +59,10 @@ class Accounts:
         self.equity = self.cash.copy()
         self.fills = np.zeros(shape[:2], np.int32)
         self.conflicts = np.zeros_like(self.fills)
+        self.other = np.zeros_like(self.fills)
+        self.unfunded = np.zeros_like(self.fills)
+        self.attempts = np.zeros_like(self.fills)
+        self.received = np.zeros_like(self.fills)
         self.full = np.zeros_like(self.fills)
         self.delayed = np.zeros_like(self.fills)
         self.blocked = np.zeros_like(self.fills)
@@ -78,6 +83,7 @@ class Accounts:
             or len(np.unique(symbols)) != PICKS
         ):
             raise ValueError("模拟名单无效")
+        self.attempts[scheduled, k] += PICKS
         prices = p.opens[t + 1, symbols].astype(float)
         market_ok = bands.entry(p, t + 1, symbols) & (prices > 0)
         if atr is not None:
@@ -86,8 +92,11 @@ class Accounts:
         self.blocked[scheduled, k] += int((~market_ok).sum())
         if not market_ok.any():
             return
-        held = self.asset[scheduled].reshape(len(scheduled), -1)
-        conflict = (held[:, :, None] == symbols[None, None, :]).any(axis=1)
+        owned = (self.asset[scheduled, :, :, None] == symbols[None, None, None, :]).any(axis=2)
+        conflict = owned[:, 0] | owned[:, 1]
+        self.other[scheduled, k] += (
+            (owned[:, 1 - k] & market_ok[None, :]).sum(axis=1).astype(np.int32)
+        )
         good = market_ok[None, :] & ~conflict
         self.conflicts[scheduled, k] += (conflict & market_ok[None, :]).sum(axis=1).astype(np.int32)
         free = self.asset[scheduled, k] < 0
@@ -107,7 +116,9 @@ class Accounts:
         # position is added. Each skipped order keeps its earmarked cash.
         # Ignore floating point dust on a fully invested reserve. A
         # pressure-only difference must not create a phantom position.
-        valid &= amount[:, 0, None] > self.equity[scheduled, k, 0, None] * 1e-14
+        funded = amount[:, 0, None] > self.equity[scheduled, k, 0, None] * 1e-14
+        self.unfunded[scheduled, k] += (valid & ~funded).sum(axis=1).astype(np.int32)
+        valid &= funded
         counts = valid.sum(axis=1)
         if not counts.any():
             return
@@ -122,7 +133,7 @@ class Accounts:
         self.cash[scheduled, k] = np.maximum(self.cash[scheduled, k], 0)
         self.fills[scheduled, k] += counts.astype(np.int32)
 
-    def close(self, p, bands, d):
+    def close(self, p, bands, d, receipts=()):
         holders = self.asset >= 0
         quotes = p.closes[d, self.asset]
         priced = np.isfinite(quotes) & (quotes > 0)
@@ -142,6 +153,19 @@ class Accounts:
             self.asset[sell] = -1
             self.mark[sell] = 0
             self.units[sell] = 0
+        for receipt in receipts:
+            if receipt.day != d or receipt.column < 0 or receipt.column >= len(p.symbols):
+                raise ValueError("结算日或证券标识异常")
+            x, k, j = np.nonzero(self.asset == receipt.column)
+            if not len(x):
+                continue
+            # The cash consideration is per adjusted unit held, with no exchange
+            # sale or fresh buy. Credit after all openings, even before maturity.
+            np.add.at(self.cash, (x, k), self.units[x, k, j] * receipt.adjusted)
+            np.add.at(self.received, (x, k), 1)
+            self.asset[x, k, j] = -1
+            self.mark[x, k, j] = 0
+            self.units[x, k, j] = 0
         self.equity = self.cash + np.einsum("ijk,ijkl->ijl", self.mark, self.units)
         if not np.all(np.isfinite(self.equity) & (self.equity > 0)) or np.any(self.cash < 0):
             raise ValueError("双周期模拟资产异常")
@@ -163,7 +187,7 @@ def schedule(signals, paired, style):
     return int(common[0]), usable
 
 
-def simulate(p, signals, paired, style, *, check=None):
+def simulate(p, signals, paired, style, *, check=None, receipts=None):
     setup = schedule(signals, paired, style)
     if not setup:
         return None
@@ -183,6 +207,9 @@ def simulate(p, signals, paired, style, *, check=None):
         raise ValueError("指数估值异常")
     bands = TradingBands(p)
     books = Accounts(p.market.cost_bps / 10000)
+    credits = {}
+    for event in (receipts or {}).values():
+        credits.setdefault(event.day, []).append(event)
     path = np.ones((len(dates), len(OFFSETS), 2), dtype=float)
     for t in range(first, n - 1):
         if check and t % 128 == 0:
@@ -198,7 +225,7 @@ def simulate(p, signals, paired, style, *, check=None):
             weight = risk_budget(p, t, symbols) if style in ("budget", "window") else 1.0
             atr = signals[h].atr[method][t] if style == "window" else None
             books.open(p, bands, first, t, k, symbols, weight, atr=atr)
-        books.close(p, bands, t + 1)
+        books.close(p, bands, t + 1, credits.get(t + 1, ()))
         path[t - first + 1] = books.equity[:, :, 0]
     return dates, path, books, benchmark
 
@@ -213,6 +240,37 @@ def _paths(path, weight):
 
 def _stable(x):
     return round(float(x), 8)
+
+
+def _execution(books):
+    """Every eligible order is assigned one outcome. Do not sum medians."""
+
+    def totals(index, k):
+        fields = (
+            "attempts",
+            "fills",
+            "blocked",
+            "conflicts",
+            "other",
+            "full",
+            "unfunded",
+            "received",
+        )
+        counts = {name: int(getattr(books, name)[index, k].sum()) for name in fields}
+        if (
+            counts["attempts"]
+            != sum(counts[k] for k in ("fills", "blocked", "conflicts", "full", "unfunded"))
+            or counts["other"] > counts["conflicts"]
+        ):
+            raise ValueError("双周期订单统计不平")
+        return counts
+
+    return {
+        "mixedShort": totals(slice(None, MIXED), 0),
+        "mixedLong": totals(slice(None, MIXED), 1),
+        "onlyShort": totals(slice(MIXED, MIXED + H[0]), 0),
+        "onlyLong": totals(slice(MIXED + H[0], None), 1),
+    }
 
 
 def scenario(dates, path, books, benchmark, *, ratios=WEIGHTS):
@@ -243,6 +301,7 @@ def scenario(dates, path, books, benchmark, *, ratios=WEIGHTS):
             "draw": _stable(np.median(worst)),
             "worst": _stable(worst.min()),
             "endWeight": _stable(np.median(short_weight)),
+            "unreleased": _stable(np.median(1 - _paths(books.cash[:, :, 0], share) / terminal)),
             "firstNet": _stable(terminal[0] - 1),
             "firstDraw": _stable(worst[0]),
             "firstHard": _stable(stressed[0] - 1),
@@ -281,6 +340,7 @@ def scenario(dates, path, books, benchmark, *, ratios=WEIGHTS):
         "hold": _stable(baseline),
         "indexDraw": _stable(np.min(benchmark / np.maximum.accumulate(benchmark) - 1)),
         "splits": result,
+        "execution": _execution(books),
         "short": diagnostics(0),
         "long": diagnostics(1),
         "chart": [trace(i) for i in offsets],
@@ -290,6 +350,13 @@ def scenario(dates, path, books, benchmark, *, ratios=WEIGHTS):
 
 def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles=BAND, check=None):
     arms = {}
+    cash = member if meta.get("mode") == "usplus" else None
+    schedules = {}
+    if cash is not None:
+        for lag in cash_exits.LAGS:
+            receipts, _ = cash_exits.schedule(p, cash, lag)
+            if receipts:
+                schedules[str(lag)] = receipts
     for key in styles:
         outcome = simulate(p, signals, paired, key, check=check)
         if outcome is None:
@@ -297,6 +364,17 @@ def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles
             continue
         data = scenario(*outcome)
         del outcome
+        for lag, receipts in schedules.items():
+            alternative = simulate(p, signals, paired, key, check=check, receipts=receipts)
+            compare = scenario(*alternative)
+            del alternative
+            if any(compare[field] != data[field] for field in ("start", "end", "sessions", "hold")):
+                raise ValueError("结算对照与组合区间不一致")
+            data.setdefault("settlements", {})[lag] = {
+                "matched": len(receipts),
+                "execution": compare["execution"],
+                "splits": compare["splits"],
+            }
         first = int(np.searchsorted(p.dates, int(data["start"].replace("-", ""))))
         if member is not None and expected is not None:
             use = (expected > 0) & (np.arange(len(expected)) >= first)
@@ -328,7 +406,7 @@ def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles
             p,
             signals,
             report,
-            cash_members=member if meta.get("mode") == "usplus" else None,
+            cash_members=cash,
             check=check,
         ),
     }

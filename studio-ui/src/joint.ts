@@ -25,6 +25,23 @@ export interface Result {
   firstNet: number
   firstDraw: number
   firstHard: number
+  unreleased?: number
+}
+export interface OrderTotals {
+  attempts: number
+  fills: number
+  blocked: number
+  conflicts: number
+  other: number
+  full: number
+  unfunded: number
+  received: number
+}
+type Totals = Record<'mixedShort' | 'mixedLong' | 'onlyShort' | 'onlyLong', OrderTotals>
+interface SettlementArm {
+  matched: number
+  execution: Totals
+  splits: Record<string, Result>
 }
 interface Orders {
   fills: number
@@ -47,6 +64,8 @@ export interface Arm {
   long: Orders
   chart: Trace[]
   years: Trace[]
+  execution?: Totals
+  settlements?: Record<string, SettlementArm>
   coverage?: { from: string; median: number; low: number; unknown: number }
 }
 export interface ExecutionSummary {
