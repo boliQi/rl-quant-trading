@@ -1,6 +1,7 @@
 import { axis, colors, themeChart } from './charts'
 import { num } from './format'
 import type { Market } from './types'
+import type { Validation } from './rateValidation'
 
 export interface Measure {
   key: string
@@ -78,6 +79,7 @@ export interface Study {
     rows: Summary[]
     examples: Window[]
     chart: Point[]
+    validation?: Validation
     details?: [
       number,
       number,
@@ -128,6 +130,7 @@ export function sameStudy(a: Study, b: Study) {
     a.indexFetched === b.indexFetched &&
     a.index === b.index &&
     a.series === b.series &&
+    !!a.result?.validation === !!b.result?.validation &&
     a.h === b.h &&
     a.since === b.since
   )

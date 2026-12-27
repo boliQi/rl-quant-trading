@@ -34,9 +34,9 @@ def _days(values):
     return np.fromiter((_ordinal(int(k)) for k in x), dtype=int, count=len(x))
 
 
-def _calendar(days, observations, values, metric):
+def _calendar(days, observations, values, metric, *, lag=LAG):
     """Only inspect two backward-looking endpoints, irrespective of future returns."""
-    target = days - LAG
+    target = days - lag
     recent = np.searchsorted(observations, target, side="right") - 1
     valid = recent >= 0
     recent = np.maximum(recent, 0)
@@ -103,7 +103,7 @@ def _stats(returns, labels, offset, h):
     return buckets
 
 
-def evaluate(bars, points, metric, h, *, start=0, detail=False):
+def evaluate(bars, points, metric, h, *, start=0, detail=False, validation=False):
     if h not in HORIZONS:
         raise ValueError("周期应为 5 或 63 日")
     bars = np.asarray(bars)
@@ -157,7 +157,22 @@ def evaluate(bars, points, metric, h, *, start=0, detail=False):
         "examples": [],
         "chart": [],
     }
-    if not len(selected):
+    if validation:
+        from .rate_validation import STRICT_LAG, compare
+
+        data["validation"] = compare(
+            d,
+            close,
+            breaks,
+            fixes,
+            (ok, latest, prior, state, labels),
+            _calendar(days, observed, levels, metric, lag=STRICT_LAG),
+            h,
+            start,
+            MIN_WINDOWS,
+            detail=detail,
+        )
+    if not len(selected) or validation:
         return data
     offsets = (selected - selected[0]) % h
     gains = close[selected + h + 1] / close[selected + 1] - 1
@@ -250,6 +265,7 @@ def read(db, state, options):
     horizon = options.get("h", "5")
     from_year = options.get("since", "0")
     detail = options.get("detail", "0")
+    validation = options.get("validation", "0")
     # VIX measures implied volatility. Do not label its movements stock returns.
     choices = [s for s in indices.BOOK[m] if s.key != "^VIX"]
     day = date.fromisoformat(state["asOf"])
@@ -264,6 +280,7 @@ def read(db, state, options):
         or from_year != "0"
         and not 1950 <= int(from_year) <= day.year
         or detail not in ("1", "0")
+        or validation not in ("1", "0")
     ):
         raise ValueError("请选择有效的市场、指数、指标和观察期")
     data = db.get(archive.KEY, "global") or {}
@@ -314,6 +331,7 @@ def read(db, state, options):
                 int(horizon),
                 start=int(from_year) * 10000,
                 detail=detail == "1",
+                validation=validation == "1",
             ),
         }
     )

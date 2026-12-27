@@ -36,7 +36,7 @@ def main():
     from rl_quant_trading.studio.events import evidence
     from rl_quant_trading.studio.agenda import item
     from rl_quant_trading.studio.industry import sources
-    from rl_quant_trading.studio.markets import MARKETS, date_id
+    from rl_quant_trading.studio.markets import MARKETS, date_id, iso
     from rl_quant_trading.studio.net import Client
     from rl_quant_trading.studio.plans import defaults, allocate
     from rl_quant_trading.studio.server import Service
@@ -94,7 +94,7 @@ def main():
             sources("cn")[0][0],
         )
         readings = {
-            date_id(NOW.date() - timedelta(days=i)): 2 + (i // 75) % 3 * 0.5 for i in range(1450)
+            date_id(NOW.date() - timedelta(days=i)): 2 + (i // 75) % 3 * 0.5 for i in range(5200)
         }
         fixture = rate_archive.build({s: readings for s in rate_archive.METRICS}, NOW.date())
         db.put(rate_archive.KEY, "global", fixture)
@@ -113,7 +113,20 @@ def main():
             seed(db, market, count=24, sessions=600)
             bench_daily = db.series(market, MARKETS[market].benchmark)
             for sample in indices.BOOK[market][:4]:
-                db.write_bars(indices.key(market), sample.key, "mock", bench_daily)
+                index_bars = bench_daily
+                if market == "cn" and sample.key == "000001.SH":
+                    before = date.fromisoformat(iso(bench_daily[0, 0]))
+                    synthetic = [before - timedelta(days=i) for i in range(3600, 0, -1)]
+                    ds = [date_id(d) for d in synthetic if d.weekday() < 5]
+                    x = np.arange(len(ds), dtype=float)
+                    values = bench_daily[0, 4] * (1 + 0.05 * np.sin(x / 53) + 0.01 * np.cos(x / 7))
+                    index_bars = np.vstack(
+                        [
+                            np.column_stack([ds, *([values] * 4), np.ones(len(ds)), values]),
+                            bench_daily,
+                        ]
+                    )
+                db.write_bars(indices.key(market), sample.key, "mock", index_bars)
             catalog = db.get("listings", market)
             for stock in catalog["instruments"].values():
                 if stock["sector"] == "行业0":

@@ -101,3 +101,67 @@ test('empty archive explains the required source and never sends a refresh reque
   await page.getByRole('button', { name: '前往数据中心' }).click()
   await expect(page.getByRole('region', { name: '历史库管理' })).toBeVisible()
 })
+
+test('paired validation uses only earlier training years, all sensitivity lags and aligned price windows', async ({
+  page,
+}) => {
+  await page.goto('/#/events/cn')
+  await page.getByRole('button', { name: '宏观对照' }).click()
+  const box = page.getByRole('region', { name: '宏观环境对照' })
+  await box.getByRole('button', { name: '滚动验证' }).click()
+  const panel = box.getByRole('region', { name: '宏观指标滚动验证' })
+  const exportButton = box.getByRole('button', { name: '导出验证明细' })
+  await expect(panel).toContainText('暂无满足训练条件')
+  await expect(exportButton).toBeDisabled()
+  await box.getByLabel('对照股票指数').selectOption('000001.SH')
+  const rows = panel.getByRole('table', { name: '方向模型误差' }).locator('tbody tr')
+  await expect(rows).toHaveCount(4)
+  await expect(panel).toContainText('延后 30 天')
+  await expect(panel.getByRole('table', { name: '按年份的检验结果' })).toContainText('2025')
+  await panel.getByRole('button', { name: '按起点' }).click()
+  await expect(panel.getByRole('table', { name: '按起点的检验结果' }).locator('tbody tr')).toHaveCount(63)
+  const file = page.waitForEvent('download')
+  await exportButton.click()
+  const payload = await file
+  expect(payload.suggestedFilename()).toContain('63日滚动验证')
+  const lines = (await readFile(await payload.path(), 'utf8')).trim().split('\n').slice(1)
+  expect(lines.length).toBeGreaterThan(1000)
+  const total = [0, 0, 0, 0]
+  for (const row of lines) {
+    const v = row.trim().slice(1, -1).split('","')
+    expect(v.length).toBe(30)
+    if (!(v[10] < v[11] && v[11].slice(0, 4) < v[8].slice(0, 4) && v[8] < v[17] && v[17] < v[19]))
+      throw new Error('unexpected time boundaries')
+    if (
+      Date.parse(v[8]) - Date.parse(v[13]) < 3 * 86400000 ||
+      Date.parse(v[8]) - Date.parse(v[15]) < 30 * 86400000
+    )
+      throw new Error('invalid release lag')
+    const y = Number(+v[20] > +v[18])
+    if (y !== Number(v[21])) throw new Error('invalid outcome')
+    for (let j = 0; j < 4; j++) {
+      const err = (+v[22 + j] - y) ** 2
+      if (Math.abs(err - +v[26 + j]) > 1e-9) throw new Error('invalid squared error')
+      total[j] += err
+    }
+  }
+  for (let j = 0; j < 4; j++)
+    expect(Number(await rows.nth(j).locator('td').nth(1).innerText())).toBeCloseTo(total[j] / lines.length, 5)
+  await box.getByRole('button', { name: '5 日', exact: true }).click()
+  await expect(panel).toContainText('5 日方向判断')
+  await panel.getByRole('button', { name: '按起点' }).click()
+  await expect(panel.locator('.bytime tbody tr')).toHaveCount(5)
+  await panel.locator('summary').click()
+  await expect(panel).toContainText('训练可以使用此前')
+  for (const width of [1300, 980, 870, 670, 430, 375, 320]) {
+    await page.setViewportSize({ width, height: 896 })
+    expect(
+      await box
+        .locator('.walk,.walk-top,.choices,.notes')
+        .evaluateAll((els) => Math.max(...els.map((s) => s.scrollWidth - s.clientWidth))),
+    ).toBeLessThan(2)
+  }
+  await box.getByRole('button', { name: '分组观察' }).click()
+  await expect(box.getByRole('table', { name: '外部环境与指数表现' })).toBeVisible()
+  await expect(panel).toHaveCount(0)
+})

@@ -235,6 +235,7 @@ def test_load_filters_to_active_price_date_and_never_reads_unlisted_indexes(tmp_
         {"series": "?"},
         {"since": "2027"},
         {"detail": "true"},
+        {"validation": "2"},
     ):
         with pytest.raises(ValueError):
             study.read(db, snap, query)
