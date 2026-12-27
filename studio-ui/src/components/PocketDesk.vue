@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import {
   ArrowLeft,
+  CalendarDays,
   FileDown,
   ScanLine,
   LockKeyhole,
@@ -17,6 +18,7 @@ import { message } from '../state'
 import { type BriefReport, type DeliveryState, timestamp, windows } from '../pocket'
 import PhoneBrief from './PhoneBrief.vue'
 import BriefPrint from './BriefPrint.vue'
+import { reviewDates, downloadCalendar } from '../reviewCalendar'
 defineEmits<{ close: [] }>()
 const host = ref(''),
   hosts = ref<string[]>([])
@@ -24,6 +26,7 @@ const busy = ref(false),
   error = ref(''),
   token = ref('')
 const report = shallowRef<BriefReport>()
+const schedule = computed(() => (report.value ? reviewDates(report.value) : []))
 const transfer = ref<DeliveryState>({ state: 'idle', remaining: 0 })
 const live = computed(() => transfer.value.state === 'active')
 const count = computed(
@@ -198,6 +201,30 @@ onBeforeUnmount(() => {
             <LockKeyhole />
             仅含公开行情的研究结果。按默认规则计算，不读取个人预算、持仓、自选或笔记，名单可能与资金计划不同。
           </div>
+        </section>
+        <section class="delivery notes">
+          <h3>
+            <CalendarDays />
+            复核日历
+          </h3>
+          <template v-if="report && schedule.length">
+            <p>
+              开盘时观察，收盘后 45
+              分钟复核。按本机时区显示，含仅观察的候选代码。静态文件不设闹钟，导入后不会自动更新。
+            </p>
+            <details class="schedule">
+              <summary>查看 {{ schedule.length }} 个时间点</summary>
+              <div v-for="e of schedule" :key="e.market + e.at">
+                <time>{{ timestamp(new Date(e.at).toISOString()) }}</time>
+                <span>{{ e.title }}</span>
+              </div>
+            </details>
+            <button class="btn sm" @click="downloadCalendar(report)">
+              <FileDown />
+              导出复核日历 .ics
+            </button>
+          </template>
+          <small v-else>没有待复核的日程。仅收录日历已核实、收盘资料有效且生成时还未到点的项目。</small>
         </section>
         <section class="delivery notes">
           <h3>

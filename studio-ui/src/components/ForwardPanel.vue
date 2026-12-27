@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { ChevronDown, CircleHelp, Download, History, LoaderCircle, TriangleAlert } from '@lucide/vue'
 import { api } from '../api'
 import { csv, resource, paginate } from '../data'
-import { dt, names, num, pct, price, shortDate } from '../format'
+import { dt, names, num, pct, price, planDate } from '../format'
 import { horizon, market, openStock } from '../state'
 import MarketToggle from './MarketToggle.vue'
 import PeriodToggle from './PeriodToggle.vue'
@@ -161,7 +161,7 @@ function save() {
           </span>
           <span>
             <small>计划周期</small>
-            {{ shortDate(r.entry) }} – {{ shortDate(r.expires) }}
+            {{ planDate(r.entry, r.day) }} – {{ planDate(r.expires, r.day) }}
           </span>
           <span>
             <small>拟参与 / 已触发</small>
@@ -222,8 +222,8 @@ function save() {
                   </td>
                   <td>{{ pct(v.review.return) }}</td>
                   <td>
-                    {{ shortDate(v.review.invalidOn || '') || '—' }} /
-                    {{ shortDate(v.review.reviewOn || '') || '—' }}
+                    {{ planDate(v.review.invalidOn, r.day) }} /
+                    {{ planDate(v.review.reviewOn, r.day) }}
                   </td>
                 </tr>
               </tbody>

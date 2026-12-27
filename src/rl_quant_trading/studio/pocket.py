@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import math
 from urllib.parse import urlsplit
 
-from .markets import HORIZONS, MARKETS, UTC
+from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC
 from .plans import allocate, defaults, expired
 from .prices import _agrees
 
@@ -115,6 +115,34 @@ def _card(view, data, plan, stale, now):
     }
 
 
+def checkpoints(market, groups, now):
+    """Only the dates in the visible cards, converted using the exchange clock."""
+    times = {}
+    for h, group in groups.items():
+        if not group["items"]:
+            continue
+        p = group["items"][0]
+        for key in ("entry", "midReview", "secondReview", "expires"):
+            if not p.get(key) or any(row.get(key) != p[key] for row in group["items"]):
+                continue
+            d = date.fromisoformat(p[key])
+            if d.year not in CALENDAR_YEARS or not market.session(d):
+                continue
+            at = (
+                datetime.fromisoformat(p["opening"])
+                if key == "entry"
+                else market.close(d) + timedelta(minutes=45)
+            )
+            if at <= now or at.astimezone(market.tz).date() != d:
+                continue
+            item = times.setdefault(
+                at,
+                {"day": str(d), "at": at.astimezone(UTC).isoformat(), "steps": []},
+            )
+            item["steps"].append({"h": h, "key": key})
+    return [times[t] for t in sorted(times)]
+
+
 def snapshot(view, now=None):
     """Build separate default baskets without reading watchlists, journals or actual holdings."""
     now = now or datetime.now(UTC)
@@ -147,6 +175,7 @@ def snapshot(view, now=None):
                 "rated": state["coverage"]["rated"],
                 "risk": {"state": risk["state"], "reasons": risk["reasons"][:3]},
                 "groups": groups,
+                "checkpoints": [] if stale else checkpoints(mk, groups, now),
             }
         )
     if not markets:

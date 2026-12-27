@@ -14,7 +14,7 @@ import {
   CircleHelp,
 } from '@lucide/vue'
 import { change, saved, go, openStock } from '../state'
-import { labels, markets, num, pct, price, shortDate, dt, horizonName } from '../format'
+import { labels, markets, num, pct, price, planDate, dt, horizonName } from '../format'
 import type { Saved, Market } from '../types'
 import { csv } from '../data'
 import PlanDetail from '../components/PlanDetail.vue'
@@ -256,7 +256,10 @@ function download() {
           </span>
           <span>
             <b>{{ price(r.payload.levels.low, r.market) }} – {{ price(r.payload.levels.high, r.market) }}</b>
-            <small>{{ shortDate(r.payload.entry) }} 至 {{ shortDate(r.payload.expires) }}</small>
+            <small>
+              {{ planDate(r.payload.entry, r.payload.asOf) }} 至
+              {{ planDate(r.payload.expires, r.payload.asOf) }}
+            </small>
           </span>
           <span>
             <span

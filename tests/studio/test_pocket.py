@@ -1,7 +1,7 @@
 """The phone recipient receives a frozen, non-personal projection, never a live desktop API."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http.client import HTTPConnection
 import time
 
@@ -57,6 +57,55 @@ def test_public_projection_and_expiration(store, monkeypatch):
     assert stale["stale"] and all(
         p["blockers"] for g in stale["groups"].values() for p in g["items"]
     )
+    assert stale["checkpoints"] == []
+    assert market["checkpoints"][0]["at"] == "2026-12-28T01:30:00+00:00"
+
+
+def test_calendar_uses_real_sessions_and_groups_overlapping_openings():
+    item = {"opening": "2026-12-28T09:30:00-05:00", "entry": "2026-12-28"}
+    groups = {
+        "5": {"items": [{**item, "midReview": "2026-12-30", "expires": "2027-01-04"}]},
+        "63": {"items": [{**item, "secondReview": "2027-02-26", "expires": "2027-03-31"}]},
+    }
+    moments = pocket.checkpoints(pocket.MARKETS["us"], groups, NOW)
+    assert len(moments[0]["steps"]) == 2
+    assert [m["at"] for m in moments] == [
+        "2026-12-28T14:30:00+00:00",
+        "2026-12-30T21:45:00+00:00",
+        "2027-01-04T21:45:00+00:00",
+        "2027-02-26T21:45:00+00:00",
+        "2027-03-31T20:45:00+00:00",
+    ]
+    assert (
+        pocket.checkpoints(pocket.MARKETS["us"], groups, datetime.fromisoformat(item["opening"]))
+        == moments[1:]
+    )
+
+
+@pytest.mark.parametrize(("m", "hour"), [("us", "18:45"), ("hk", "04:55")])
+def test_calendar_respects_short_days_and_skips_unsupported_dates(m, hour):
+    report = pocket.checkpoints(
+        pocket.MARKETS[m],
+        {
+            "5": {
+                "items": [
+                    {
+                        "midReview": "2026-12-24",
+                        "secondReview": "2026-12-25",
+                        "expires": "2028-03-23",
+                    }
+                ]
+            }
+        },
+        NOW - timedelta(days=4),
+    )
+    assert report == [
+        {
+            "day": "2026-12-24",
+            "at": "2026-12-24T" + hour + ":00+00:00",
+            "steps": [{"h": "5", "key": "midReview"}],
+        }
+    ]
 
 
 @pytest.mark.parametrize(

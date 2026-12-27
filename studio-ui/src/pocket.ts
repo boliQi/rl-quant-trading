@@ -30,6 +30,11 @@ export interface Note {
   leads: Lead[]
   events: Lead[]
 }
+export interface Checkpoint {
+  day: string
+  at: string
+  steps: { h: Horizon; key: 'entry' | 'midReview' | 'secondReview' | 'expires' }[]
+}
 export interface BriefMarket {
   market: Market
   name: string
@@ -37,6 +42,7 @@ export interface BriefMarket {
   asOf: string
   created: string
   stale: boolean
+  checkpoints?: Checkpoint[]
   index: { name: string; price: number; r1: Num }
   breadth: { up: number; down: number; flat: number }
   rated: number

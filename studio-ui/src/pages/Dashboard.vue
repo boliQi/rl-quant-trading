@@ -17,7 +17,7 @@ import {
 } from '@lucide/vue'
 import { active, go, market, horizon, openStock, openSector, version, inspectHistory } from '../state'
 import { armNames } from '../long'
-import { num, shortDate, price, pct, tone, amount, safeLink } from '../format'
+import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
 import MarketCards from '../components/MarketCards.vue'
 import EmptyMarket from '../components/EmptyMarket.vue'
@@ -71,9 +71,9 @@ function select(index: number) {
         <div class="board-strip">
           <div class="rows" v-if="plan">
             <CalendarRange />
-            <span>{{ shortDate(plan.entry) }} 开盘</span>
+            <span>{{ planDate(plan.entry, plan.asOf) }} 开盘</span>
             <ArrowRight />
-            <span>{{ shortDate(plan.expires) }} 复盘</span>
+            <span>{{ planDate(plan.expires, plan.asOf) }} 复盘</span>
           </div>
           <button @click="go('settings')" title="调整模拟资金和风险预算">
             周期预算

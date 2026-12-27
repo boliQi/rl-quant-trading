@@ -14,7 +14,7 @@ import {
   TriangleAlert,
 } from '@lucide/vue'
 import { go, home, openStock, saved, savedPlan, horizon, inspectJoint } from '../state'
-import { dt, horizonName, labels, markets, num, pct, price, shortDate } from '../format'
+import { dt, horizonName, labels, markets, num, pct, price, planDate, shortDate } from '../format'
 import ExistingPositions from '../components/ExistingPositions.vue'
 import OpeningCheck from '../components/OpeningCheck.vue'
 import ReadingList from '../components/ReadingList.vue'
@@ -488,16 +488,16 @@ const printPage = () => window.print()
                       </button>
                     </td>
                     <td>{{ p.symbol }}</td>
-                    <td>{{ shortDate(p.entry) }}</td>
+                    <td>{{ planDate(p.entry, p.asOf) }}</td>
                     <td>{{ price(p.levels.low, d.market) }} – {{ price(p.levels.high, d.market) }}</td>
                     <td>{{ price(p.levels.invalid, d.market) }}</td>
                     <td>{{ price(p.levels.review, d.market) }}</td>
                     <td class="review-dates">
                       <span>
-                        {{ shortDate(p.midReview) }}
-                        <template v-if="p.secondReview">、{{ shortDate(p.secondReview) }}</template>
+                        {{ planDate(p.midReview, p.asOf) }}
+                        <template v-if="p.secondReview">、{{ planDate(p.secondReview, p.asOf) }}</template>
                       </span>
-                      <small>到期 {{ shortDate(p.expires) }}</small>
+                      <small>到期 {{ planDate(p.expires, p.asOf) }}</small>
                     </td>
                     <template v-if="p.sizing.shares">
                       <td>

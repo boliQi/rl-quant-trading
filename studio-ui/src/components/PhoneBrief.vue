@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import type { Horizon } from '../types'
+import { reviewDates, downloadCalendar } from '../reviewCalendar'
 import { type BriefReport, gate, px, signed, timestamp, tint, trace, windows, tenor } from '../pocket'
 
 const props = defineProps<{ report: BriefReport; preview?: boolean }>()
@@ -9,6 +10,7 @@ const index = ref(0),
 const selected = ref('')
 const m = computed(() => props.report.markets[index.value] || props.report.markets[0])
 const group = computed(() => m.value.groups[h.value])
+const schedule = computed(() => reviewDates(props.report, m.value.market, h.value))
 const now = ref(Date.now())
 const breadth = computed(() => {
   const b = m.value.breadth,
@@ -164,19 +166,19 @@ const messages = computed(() => [...m.value.risk.reasons, ...group.value.notes])
           <div class="steps">
             <span>
               开盘
-              <b>{{ p.entry.slice(5) }}</b>
+              <b>{{ p.entry }}</b>
             </span>
             <span>
               复核
-              <b>{{ p.midReview.slice(5) }}</b>
+              <b>{{ p.midReview }}</b>
             </span>
             <span v-if="p.secondReview">
               再核
-              <b>{{ p.secondReview.slice(5) }}</b>
+              <b>{{ p.secondReview }}</b>
             </span>
             <span>
               结束
-              <b>{{ p.expires.slice(5) }}</b>
+              <b>{{ p.expires }}</b>
             </span>
           </div>
           <p v-if="gate(p, now) === '模拟候选'">{{ p.condition }}</p>
@@ -211,6 +213,12 @@ const messages = computed(() => [...m.value.risk.reasons, ...group.value.notes])
       </article>
       <p v-if="!group.items.length">当前没有可展示的候选。</p>
       <footer>
+        <div v-if="!preview && schedule.length" class="dates">
+          <button @click="downloadCalendar(report, m.market, h)">
+            导出本组复核日历 · {{ schedule.length }} 项
+          </button>
+          <p>含候选代码。日程为开盘和收盘后 45 分钟，静态文件不随计划更新。</p>
+        </div>
         <b>只读快照 · 仅供研究与模拟</b>
         <p>
           更新于

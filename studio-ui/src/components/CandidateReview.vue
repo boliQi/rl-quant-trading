@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { CircleHelp, Clock3, Download, ListChecks, Scale, TriangleAlert } from '@lucide/vue'
 import type { Edition, Forward, Num } from '../types'
-import { labels, names, num, pct, price, shortDate, tone } from '../format'
+import { labels, names, num, pct, price, planDate, shortDate, tone } from '../format'
 import { csv, paginate } from '../data'
 import { openStock, horizon } from '../state'
 import Pager from './Pager.vue'
@@ -168,9 +168,7 @@ function save() {
     <div v-else-if="!stats.matured" class="hint positive">
       <Clock3 />
       <span v-if="next">
-        下一批在 {{ next.entry }} 开始观察，{{
-          next.expires
-        }}
+        下一批在 {{ next.entry }} 开始观察，{{ next.expires }}
         收盘并更新数据后可首次检验这批候选。期间表现仅在明细显示。
       </span>
       <span v-else>还没有到期的非空批次。完成开盘前的首次全市场更新后，候选会自动列入检验。</span>
@@ -217,9 +215,7 @@ function save() {
       </p>
       <p>
         只汇总从首个批次起按计划到期日排定、不重叠、已到期且有候选的批次。每期等权，各期再取算术平均。统计最近
-        {{
-          result.limit
-        }}
+        {{ result.limit }}
         份记录，同一股票多次入选会分别记录。筛选下方明细不改变这里的样本。相对指数为两者回报率之差。
       </p>
     </details>
@@ -268,7 +264,7 @@ function save() {
             <tr v-for="{ period: p, item: v, obs: o } in subset" :key="p.id + '-' + v.symbol">
               <td>
                 {{ p.day }}
-                <small>{{ shortDate(p.expires) }} · {{ p.independent ? '不重叠' : '重叠' }}</small>
+                <small>{{ planDate(p.expires, p.day) }} · {{ p.independent ? '不重叠' : '重叠' }}</small>
               </td>
               <td>
                 <button

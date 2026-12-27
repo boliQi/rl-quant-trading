@@ -70,6 +70,10 @@ export function tone(n: Num | undefined) {
 export function shortDate(s?: string | null, divider = '/') {
   return s ? s.slice(5, 10).replace('-', divider) : '—'
 }
+export function planDate(s?: string | null, asOf?: string | null) {
+  if (!s) return '—'
+  return asOf && s.slice(0, 4) === asOf.slice(0, 4) ? shortDate(s) : s.slice(0, 10).replaceAll('-', '/')
+}
 export function dt(s?: string | null, full = false, tz = 'Asia/Shanghai') {
   if (!s) return '—'
   const time = new Date(s)

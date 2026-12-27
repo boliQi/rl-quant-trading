@@ -4,7 +4,7 @@ import { Bookmark, ArrowUpRight, ArrowRight, LoaderCircle, CircleAlert } from '@
 import { api } from '../api'
 import type { Plan, Detail } from '../types'
 import { market, horizon, openStock, save, savedPlan, active, viewQuote } from '../state'
-import { pct, price, shortDate, tone, num } from '../format'
+import { pct, price, planDate, tone, num } from '../format'
 import PriceLine from './PriceLine.vue'
 import WatchButton from './WatchButton.vue'
 const props = defineProps<{ plan: Plan }>()
@@ -102,7 +102,7 @@ watch(
     <div class="thesis">
       <div class="between">
         <h4>{{ horizon === '5' ? '短期观察' : '长期观察' }}</h4>
-        <small>{{ shortDate(plan.entry) }} – {{ shortDate(plan.expires) }}</small>
+        <small>{{ planDate(plan.entry, plan.asOf) }} – {{ planDate(plan.expires, plan.asOf) }}</small>
       </div>
       <p>{{ plan.reason[horizon === '63' ? 1 : 0] || plan.reason[0] }}</p>
       <button

@@ -82,8 +82,13 @@ const detailText = computed(() => {
           :key="p[0]"
           :title="p[0]"
         >
-          <div><span></span></div>
-          <b>{{ shortDate(p[0]) }}</b>
+          <div><span class="dot"></span></div>
+          <b>
+            <span v-if="plan.expires.slice(0, 4) !== plan.asOf.slice(0, 4)" class="scope-year">
+              {{ p[0].slice(0, 4) }}
+            </span>
+            <time :datetime="p[0]">{{ shortDate(p[0]) }}</time>
+          </b>
           <small>{{ p[1] }}</small>
         </div>
       </div>
@@ -342,7 +347,7 @@ h3 {
 .timeline > div:last-child div:before {
   width: 50%;
 }
-.timeline div span {
+.timeline .dot {
   position: relative;
   height: 10px;
   width: 10px;
@@ -351,13 +356,19 @@ h3 {
   border: 2px solid var(--brand);
   background: var(--surface);
 }
-.timeline > div:nth-child(2) span {
+.timeline > div:nth-child(2) .dot {
   background: var(--brand);
   box-shadow: 0 0 0 5px var(--brand-bg);
 }
 .timeline b {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
   font-size: 14px;
+}
+.scope-year:after {
+  content: '/';
 }
 p,
 ul {
@@ -484,5 +495,19 @@ li::marker {
   .timeline small {
     font-size: 11px;
   }
+  .timeline b {
+    font-size: 12px;
+  }
+  .timeline .scope-year {
+    display: block;
+    flex-basis: 100%;
+  }
+  .scope-year:after {
+    content: '';
+  }
+}
+.scope-year {
+  font-weight: 500;
+  color: var(--sub);
 }
 </style>

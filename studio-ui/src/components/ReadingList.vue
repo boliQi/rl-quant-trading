@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ArrowUpRight, CircleHelp, Download, FileSearch, Printer } from '@lucide/vue'
-import { dt, horizonName, labels, num, pct, safeLink, shortDate } from '../format'
+import { dt, horizonName, labels, num, pct, safeLink, planDate, shortDate } from '../format'
 import { home, openStock } from '../state'
 import {
   indicatorText,
@@ -69,7 +69,7 @@ const printPage = () => window.print()
       </summary>
       <p>
         公告和个股新闻各展示一条。优先列出快照前 21
-          天内命中风险词、监管与纠纷主题或董事会日期通知的最新标题，其余按发布时间选取。标题待核不代表事实成立，第三方快讯的代码关联不计入个股新闻。
+        天内命中风险词、监管与纠纷主题或董事会日期通知的最新标题，其余按发布时间选取。标题待核不代表事实成立，第三方快讯的代码关联不计入个股新闻。
       </p>
       <p>
         缺口包括财报不够新、披露日或指标缺失、公告或新闻未查全、沿用旧缓存或未匹配标题。查无匹配不能排除风险。日程只列计划期内公司事项，可能变动。行业读数和政策依主题匹配，仅作研究线索。
@@ -114,7 +114,7 @@ const printPage = () => window.print()
               {{ r.p.sizing.shares ? '模拟' : '仅观察' }}
             </span>
           </div>
-          <small>{{ shortDate(r.p.entry) }} – {{ shortDate(r.p.expires) }}</small>
+          <small>{{ planDate(r.p.entry, r.p.asOf) }} – {{ planDate(r.p.expires, r.p.asOf) }}</small>
         </div>
         <div class="financial">
           <p class="relative">

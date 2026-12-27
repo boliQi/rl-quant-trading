@@ -336,6 +336,8 @@ button[aria-expanded='true'] .badges i {
 }
 .steps {
   margin: 5px 0 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   background: var(--fog);
   padding: 10px;
   border-radius: 9px;
@@ -381,6 +383,19 @@ button[aria-expanded='true'] .badges i {
 .brief-detail time {
   font-size: 13px;
   color: var(--main);
+}
+.dates {
+  margin-bottom: 16px;
+}
+.dates button {
+  width: 100%;
+  min-height: 44px;
+  color: var(--type);
+  border: 1px solid var(--stroke);
+  background: var(--fog);
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
 }
 .folio footer {
   color: var(--soft-ink);
