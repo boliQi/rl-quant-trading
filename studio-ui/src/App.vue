@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import {
   LayoutDashboard,
+  BellRing,
   Star,
   ScanSearch,
   NotebookTabs,
@@ -30,6 +31,7 @@ import {
   ArrowUpRight,
   Layers3,
   ChartNoAxesColumn,
+  ChartCandlestick,
   Columns3,
 } from '@lucide/vue'
 import type { Market, Page } from './types'
@@ -50,6 +52,10 @@ import {
   job,
   load,
   market,
+  terminalMode,
+  openRotation,
+  compareWall,
+  unreadRules,
   notices,
   offline,
   page,
@@ -68,6 +74,7 @@ import SearchDialog from './components/SearchDialog.vue'
 const StockDrawer = defineAsyncComponent(() => import('./components/StockDrawer.vue'))
 const views = {
   home: Dashboard,
+  terminal: defineAsyncComponent(() => import('./pages/Terminal.vue')),
   book: defineAsyncComponent(() => import('./pages/Book.vue')),
   screener: defineAsyncComponent(() => import('./pages/Screener.vue')),
   watch: defineAsyncComponent(() => import('./pages/Watch.vue')),
@@ -84,6 +91,7 @@ const groups = [
     title: '工作空间',
     links: [
       { id: 'home', icon: LayoutDashboard },
+      { id: 'terminal', icon: ChartCandlestick },
       { id: 'book', icon: Layers3 },
       { id: 'screener', icon: ScanSearch },
       { id: 'watch', icon: Star },
@@ -101,8 +109,8 @@ const groups = [
     ],
   },
 ] as const
-const noTabs: Page[] = ['home', 'book', 'settings', 'watch', 'journal']
-const noDataOK: Page[] = ['home', 'book', 'settings', 'sources', 'watch', 'journal']
+const noTabs: Page[] = ['home', 'book', 'settings', 'watch', 'journal', 'terminal']
+const noDataOK: Page[] = ['home', 'book', 'settings', 'sources', 'watch', 'journal', 'terminal']
 const menuRoot = ref<HTMLElement>()
 const total = computed(() => markets.reduce((n, m) => n + (home.value?.markets[m].coverage?.traded || 0), 0))
 const dateStamp = computed(() =>
@@ -117,6 +125,32 @@ const navLabel = computed(() => (active.value?.id ? '行情截至 ' + active.val
 const showBar = computed(() => !noTabs.includes(page.value))
 const issues = computed(() => Object.entries(job.value?.errors || {}))
 function keydown(e: KeyboardEvent) {
+  if (
+    ((['F2', 'F3', 'F4', 'F7', 'F8', 'F9'].includes(e.key) && page.value === 'terminal') ||
+      (e.key === 'F8' && page.value === 'compare')) &&
+    !drawer.value &&
+    !showSearch.value &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    !document.querySelector('[role=dialog],dialog[open]') &&
+    !(e.target as HTMLElement)?.matches('input,textarea,select,[contenteditable]')
+  ) {
+    e.preventDefault()
+    if (e.key === 'F9') {
+      openRotation()
+      return
+    }
+    if (e.key === 'F8') {
+      compareWall.value = page.value === 'terminal' || !compareWall.value
+      if (page.value === 'terminal') go('compare')
+      return
+    }
+    const target =
+      e.key === 'F2' ? 'index' : e.key === 'F3' ? 'pulse' : e.key === 'F7' ? 'disclosure' : 'activity'
+    terminalMode.value = terminalMode.value === target ? 'quote' : target
+  }
   if (e.key === 'Escape') {
     if (showSearch.value) showSearch.value = false
     else if (refreshMenu.value) refreshMenu.value = false
@@ -176,7 +210,15 @@ function showSources(m: Market) {
           >
             <component :is="p.icon" />
             <span>{{ pages[p.id] }}</span>
-            <span v-if="p.id === 'watch' && home?.watching.length" class="nav-number">
+            <span
+              v-if="p.id === 'watch' && unreadRules"
+              class="nav-number nav-alert"
+              :title="'收盘提醒 ' + unreadRules + ' 只待看'"
+            >
+              <BellRing />
+              {{ unreadRules }}
+            </span>
+            <span v-else-if="p.id === 'watch' && home?.watching.length" class="nav-number">
               {{ home.watching.length }}
             </span>
           </button>
@@ -218,7 +260,66 @@ function showSources(m: Market) {
           <Menu class="narrow-menu" />
         </button>
         <h1>{{ pages[page] }}</h1>
-        <div class="header-date">
+        <div class="segment compact market-modes" v-if="page === 'terminal'" aria-label="行情视图">
+          <button
+            :class="{ on: terminalMode === 'quote' }"
+            :aria-pressed="terminalMode === 'quote'"
+            aria-label="个股行情"
+            @click="terminalMode = 'quote'"
+          >
+            个股
+            <span class="full-label">行情</span>
+          </button>
+          <button
+            :class="{ on: terminalMode === 'index' }"
+            :aria-pressed="terminalMode === 'index'"
+            aria-label="指数行情"
+            @click="terminalMode = 'index'"
+            title="指数行情与对照 (F2)"
+          >
+            指数
+            <span class="full-label">行情</span>
+          </button>
+          <button
+            :class="{ on: terminalMode === 'pulse' }"
+            :aria-pressed="terminalMode === 'pulse'"
+            aria-label="市场全景"
+            @click="terminalMode = 'pulse'"
+            title="切换至市场全景 (F3)"
+          >
+            <span class="full-label">市场</span>
+            全景
+          </button>
+          <button
+            :class="{ on: terminalMode === 'activity' }"
+            :aria-pressed="terminalMode === 'activity'"
+            :aria-label="market === 'cn' ? '融资融券' : market === 'hk' ? '申报淡仓' : '场外成交'"
+            @click="terminalMode = 'activity'"
+            title="切换至本市场的两融、淡仓或场外卖空数据 (F4)"
+          >
+            <span class="full-label">
+              {{ market === 'cn' ? '融资融券' : market === 'hk' ? '申报淡仓' : '场外成交' }}
+            </span>
+            <span class="compact-label">
+              {{ market === 'cn' ? '两融' : market === 'hk' ? '淡仓' : '场外' }}
+            </span>
+          </button>
+          <button
+            :class="{ on: terminalMode === 'disclosure' }"
+            :aria-pressed="terminalMode === 'disclosure'"
+            :aria-label="market === 'cn' ? '龙虎榜' : market === 'hk' ? '港股通持股' : '内部人买卖'"
+            @click="terminalMode = 'disclosure'"
+            title="公开交易记录与持股变动 (F7)"
+          >
+            <span class="full-label">
+              {{ market === 'cn' ? '龙虎榜' : market === 'hk' ? '港股通持股' : '内部人买卖' }}
+            </span>
+            <span class="compact-label">
+              {{ market === 'cn' ? '龙虎榜' : market === 'hk' ? '港股通' : '申报' }}
+            </span>
+          </button>
+        </div>
+        <div class="header-date" v-else>
           <i></i>
           {{ dateStamp }}
           <span>{{ clock(time) }}</span>
@@ -233,6 +334,16 @@ function showSources(m: Market) {
             <Search />
             <span>搜索股票名称或代码</span>
             <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            v-if="unreadRules"
+            class="icon inbox-bell"
+            :aria-label="'查看收盘提醒 ' + unreadRules + ' 只待看'"
+            :title="'收盘提醒 · ' + unreadRules + ' 只待看'"
+            @click="go('watch')"
+          >
+            <BellRing />
+            <b>{{ unreadRules > 99 ? '99+' : unreadRules }}</b>
           </button>
           <button
             class="icon theme-btn"
@@ -305,7 +416,7 @@ function showSources(m: Market) {
             <h3>正在读取本机研究库</h3>
           </template>
         </div>
-        <div v-else class="content">
+        <div v-else :class="['content', { 'quote-workspace': page === 'terminal' }]">
           <div v-if="offline" class="hint caution between">
             <span class="rows">
               <WifiOff />
@@ -368,7 +479,7 @@ function showSources(m: Market) {
         <button class="link" @click="cancelJob">停止更新</button>
       </div>
       <small v-if="job.running && job.barsMinutes">
-        按近期速度，本市场剩余日线约需 {{ job.barsMinutes }} 分钟
+        按近期速度，本市场剩余{{ job.mode === 'scan' ? '逐股查询' : '日线' }}约需 {{ job.barsMinutes }} 分钟
       </small>
       <p v-for="[key, msg] in issues" :key="key" class="warn small">
         {{ labels[key as keyof typeof labels] || '服务' }} · {{ msg }}

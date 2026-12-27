@@ -1,0 +1,265 @@
+.candle-wall {
+  font-size: 12px;
+  color: var(--sub);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wall-legend {
+  margin: 10px 0;
+  gap: 6px;
+}
+.wall-legend .rows {
+  gap: 6px;
+}
+.chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+}
+.chip-toggle[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--flat);
+}
+.chip-toggle[aria-pressed='false'] {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.chip-toggle i {
+  width: 16px;
+  border-top: 2px solid var(--ma-short);
+}
+.chip-toggle .slow {
+  border-color: var(--ma-long);
+  margin-left: 3px;
+}
+.chip-toggle .base {
+  border-top: 2px dashed var(--baseline);
+}
+.wall-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.wall-grid.single {
+  grid-template-columns: 1fr;
+}
+.wall-grid article {
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  overflow: hidden;
+}
+header {
+  padding: 8px 12px 2px;
+  gap: 8px;
+}
+.ticker {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+.ticker:hover b {
+  color: var(--brand);
+}
+.ticker i {
+  width: 4px;
+  height: 14px;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+.ticker small {
+  font-size: 11px;
+  color: var(--sub);
+}
+.ticker b {
+  font-size: 14px;
+  max-width: 240px;
+}
+.ticker svg,
+.wall-slider svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--brand);
+}
+.price {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.price b {
+  font-size: 16px;
+  letter-spacing: -0.3px;
+}
+.price span {
+  font-size: 12px;
+  font-weight: 600;
+}
+.wall-stats,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 2px 12px;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.wall-stats b {
+  font-weight: 540;
+  color: var(--text);
+}
+.canvas {
+  position: relative;
+  cursor: crosshair;
+}
+.chart-frame,
+.missing {
+  height: clamp(146px, calc((100dvh - 566px) / 2), 315px);
+}
+.single .chart-frame,
+.single .missing {
+  height: clamp(310px, calc(100dvh - 445px), 580px);
+}
+.missing {
+  display: grid;
+  place-content: center;
+}
+.track {
+  position: absolute;
+  top: 6px;
+  bottom: 19px;
+  pointer-events: none;
+}
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--sub);
+  opacity: 0.88;
+}
+.guide.fixed {
+  border-color: var(--brand);
+  border-left-style: solid;
+}
+footer {
+  padding-block: 5px;
+  background: var(--flat);
+  border-top: 1px solid var(--line);
+}
+footer time {
+  font-weight: 620;
+  color: var(--ink);
+  margin-right: auto;
+}
+.wall-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--flat);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  margin: 8px 0 0;
+}
+.wall-slider .rows {
+  width: 105px;
+  gap: 6px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.wall-slider input {
+  min-width: 55px;
+  flex: 1;
+  width: 100%;
+  padding: 0;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--brand);
+}
+.wall-slider .link {
+  display: flex;
+  white-space: nowrap;
+  gap: 4px;
+  align-items: center;
+}
+.candle-wall p {
+  margin: 8px 0 0;
+  line-height: 1.6;
+  font-size: 11px;
+}
+@media (max-width: 870px) {
+  .wall-grid {
+    grid-template-columns: 1fr;
+  }
+  .chart-frame,
+  .missing {
+    height: 216px;
+  }
+}
+@media (max-width: 600px) {
+  .wall-slider {
+    position: sticky;
+    bottom: 6px;
+    z-index: 5;
+    padding: 6px;
+    gap: 3px;
+    box-shadow: var(--shadow);
+  }
+  .wall-slider .rows {
+    width: auto;
+    font-size: 11px;
+  }
+  .wall-slider svg:not(button svg) {
+    display: none;
+  }
+  .wall-slider .link svg,
+  .ticker svg {
+    display: none;
+  }
+  .ticker b {
+    font-size: 13px;
+  }
+  .ticker small {
+    font-size: 10px;
+  }
+  header,
+  .wall-stats,
+  footer {
+    padding-inline: 8px;
+    gap: 2px 6px;
+  }
+  .wall-stats,
+  footer {
+    font-size: 10px;
+  }
+  .price b {
+    font-size: 14px;
+  }
+}
+@media (max-width: 390px) {
+  .price {
+    gap: 4px;
+  }
+  .wall-slider .rows {
+    display: none;
+  }
+  .ticker {
+    gap: 5px;
+  }
+  .ticker i {
+    display: none;
+  }
+  .wall-slider input {
+    min-width: 36px;
+  }
+}

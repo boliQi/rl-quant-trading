@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import IndustryNotes from './IndustryNotes.vue'
+import MethodCheck from './MethodCheck.vue'
 import {
   CalendarRange,
   ShieldAlert,
@@ -213,6 +214,7 @@ const detailText = computed(() => {
         <button class="link" @click="go('validation', m)">查看验证</button>
       </div>
     </section>
+    <MethodCheck v-if="!historical" :market="m" :h="String(plan.horizon) as Horizon" />
     <IndustryNotes
       v-if="plan.industry?.question"
       :market="m"

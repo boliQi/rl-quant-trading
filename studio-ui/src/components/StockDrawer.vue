@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import ResearchBrief from './ResearchBrief.vue'
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import FinancialSeries from './FinancialSeries.vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import {
   Columns3,
+  ChartCandlestick,
   ArrowUpRight,
   Bookmark,
   BookOpenText,
@@ -33,6 +44,7 @@ import {
   toggleWatch,
   watches,
   openStock,
+  viewQuote,
 } from '../state'
 import { dt, labels, labelKey, num, price, pct, tone, amount, safeLink, currencies } from '../format'
 import type { Detail, Horizon } from '../types'
@@ -40,6 +52,7 @@ import NewsList from './NewsList.vue'
 import PlanDetail from './PlanDetail.vue'
 import PriceChart from './PriceChart.vue'
 import WatchButton from './WatchButton.vue'
+import CloseBell from './CloseBell.vue'
 
 const options = computed(() => drawer.value!)
 const m = computed(() => options.value.m)
@@ -53,21 +66,27 @@ const card = ref<HTMLElement>(),
   body = ref<HTMLElement>()
 const plan = computed(() => detail.value?.plans[h.value])
 const report = computed(() => detail.value?.row.report)
+const company = computed(() => detail.value?.row.company)
 const storyType = ref('all')
 const stories = computed(() =>
-  [...(detail.value?.evidence.items || []), ...(detail.value?.policy || [])]
-    .filter((x) => storyType.value === 'all' || x.kind === storyType.value)
-    .sort((a, b) => Date.parse(b.published) - Date.parse(a.published)),
+  storyType.value === 'archive'
+    ? detail.value?.newsArchive || []
+    : [...(detail.value?.evidence.items || []), ...(detail.value?.policy || [])]
+        .filter((x) => storyType.value === 'all' || x.kind === storyType.value)
+        .sort((a, b) => Date.parse(b.published) - Date.parse(a.published)),
 )
 const savedNote = computed(() => watches.value.get(labelKey(m.value, options.value.symbol)))
-const tabs = [
+const ActivityTable = defineAsyncComponent(() => import('./ActivityTable.vue'))
+const FilingSearch = defineAsyncComponent(() => import('./FilingSearch.vue'))
+const tabs = computed(() => [
   ['plan', '研究计划'],
   ['chart', '行情走势'],
   ['facts', '基本面'],
+  ['activity', m.value === 'cn' ? '融资融券' : m.value === 'hk' ? '申报淡仓' : '场外成交'],
   ['news', '公告与新闻'],
   ['brief', '研究简报'],
   ['note', '我的笔记'],
-]
+])
 const before = document.activeElement as HTMLElement
 function switchTab(t: string) {
   tab.value = t
@@ -75,7 +94,9 @@ function switchTab(t: string) {
 }
 function focusLoop(e: KeyboardEvent) {
   if (e.key !== 'Tab') return
-  const focusable = card.value?.querySelectorAll<HTMLElement>('button:not([disabled]),a[href],input,textarea')
+  const focusable = card.value?.querySelectorAll<HTMLElement>(
+    'button:not([disabled]),a[href],input,textarea,select:not([disabled])',
+  )
   if (!focusable?.length) return
   const first = focusable[0],
     last = focusable[focusable.length - 1]
@@ -196,7 +217,11 @@ const facts = computed(() => {
           >
             <Columns3 />
           </button>
+          <button class="icon" title="在行情中心查看" @click="viewQuote(m, options.symbol)">
+            <ChartCandlestick />
+          </button>
           <WatchButton large :m="m" :symbol="options.symbol" />
+          <CloseBell v-if="detail" :stock="detail.facts" :plans="detail.plans" :prefer="h" />
           <button class="icon" title="更新此股日线与资讯" @click="inspect()" :disabled="job?.running">
             <RefreshCw :class="{ spin: job?.running && job.focus === options.symbol }" />
           </button>
@@ -282,6 +307,11 @@ const facts = computed(() => {
             </div>
           </template>
           <template v-if="tab === 'chart'">
+            <div v-if="detail.inactiveHistory" class="hint caution">
+              <CircleHelp />
+              截至 {{ detail.chart.at(-1)?.[0] }} 的历史成交 ·
+              {{ detail.source }}。本期缺少有效成交，不参与当日评分或计划。
+            </div>
             <PriceChart v-if="detail.chart.length > 1" :detail="detail" :plan="plan" />
             <div v-else class="empty">
               <Layers />
@@ -312,11 +342,24 @@ const facts = computed(() => {
               <small>{{ report?.period ? report.period + ' · ' + report.kind : '缺少可用财报' }}</small>
             </div>
             <div class="company-detail">
-              <h4>{{ detail.row.english || detail.facts.name }}</h4>
+              <h4>{{ company?.fullName || detail.row.english || detail.facts.name }}</h4>
               <small>
                 {{ detail.facts.group }} · {{ detail.facts.sector }} · 最小股数 {{ num(detail.row.lot, 0)
                 }}{{ detail.row.lotConfirmed ? '' : '（待核对）' }}
               </small>
+              <details v-if="company?.business || company?.industry || detail.row.listed">
+                <summary>公司资料与主营业务</summary>
+                <div class="company-meta">
+                  <span v-if="company?.exchange">{{ company.exchange }}</span>
+                  <span v-if="company?.region">地区 {{ company.region }}</span>
+                  <span v-if="company?.founded">成立 {{ company.founded }}</span>
+                  <span v-if="detail.row.listed">
+                    {{ detail.facts.symbol.endsWith('.BJ') ? '挂牌 / 上市' : '上市' }} {{ detail.row.listed }}
+                  </span>
+                </div>
+                <p v-if="company?.business">{{ company.business }}</p>
+                <small>东方财富 · 公司资料{{ company?.industry ? ' · ' + company.industry : '' }}</small>
+              </details>
             </div>
             <div class="figures">
               <div v-for="[k, v] in facts" :key="k">
@@ -328,7 +371,7 @@ const facts = computed(() => {
               <CircleHelp />
               <div v-if="report?.period">
                 报告期末 {{ report.period }}，{{
-                  report.published ? '披露于 ' + report.published : '指标来源未提供披露日期'
+                  report.published ? '来源标注日期 ' + report.published : '指标来源未提供披露日期'
                 }}，采集于 {{ dt(report.observed, true) }}。市值以 {{ data.currency }} 计，财务数据{{
                   report.ccy ? '以 ' + report.ccy + ' 计' : '币种待核对，不能直接与市值相除'
                 }}。不同累计口径的 ROE 不宜直接比较。
@@ -347,6 +390,7 @@ const facts = computed(() => {
               </div>
               <div v-else>财报覆盖不足，基本面缺值不代表公司经营情况为零。</div>
             </div>
+            <FinancialSeries :detail="detail" />
             <div class="section-heading between">
               <h3>资料来源</h3>
               <small>{{ report?.source }}</small>
@@ -365,6 +409,12 @@ const facts = computed(() => {
               </a>
             </div>
           </template>
+          <ActivityTable
+            :as-of="options.activityDay"
+            v-if="tab === 'activity'"
+            :detail="detail"
+            :key="detail.market + detail.facts.symbol + (options.activityDay || '')"
+          />
           <template v-if="tab === 'news'">
             <div class="section-heading between wrap">
               <div class="segment compact wrap">
@@ -372,9 +422,14 @@ const facts = computed(() => {
                   v-for="[k, label] in [
                     ['all', '全部'],
                     ['filing', '公司公告'],
+                    ['past', '历史公告'],
                     ['news', '个股新闻'],
                     ['wire', '关联快讯'],
                     ['policy', '政策与数据'],
+                    [
+                      'archive',
+                      '本地存档' + (detail.newsArchive?.length ? ' ' + detail.newsArchive.length : ''),
+                    ],
                   ]"
                   :key="k"
                   :class="{ on: k === storyType }"
@@ -388,34 +443,48 @@ const facts = computed(() => {
                 检查更新
               </button>
             </div>
-            <div class="hint">
-              <CircleHelp />
-              <div>
-                公司公告{{ detail.evidence.filingsChecked ? '已查询' : '待查询' }}，新闻{{
-                  detail.evidence.newsChecked ? '已查询' : '待查询'
-                }}。
-                <span class="warn" v-if="detail.evidence.filingsFallback">
-                  公告使用回退缓存，请复核原文。
-                </span>
-                <span v-if="detail.evidence.newsIncomplete" class="warn">部分新闻来源缺失或使用旧缓存。</span>
-                <span v-if="detail.evidence.items?.some((x) => x.kind === 'wire')">
-                  关联快讯按媒体标注展示，可能涉及同行或上下游，不计入公司风险。
-                </span>
-                标题命中风险词只提示核查，未找到记录也不能排除其他风险。
+            <FilingSearch
+              v-if="storyType === 'past'"
+              :key="m + options.symbol"
+              :market="m"
+              :symbol="options.symbol"
+            />
+            <template v-else>
+              <div class="hint" v-if="storyType === 'archive'">
+                <CircleHelp />
+                近 90 天采集、未列在当前清单里的新闻链接。仅供查阅，不参与本期评分和风控。
               </div>
-            </div>
-            <a
-              v-for="e in detail.agenda"
-              :key="e.title + e.day"
-              class="hint positive"
-              :href="safeLink(e.url)"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ArrowUpRight />
-              预告 · {{ e.day }} {{ e.title }} · {{ e.source }}
-            </a>
-            <NewsList :items="stories" :m="m" />
+              <div class="hint" v-else>
+                <CircleHelp />
+                <div>
+                  公司公告{{ detail.evidence.filingsChecked ? '已查询' : '待查询' }}，新闻{{
+                    detail.evidence.newsChecked ? '已查询' : '待查询'
+                  }}。
+                  <span class="warn" v-if="detail.evidence.filingsFallback">
+                    公告使用回退缓存，请复核原文。
+                  </span>
+                  <span v-if="detail.evidence.newsIncomplete" class="warn">
+                    部分新闻来源缺失或使用旧缓存。
+                  </span>
+                  <span v-if="detail.evidence.items?.some((x) => x.kind === 'wire')">
+                    关联快讯按媒体标注展示，可能涉及同行或上下游，不计入公司风险。
+                  </span>
+                  标题命中风险词只提示核查，未找到记录也不能排除其他风险。
+                </div>
+              </div>
+              <a
+                v-for="e in storyType === 'archive' ? [] : detail.agenda"
+                :key="e.title + e.day"
+                class="hint positive"
+                :href="safeLink(e.url)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ArrowUpRight />
+                预告 · {{ e.day }} {{ e.title }} · {{ e.source }}
+              </a>
+              <NewsList :items="stories" :m="m" />
+            </template>
           </template>
           <ResearchBrief v-if="tab === 'brief'" :detail="detail" :data="data" />
           <template v-if="tab === 'note'">
@@ -580,6 +649,28 @@ const facts = computed(() => {
 }
 .company-detail h4 {
   margin-bottom: 5px;
+}
+.company-detail details {
+  font-size: 12px;
+  line-height: 1.7;
+}
+.company-detail summary {
+  width: fit-content;
+  margin-top: 9px;
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--brand);
+}
+.company-meta {
+  margin: 8px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  color: var(--sub);
+}
+.company-detail p {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 textarea {
   width: 100%;

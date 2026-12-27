@@ -8,6 +8,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree
 
@@ -499,9 +500,24 @@ def stock_news(client: Client, market: Market, row: dict, now: datetime) -> list
     return rss(client, FINANCE_RSS, "Yahoo 财经", now, params=params, code=symbol, limit=8)
 
 
+def company_term(name, m):
+    """Normalize listing decorations for public issuer search, preserving Latin names."""
+    value = unicodedata.normalize("NFKC", name).strip()
+    if m == "cn":
+        value = re.sub(r"\s+", "", value)
+        value = re.sub(r"^(?:\*?ST|[NC])(?=[一-鿿])", "", value)
+    if m == "hk":
+        value = re.sub(r"-(?:SW|W|S|B|P|R|T)$", "", value)
+    return value.strip()
+
+
 def search_news(client: Client, market: Market, row: dict, now: datetime):
     symbol = row["symbol"]
-    term = f'"{row["name"]}"' if market.code != "us" else f'"{symbol}" stock'
+    term = (
+        f'"{company_term(row["name"], market.code)}"'
+        if market.code != "us"
+        else f'"{symbol}" stock'
+    )
     region = {"cn": "CN", "us": "US", "hk": "HK"}[market.code]
     lang = {"cn": "zh-CN", "us": "en-US", "hk": "zh-HK"}[market.code]
     ceid = {"cn": "CN:zh-Hans", "us": "US:en", "hk": "HK:zh-Hant"}[market.code]
@@ -519,7 +535,7 @@ def search_news(client: Client, market: Market, row: dict, now: datetime):
 
 def market_news(client: Client, market: Market, row: dict, now: datetime):
     """Read titles matching the issuer from a public search index. Never evaluate JSONP."""
-    term = re.sub(r"-(?:W|SW|S|B|P|R)$", "", row["name"]).strip()
+    term = company_term(row["name"], market.code)
     if not term or not re.search(r"[\u4e00-\u9fff]", term):
         return []
     key = "cmsArticleWebOld"

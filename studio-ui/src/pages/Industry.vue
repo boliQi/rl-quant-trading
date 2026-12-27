@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, defineAsyncComponent } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -14,7 +14,15 @@ import {
 } from '@lucide/vue'
 import { api } from '../api'
 import { csv, resource, sortValue } from '../data'
-import { active, market, horizon, industryFocus, openSector, openStock } from '../state'
+import {
+  active,
+  market,
+  horizon,
+  industryFocus,
+  openSector,
+  openStock,
+  sectorView as section,
+} from '../state'
 import { dt, num, pct, price, safeLink, tone } from '../format'
 import type { Driver, Indicator, Num, Stock } from '../types'
 import IndustryNotes from '../components/IndustryNotes.vue'
@@ -23,7 +31,7 @@ import WatchButton from '../components/WatchButton.vue'
 import Sparkline from '../components/Sparkline.vue'
 
 const { value: book, loading, error, retry } = resource(api.stocks)
-const section = ref<'sectors' | 'materials'>('sectors')
+const Rotation = defineAsyncComponent(() => import('../components/SectorRotation.vue'))
 const selected = ref(''),
   query = ref(''),
   minSize = ref(3),
@@ -213,12 +221,20 @@ function showAllSectors() {
   <div class="between wrap">
     <div class="segment">
       <button :class="{ on: section === 'sectors' }" @click="section = 'sectors'">同行比较</button>
+      <button
+        :class="{ on: section === 'rotation' }"
+        :aria-pressed="section === 'rotation'"
+        @click="section = 'rotation'"
+      >
+        板块轮动
+      </button>
       <button :class="{ on: section === 'materials' }" @click="section = 'materials'">
         产业指标
         <span>{{ drivers.length }}</span>
       </button>
     </div>
     <button
+      v-if="section !== 'rotation'"
       class="btn"
       @click="download"
       :disabled="section === 'sectors' ? !ordered.length : !visible.length"
@@ -227,14 +243,15 @@ function showAllSectors() {
       导出当前表
     </button>
   </div>
-  <div v-if="section === 'sectors' && loading" class="empty card">
+  <div v-if="section !== 'materials' && loading" class="empty card">
     <LoaderCircle class="spin" />
     正在汇总同行数据
   </div>
-  <div v-else-if="section === 'sectors' && error" class="empty card">
+  <div v-else-if="section !== 'materials' && error" class="empty card">
     {{ error }}
     <button class="btn" @click="retry">重试</button>
   </div>
+  <Rotation v-else-if="section === 'rotation'" :book="book" @focus="focus" />
   <template v-else-if="section === 'sectors'">
     <div class="sector-wrap">
       <section class="card sectors">

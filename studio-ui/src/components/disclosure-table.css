@@ -1,0 +1,335 @@
+.disclosures {
+  padding: 0;
+  min-width: 0;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+header {
+  padding: 12px 17px;
+  gap: 12px;
+}
+header .days {
+  gap: 5px;
+  font-size: 12px;
+  color: var(--sub);
+}
+select {
+  min-height: 31px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.link,
+a,
+.ticker,
+th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.link svg,
+a svg,
+.ticker svg,
+th svg {
+  height: 13px;
+  width: 13px;
+}
+a,
+.link {
+  color: var(--brand);
+}
+.source-line {
+  display: flex;
+  align-items: center;
+  gap: 4px 20px;
+  font-size: 11px;
+  color: var(--sub);
+  flex-wrap: wrap;
+  padding: 0 17px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.source-line span:last-child {
+  margin-left: auto;
+}
+.filters {
+  padding: 11px 17px;
+  gap: 8px;
+}
+.chooser {
+  position: relative;
+  width: 265px;
+}
+.chooser label {
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  height: 32px;
+  padding: 2px 8px;
+  gap: 7px;
+}
+.chooser label:focus-within {
+  border-color: var(--brand);
+}
+.chooser label > svg {
+  color: var(--sub);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.chooser input {
+  font-size: 12px;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  min-width: 0;
+  width: 100%;
+  box-shadow: none;
+  height: 27px;
+}
+.chooser-list {
+  position: absolute;
+  z-index: 7;
+  top: calc(100% + 4px);
+  min-width: 100%;
+  left: 0;
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow);
+  border-radius: 7px;
+  padding: 7px;
+  background: var(--surface);
+}
+.chooser-list > small {
+  display: block;
+  margin: 4px 5px;
+  color: var(--sub);
+}
+.chooser-list button {
+  width: 100%;
+  padding: 6px 7px;
+  gap: 10px;
+  font-size: 12px;
+}
+.chooser-list button small {
+  color: var(--sub);
+}
+.chooser-list button:hover,
+.chooser-list button:first-of-type {
+  background: var(--brand-faint);
+}
+.ticker {
+  padding: 5px 12px;
+  font-size: 14px;
+  font-weight: 610;
+  border-inline: 1px solid var(--edge);
+}
+.metrics {
+  margin: 1px 17px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-radius: 7px;
+  background: var(--flat);
+  border: 1px solid var(--line);
+  padding: 10px 0;
+}
+.metrics > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--sub);
+  padding: 0 22px;
+}
+.metrics > div + div {
+  border-left: 1px solid var(--edge);
+}
+.metrics b {
+  font-size: 20px;
+  letter-spacing: -0.5px;
+}
+.metrics b:not(.up, .down) {
+  color: var(--ink);
+}
+.note {
+  font-size: 11px;
+  line-height: 1.65;
+  margin: 8px 17px 11px;
+  color: var(--sub);
+}
+.registry {
+  border-block: 1px solid var(--edge);
+  max-height: max(345px, calc(100dvh - var(--head-h) - var(--market-h) - 362px));
+}
+table {
+  font-size: 12px;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+th,
+td {
+  padding: 6px 15px;
+  white-space: nowrap;
+  text-align: right;
+}
+th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--soft);
+  color: var(--sub);
+  height: 35px;
+}
+th button {
+  padding: 0;
+  font-size: 11px;
+  color: inherit;
+}
+th button.selected,
+th button:hover,
+.name button:hover b {
+  color: var(--brand);
+}
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+td {
+  height: 40px;
+  color: var(--text);
+  font-weight: 540;
+}
+td:first-child {
+  font-weight: 600;
+}
+.name {
+  gap: 5px;
+}
+.name .left {
+  padding: 0;
+}
+.name b {
+  display: block;
+  max-width: 230px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.name small {
+  display: block;
+  color: var(--sub);
+  font-size: 10px;
+  margin-top: 1px;
+}
+.reason {
+  text-align: left;
+  min-width: 240px;
+  max-width: 440px;
+  white-space: normal;
+  line-height: 1.5;
+  font-weight: 400;
+}
+@media (max-width: 1100px) {
+  .metrics > div {
+    padding-inline: 14px;
+  }
+  td,
+  th {
+    padding-inline: 10px;
+  }
+  .name b {
+    max-width: 150px;
+  }
+  .source-line span:last-child {
+    margin: 0;
+  }
+}
+@media (max-width: 760px) {
+  .metrics {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 0;
+    margin-inline: 11px;
+  }
+  .metrics > div:nth-child(3) {
+    border-left: none;
+  }
+  .metrics > div {
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+  .metrics b {
+    font-size: 16px;
+  }
+  header,
+  .filters,
+  .source-line {
+    padding-inline: 11px;
+    gap: 6px;
+  }
+  .note {
+    margin-inline: 11px;
+  }
+  .registry {
+    max-height: 460px;
+  }
+  .chooser {
+    width: 100%;
+  }
+  .days {
+    order: 3;
+    width: 100%;
+    padding-top: 6px;
+  }
+  .filters .ticker {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 560px) {
+  .days > span {
+    display: none;
+  }
+  .days select {
+    padding: 3px 4px;
+    font-size: 11px;
+  }
+  .days .icon {
+    min-width: 20px;
+    padding: 0;
+    width: 20px;
+  }
+  .link {
+    font-size: 11px;
+  }
+  .source-line {
+    gap: 2px 6px;
+  }
+  td,
+  th {
+    padding: 6px 10px;
+  }
+  th:first-child,
+  td:first-child {
+    position: sticky;
+    left: 0;
+    box-shadow: 1px 0 var(--edge);
+  }
+  th:first-child {
+    z-index: 3;
+  }
+  td:first-child {
+    background: var(--surface);
+    z-index: 1;
+  }
+  .name b {
+    max-width: 96px;
+  }
+  .name {
+    gap: 3px;
+  }
+  .name small {
+    font-size: 10px;
+  }
+  .reason {
+    min-width: 192px;
+  }
+}

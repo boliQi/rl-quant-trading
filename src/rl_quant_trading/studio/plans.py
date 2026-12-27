@@ -9,7 +9,7 @@ import math
 from .markets import MARKETS, Market, CALENDAR_YEARS
 from .industry import evidence as industry_evidence
 from .ranking import issuer, rounded
-from .timing import sufficient
+from .timing import OPEN_WINDOWS, sufficient
 
 
 def defaults():
@@ -99,12 +99,12 @@ def price_levels(market: Market, h: int, price: float, stat: dict) -> dict:
     """Volatility bands for monitoring. They are not an executable tick or a price forecast."""
     precision = 3 if market.code == "hk" else 2
     atr = max(price * stat["atr"], 0.003 * price, 2 * 10**-precision)
+    left, right = OPEN_WINDOWS[h]
+    low, high = price + left * atr, price + right * atr
     if h == 5:
-        low, high = price - 0.65 * atr, price + 0.25 * atr
         floor = low - 1.25 * atr
         factor = 1.55
     else:
-        low, high = price - 1.35 * atr, price + 0.35 * atr
         floor = low - 2.00 * atr
         factor = 2.0
     low, high = round(low, precision), round(high, precision)
@@ -190,7 +190,8 @@ def describe(
     scheduled = [e for e in (schedule or []) if str(as_of) < e["day"] <= str(review)]
     meetings = [e for e in ctx.get("agenda", []) if str(as_of) < e["day"] <= str(review)]
     actions = [event for event in scheduled if event.get("kind") == "exDate"]
-    disclosures = [event for event in scheduled if event.get("kind") != "exDate"]
+    disclosures = [event for event in scheduled if event.get("kind") not in ("exDate", "unlock")]
+    unlocks = [event for event in scheduled if event.get("kind") == "unlock"]
     near = any(e["day"] <= str(market.shift(as_of, 5)) for e in disclosures)
     if disclosures:
         warning = (
@@ -205,6 +206,10 @@ def describe(
         if any(e["day"] == str(entry) for e in actions):
             blockers.append("观察日可能除权除息，暂停模拟并核对价格口径")
         warnings.append("跟踪期间有除权除息线索，按公司公告核对分配方案和价格口径")
+    if unlocks:
+        warnings.append(
+            f"{unlocks[0]['day']} 有限售股解禁预告，请核实上市流通日和规模。解禁不代表实际减持"
+        )
     if alert:
         warnings.append("标题出现风险词，先查看原文并核对是否仍有效")
     if evidence.get("filingsFallback"):

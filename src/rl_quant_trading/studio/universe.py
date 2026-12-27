@@ -6,7 +6,6 @@ from datetime import date
 from io import BytesIO, StringIO
 import re
 
-import pandas as pd
 
 from .fundamentals import number
 from .markets import Market
@@ -38,6 +37,8 @@ US_SECTORS = {
 
 
 def _cn(client: Client, day: date) -> tuple[dict, list]:
+    import pandas as pd
+
     out, logs = {}, []
     try:
         for record in client.json(CN_INFO, timeout=18)["stockList"]:
@@ -157,6 +158,8 @@ def _hk(client: Client, day: date) -> tuple[dict, list]:
 
 
 def _us(client: Client, day: date, profiles=None) -> tuple[dict, list]:
+    import pandas as pd
+
     out, logs = {}, []
     for filename, column in (("nasdaqlisted.txt", "Symbol"), ("otherlisted.txt", "ACT Symbol")):
         url = NASDAQ + filename
@@ -325,6 +328,12 @@ def join_listings(
     for code, row in listing.items():
         report = reports.get(code, {})
         info = profiles.get(code, {})
+        if (
+            info.get("orgCode")
+            and report.get("orgCode")
+            and str(info["orgCode"]) != str(report["orgCode"])
+        ):
+            report = {}
         q = quotes_by_code.get(code, {})
         if info.get("listed", "") > day.isoformat():
             continue
@@ -360,8 +369,47 @@ def join_listings(
             "securityType": info.get("securityType"),
             "quote": q,
             "listed": info.get("listed"),
+            "company": info.get("company") or {},
             "report": report,
         }
+    return result
+
+
+def non_equity(market: str, row: dict) -> str:
+    """Keep rights, temporary counters and known fund / debt issues searchable only."""
+    name = row.get("name") or row.get("quote", {}).get("name") or ""
+    english = row.get("english") or ""
+    if market == "hk" and re.search(r"(?:股[权權]|[（(][旧舊][)）])$", name):
+        return "供股权或临时证券代码"
+    if market != "us":
+        return ""
+    if re.search(r"基金|[优優]先股|\b(?:ETF|ETN|Pfd|Prf|Pref|warrants?|ADW|bonds?)\b", name, re.I):
+        return "基金、优先股或其他非普通股"
+    # Some issuer names include 'Preferred' or even 'Pfd' in the directory.
+    # A corroborated ordinary share is not excluded just for that string.
+    if re.search(
+        r"\b(?:warrants?|ADW|(?:preferred|preference)\s+(?:shares?|stock))\b", english, re.I
+    ):
+        return "权证或优先股"
+    if not row.get("securityType") and re.search(
+        r"\b(?:income|municipal|debt|term)\b.*\btrust\b|\bbeneficial interest\b", english, re.I
+    ):
+        return "信托证券类别待核实"
+    return ""
+
+
+def research_histories(market: str, rows: dict, histories: dict) -> dict:
+    """Keep ticker re-use before a confirmed listing out of the training data."""
+    result = {}
+    for code, bars in histories.items():
+        row = rows.get(code) or {}
+        if non_equity(market, row):
+            continue
+        listed = row.get("listed") or ""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", listed):
+            bars = bars[bars[:, 0] >= int(listed.replace("-", ""))]
+        if len(bars):
+            result[code] = bars
     return result
 
 

@@ -1,0 +1,245 @@
+.range-catcher {
+  position: absolute;
+  z-index: 5;
+  inset: 9px auto auto 13px;
+  background: color-mix(in srgb, var(--brand) 3%, transparent);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.region {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+  border-inline: 1px solid var(--brand);
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
+}
+.guide {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  background: var(--ink);
+  color: var(--surface);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.bar-summary {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  padding: 0;
+  width: min(750px, 96vw);
+  margin: auto;
+  max-width: none;
+  max-height: 92dvh;
+  overflow: auto;
+  box-shadow: 0 20px 64px #102b4830;
+  overscroll-behavior: contain;
+}
+.bar-summary::backdrop {
+  background: #07192170;
+}
+.body {
+  padding: 20px 24px;
+}
+.guide svg,
+.bar-summary svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+header,
+footer,
+nav,
+.dates,
+.count,
+button.select {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header {
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--edge);
+}
+h3 {
+  font-size: 17px;
+  color: var(--ink);
+  white-space: nowrap;
+  margin: 0;
+}
+header span {
+  font-weight: 560;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+header button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  margin-left: auto;
+}
+header button:hover {
+  background: var(--hover);
+}
+nav,
+.dates {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+nav {
+  padding: 14px 0 10px;
+}
+nav button {
+  font-weight: 530;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--soft);
+  font-size: 12px;
+}
+nav button:hover,
+button.select {
+  color: var(--brand);
+  background: var(--brand-bg);
+}
+button.select,
+.dates select {
+  margin-left: auto;
+  gap: 5px;
+}
+.dates input,
+.dates select {
+  padding: 4px 7px;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: var(--flat);
+  padding-block: 14px;
+  row-gap: 14px;
+}
+article {
+  padding-inline: 12px;
+  color: var(--sub);
+  font-size: 12px;
+}
+article + article {
+  border-left: 1px solid var(--edge);
+}
+article b {
+  display: block;
+  margin-block: 5px;
+  color: var(--ink);
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+article:last-child b {
+  font-size: 16px;
+  line-height: 1.68;
+}
+article small {
+  font-size: 11px;
+}
+p,
+footer span {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.65;
+}
+p {
+  margin: 6px 0;
+}
+.range-detail {
+  margin: 12px 0 8px;
+}
+dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block: 10px;
+  column-gap: 24px;
+  font-size: 12px;
+}
+dl div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0;
+}
+dt {
+  color: var(--sub);
+}
+dd {
+  font-size: 13px;
+  font-weight: 590;
+  margin: 0;
+  color: var(--ink);
+}
+.count {
+  margin-block: 16px;
+  gap: 1px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.count strong {
+  margin-inline: 10px;
+}
+.count i {
+  height: 6px;
+}
+footer {
+  margin-top: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+@media (max-width: 705px) {
+  .body {
+    padding: 12px;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  article:nth-child(3) {
+    border-left: none;
+  }
+  dl {
+    grid-template-columns: 1fr;
+  }
+  button.select,
+  .dates select {
+    margin-left: 0;
+  }
+  nav button {
+    padding-inline: 7px;
+  }
+  .dates input {
+    width: calc((100% - 30px) / 2);
+  }
+}

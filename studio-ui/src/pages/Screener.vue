@@ -12,34 +12,41 @@ import {
   ScanSearch,
   ShieldCheck,
   ChevronRight,
+  BookmarkPlus,
+  Trash2,
+  X,
 } from '@lucide/vue'
 import { choices, compareStock } from '../compare'
-import { Columns3 } from '@lucide/vue'
+import { Columns3, Star } from '@lucide/vue'
+import WatchImport from '../components/WatchImport.vue'
+import PatternFilter from '../components/PatternFilter.vue'
+import { applyPatterns, describePatterns } from '../patterns'
 import { api } from '../api'
 import { csv, paginate, resource, sortValue } from '../data'
-import { active, market, openStock, sectorLink, catalogLink, isWatched, horizon, go } from '../state'
+import {
+  active,
+  market,
+  openStock,
+  sectorLink,
+  catalogLink,
+  isWatched,
+  horizon,
+  go,
+  change,
+  notify,
+} from '../state'
 import { num, amount, price, pct, tone, shortDate } from '../format'
-import type { Stock } from '../types'
+import type { Stock, FilterCriteria, SortField as Field } from '../types'
 import WatchButton from '../components/WatchButton.vue'
 import Pager from '../components/Pager.vue'
 
-type Field =
-  | 'price'
-  | 'change'
-  | 'cap'
-  | 'amount'
-  | 'pe'
-  | 'roe'
-  | 'profitYoY'
-  | 'salesYoY'
-  | 'short'
-  | 'long'
-  | 'r5'
-  | 'r20'
-  | 'r63'
-  | 'vol'
-  | 'dd'
 const fieldNames: Record<Field, string> = {
+  volRatio: '量能倍数',
+  amplitude: '振幅',
+  streak: '连涨跌天数',
+  gap5: '距 MA5',
+  gap20: '距 MA20',
+  gap60: '距 MA60',
   price: '收盘价',
   change: '当日涨跌',
   cap: '市值',
@@ -55,6 +62,14 @@ const fieldNames: Record<Field, string> = {
   r63: '63 日涨跌',
   vol: '年化波动',
   dd: '距 63 日高',
+  historyStart: '首个交易日',
+  historyEnd: '末个交易日',
+  historyDays: '有效日数',
+  amount20: '20日成交中位',
+  r1y: '近1年',
+  r3y: '3年年化',
+  r5y: '5年年化',
+  dd1y: '1年最大回撤',
 }
 const { value: book, error, loading, retry } = resource(api.stocks)
 const group = ref(''),
@@ -62,11 +77,59 @@ const group = ref(''),
   query = ref(''),
   scope = ref('rated'),
   view = ref('总览')
+const depth = ref(''),
+  exclusion = ref('')
+const historical = computed(() => view.value === '历史覆盖')
+const technical = computed(() => view.value === '技术选股')
+const chartRules = ref(''),
+  anyPattern = ref(false)
+const reasons = computed(() =>
+  Object.entries(active.value.coverage.excluded || {}).sort((a, b) => b[1] - a[1]),
+)
+const depthOptions = [
+  ['short', '不足 126 日'],
+  ['126', '至少 126 日'],
+  ['252', '至少 252 日'],
+  ['756', '至少 756 日'],
+  ['1260', '至少 1,260 日'],
+  ['2520', '至少 2,520 日'],
+  ['old', '2000 年前有记录'],
+  ['empty', '暂无可核对日线'],
+]
+const showReasons = computed(() => ['unrated', 'traded', 'all'].includes(scope.value))
+function inWindow(row: Stock) {
+  const n = row.historyDays || 0
+  if (depth.value === 'empty') return !n
+  if (depth.value === 'short') return n > 0 && n < 126
+  if (depth.value === 'old') return !!row.historyStart && row.historyStart < 20000101
+  return n >= Number(depth.value)
+}
+function showView(next: string) {
+  view.value = next
+  if (technical.value) {
+    sort.value = 'volRatio'
+    direction.value = true
+  } else if (historical.value) {
+    sort.value = 'historyDays'
+    direction.value = true
+  } else if (!fields.value.includes(sort.value)) {
+    sort.value = horizon.value === '5' ? 'short' : 'long'
+    direction.value = true
+  }
+}
+function chooseScope(next: string) {
+  scope.value = next
+  exclusion.value = ''
+  if (next === 'unrated') showView('历史覆盖')
+}
+function historyDate(x: number | null | undefined) {
+  return x ? String(x).replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3') : '—'
+}
 const matter = ref(''),
   upcoming = ref(''),
   wireOnly = ref(false),
   newsScope = ref(''),
-  schedule = ref<'' | 'exDate' | 'reportDate'>('')
+  schedule = ref<'' | 'exDate' | 'reportDate' | 'unlockDate'>('')
 function newsState(row: Stock) {
   if (row.newsIncomplete) return row.newsChecked ? '来源不全' : '来源不可用'
   if (row.newsCount) return '已匹配'
@@ -91,7 +154,97 @@ const minScore = ref<number | ''>(''),
 const direction = ref(true),
   sort = ref<Field>(horizon.value === '5' ? 'short' : 'long'),
   table = ref<HTMLElement>()
+const refs = {
+  chartRules,
+  anyPattern,
+  depth,
+  exclusion,
+  group,
+  industry,
+  query,
+  scope,
+  view,
+  matter,
+  upcoming,
+  wireOnly,
+  newsScope,
+  schedule,
+  check,
+  watched,
+  profit,
+  clear,
+  minScore,
+  minCap,
+  maxPE,
+  maxVol,
+  direction,
+  sort,
+}
+const snapshot = computed<FilterCriteria>(() => {
+  const out = {} as FilterCriteria
+  for (const [key, item] of Object.entries(refs)) Object.assign(out, { [key]: item.value })
+  return out
+})
+const presets = computed(() => active.value.filters || [])
+const saving = ref(false),
+  editing = ref(false),
+  presetName = ref('')
+const preferredName = ref('')
+const chosen = computed(() => {
+  const equal = presets.value.filter((x) =>
+    Object.entries(snapshot.value).every(([k, v]) => x.criteria[k as keyof FilterCriteria] === v),
+  )
+  return equal.find((x) => x.name === preferredName.value) || equal[0]
+})
+function restore(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const item = presets.value.find((x) => x.name === value)
+  if (!item) return
+  for (const [k, field] of Object.entries(refs)) field.value = item.criteria[k as keyof FilterCriteria]
+  extra.value = criteria.value > 0
+  editing.value = false
+  presetName.value = item.name
+  preferredName.value = item.name
+  if (
+    (group.value && !groups.value.includes(group.value)) ||
+    (industry.value && !active.value.sectors.includes(industry.value)) ||
+    (matter.value && matter.value !== 'any' && !subjects.value.includes(matter.value))
+  )
+    notify('当前名录缺少方案中的分类，请展开筛选核对', 'error')
+}
+async function persist(remove = false) {
+  if (saving.value) return
+  const name = remove ? chosen.value?.name : presetName.value.trim()
+  if (!name) return
+  const old = presets.value.find((x) => x.name === name)
+  if (old && !window.confirm((remove ? '移除' : '覆盖') + '本市场的筛选方案「' + name + '」？')) return
+  saving.value = true
+  const m = market.value
+  try {
+    const ok = await change(
+      'filter_preset',
+      {
+        market: m,
+        name,
+        version: old?.version || '',
+        op: remove ? 'remove' : 'save',
+        criteria: snapshot.value,
+      },
+      remove ? '已移除筛选方案' : '已在当前市场保存筛选方案',
+    )
+    if (ok && m === market.value) {
+      editing.value = false
+      presetName.value = remove ? '' : name
+      preferredName.value = presetName.value
+    }
+  } finally {
+    saving.value = false
+  }
+}
 const fields = computed<Field[]>(() => {
+  if (technical.value) return ['price', 'change', 'volRatio', 'streak', 'amplitude', 'gap5', 'gap20', 'gap60']
+  if (historical.value)
+    return ['historyStart', 'historyEnd', 'historyDays', 'r1y', 'r3y', 'r5y', 'dd1y', 'amount20']
   const main: Field[] = ['price', 'change', 'short', 'long']
   if (view.value === '基本面') return [...main, 'pe', 'roe', 'profitYoY', 'salesYoY', 'cap']
   if (view.value === '趋势风险') return [...main, 'r5', 'r20', 'r63', 'vol', 'dd']
@@ -101,6 +254,7 @@ const scopes = computed(() => [
   { id: 'rated', t: '已评分', n: active.value.coverage.rated },
   { id: 'core', t: '核心范围', n: active.value.coverage.rated - (active.value.coverage.extended || 0) },
   { id: 'extended', t: '扩展观察', n: active.value.coverage.extended || 0 },
+  { id: 'unrated', t: '未评分', n: active.value.coverage.listings - active.value.coverage.rated },
   { id: 'traded', t: '有效成交', n: active.value.coverage.traded },
   { id: 'all', t: '全部名录', n: active.value.coverage.listings },
 ])
@@ -124,11 +278,14 @@ const criteria = computed(
     ].filter(Boolean).length,
 )
 const clean = (s: string) => s.toLowerCase().replace(/[\s.\-_]/g, '')
-const filtered = computed(() => {
+const pool = computed(() => {
   const key = clean(query.value)
   const day = active.value.asOf
   const list = (book.value?.items || []).filter((row) => {
     if (scope.value === 'rated' && row.short == null) return false
+    if (scope.value === 'unrated' && row.short != null) return false
+    if (exclusion.value && row.reason !== exclusion.value) return false
+    if (depth.value && !inWindow(row)) return false
     if (scope.value === 'core' && (row.short == null || row.extended)) return false
     if (scope.value === 'extended' && !row.extended) return false
     if (scope.value === 'traded' && (row.date !== day || !row.amount || row.change === null)) return false
@@ -155,7 +312,11 @@ const filtered = computed(() => {
     if (maxPE.value !== '' && !(row.pe != null && row.pe > 0 && row.pe <= maxPE.value)) return false
     return !(maxVol.value !== '' && !(row.vol != null && row.vol <= maxVol.value / 100))
   })
-  return list.sort(
+  return list
+})
+const filtered = computed(() => {
+  const list = applyPatterns(pool.value, chartRules.value.split(',').filter(Boolean), anyPattern.value)
+  return [...list].sort(
     (a, b) =>
       sortValue(a[sort.value], b[sort.value], direction.value) ||
       sortValue(a.cap, b.cap) ||
@@ -163,6 +324,12 @@ const filtered = computed(() => {
   )
 })
 const { page, count, size, subset } = paginate(() => filtered.value)
+const importer = ref<InstanceType<typeof WatchImport>>()
+function starPage() {
+  const snapshot = book.value?.id
+  if (!snapshot || book.value?.market !== market.value) return
+  importer.value?.open(subset.value.map(({ name, market, symbol }) => ({ name, market, symbol, snapshot })))
+}
 watch([page, filtered], () => table.value?.scrollTo(0, 0))
 watch(market, () => reset())
 watch(
@@ -170,17 +337,30 @@ watch(
   () => {
     if (sectorLink.value) {
       industry.value = sectorLink.value
-      scope.value = 'traded'
+      chooseScope('traded')
       sectorLink.value = ''
     }
     if (catalogLink.value) {
-      scope.value = catalogLink.value
-      catalogLink.value = ''
+      const target = catalogLink.value
+      chooseScope(target.group)
+      if (target.depth !== undefined) {
+        depth.value = target.depth
+        showView('历史覆盖')
+      }
+      exclusion.value = target.exclusion || ''
+      catalogLink.value = undefined
     }
   },
   { immediate: true },
 )
 function reset() {
+  editing.value = false
+  presetName.value = ''
+  preferredName.value = ''
+  view.value = '总览'
+  chartRules.value = ''
+  anyPattern.value = false
+  depth.value = exclusion.value = ''
   direction.value = true
   scope.value = 'rated'
   sort.value = horizon.value === '5' ? 'short' : 'long'
@@ -196,14 +376,18 @@ function order(field: Field) {
 }
 function format(s: Stock, k: Field) {
   const x = s[k]
+  if (k === 'historyStart' || k === 'historyEnd') return historyDate(x)
+  if (k === 'historyDays') return num(x, 0)
+  if (k === 'streak') return num(x, 0, true)
+  if (k === 'volRatio') return num(x)
   if (k === 'price') return price(x, market.value)
-  if (['cap', 'amount'].includes(k)) return x ? amount(x) : '—'
+  if (['cap', 'amount', 'amount20'].includes(k)) return x ? amount(x) : '—'
   if (['short', 'long', 'pe'].includes(k)) return num(x, k === 'pe' ? 2 : 1)
   return pct(
     x,
     ['vol', 'roe', 'profitYoY', 'salesYoY'].includes(k) ? 1 : 2,
     ['change', 'roe', 'profitYoY', 'salesYoY'].includes(k),
-    !['vol', 'roe'].includes(k),
+    !['vol', 'roe', 'amplitude'].includes(k),
   )
 }
 function note(row: Stock) {
@@ -226,6 +410,8 @@ function download() {
       '分组',
       '收盘日期',
       '币种',
+      '图表日线源',
+      '命中技术条件',
       ...all.map((k) => fieldNames[k]),
       '状态',
       '近14日公告类型',
@@ -237,6 +423,7 @@ function download() {
       '下次日程',
       '除权除息日',
       '财报或会议日',
+      '预计解禁日',
     ],
     filtered.value.map((r) => [
       r.market,
@@ -246,8 +433,30 @@ function download() {
       r.group,
       r.date,
       active.value.currency,
+      r.historyFeed || '',
+      describePatterns(r.patterns),
       ...all.map((k) =>
-        ['r5', 'r20', 'r63', 'vol', 'dd', 'roe', 'change', 'salesYoY', 'profitYoY'].includes(k)
+        [
+          'r5',
+          'r20',
+          'r63',
+          'vol',
+          'dd',
+          'roe',
+          'change',
+          'salesYoY',
+          'profitYoY',
+          'r1y',
+          'r3y',
+          'r5y',
+          'dd1y',
+          'historyStart',
+          'historyEnd',
+          'amplitude',
+          'gap5',
+          'gap20',
+          'gap60',
+        ].includes(k)
           ? format(r, k)
           : r[k],
       ),
@@ -261,6 +470,7 @@ function download() {
       r.appointment || '',
       r.exDate?.day || '',
       r.reportDate?.day || '',
+      r.unlockDate?.day || '',
     ]),
   )
 }
@@ -269,16 +479,62 @@ function download() {
   <section class="card filter-card">
     <div class="between wrap filter-top">
       <div class="segment scope" aria-label="股票范围">
-        <button v-for="p in scopes" :key="p.id" @click="scope = p.id" :class="{ on: scope === p.id }">
+        <button v-for="p in scopes" :key="p.id" @click="chooseScope(p.id)" :class="{ on: scope === p.id }">
           {{ p.t }}
           <em>{{ num(p.n, 0) }}</em>
         </button>
       </div>
-      <button class="link" @click="go('sources')">
-        查看纳入条件
-        <ChevronRight />
-      </button>
+      <div class="rows preset-controls wrap">
+        <select
+          v-if="presets.length"
+          aria-label="常用筛选方案"
+          :value="chosen?.name || ''"
+          @change="restore"
+          :disabled="saving || loading"
+        >
+          <option value="" disabled>常用方案 ({{ presets.length }})</option>
+          <option v-for="item in presets" :key="item.version" :value="item.name">{{ item.name }}</option>
+        </select>
+        <button
+          type="button"
+          class="btn sm"
+          :class="{ tint: editing }"
+          @click="editing = !editing"
+          :aria-expanded="editing"
+        >
+          <BookmarkPlus />
+          保存方案
+        </button>
+        <button
+          class="icon sm"
+          v-if="chosen"
+          :title="'移除方案 ' + chosen.name"
+          aria-label="移除筛选方案"
+          :disabled="saving"
+          @click="persist(true)"
+        >
+          <Trash2 />
+        </button>
+        <button class="link" @click="go('sources')">
+          查看纳入条件
+          <ChevronRight />
+        </button>
+      </div>
     </div>
+    <form v-if="editing" @submit.prevent="persist()" class="rows wrap preset-editor">
+      <input
+        v-model="presetName"
+        required
+        maxlength="24"
+        aria-label="筛选方案名"
+        placeholder="为这组筛选条件命名"
+      />
+      <button class="btn primary sm" type="submit" :disabled="saving || !presetName.trim()">
+        保存到{{ active.name }}
+      </button>
+      <button class="icon sm" type="button" aria-label="取消保存方案" @click="editing = false"><X /></button>
+      <small>保留范围、条件、表格视图和排序。打开时使用最新数据。</small>
+    </form>
     <div class="hint scope-hint" v-if="scope === 'extended' || scope === 'core'">
       <ShieldCheck />
       <span v-if="scope === 'core'">
@@ -295,10 +551,14 @@ function download() {
       </label>
       <select v-model="group" aria-label="证券分组">
         <option value="">全部分组</option>
+        <option v-if="group && !groups.includes(group)" :value="group">{{ group }} · 暂无</option>
         <option v-for="t in groups" :key="t">{{ t }}</option>
       </select>
       <select v-model="industry" aria-label="行业筛选">
         <option value="">全部行业</option>
+        <option v-if="industry && !active.sectors.includes(industry)" :value="industry">
+          {{ industry }} · 暂无
+        </option>
         <option v-for="s in active.sectors" :key="s">{{ s }}</option>
       </select>
       <button class="btn" :class="{ tint: extra || criteria }" @click="extra = !extra">
@@ -335,6 +595,9 @@ function download() {
           <select v-model="matter" aria-label="近期公告类型">
             <option value="">不限类型</option>
             <option value="any">有公告</option>
+            <option v-if="matter && matter !== 'any' && !subjects.includes(matter)" :value="matter">
+              {{ matter }} · 暂无
+            </option>
             <option v-for="s in subjects" :key="s">{{ s }}</option>
           </select>
         </label>
@@ -344,6 +607,7 @@ function download() {
             <option value="">全部类别</option>
             <option value="reportDate">财报或会议</option>
             <option value="exDate">除权除息</option>
+            <option v-if="market === 'cn'" value="unlockDate">限售股解禁</option>
           </select>
         </label>
         <label>
@@ -396,16 +660,25 @@ function download() {
     <div class="between wrap card-heading">
       <div class="tabs">
         <button
-          v-for="t in ['总览', '基本面', '趋势风险']"
+          v-for="t in ['总览', '基本面', '趋势风险', '技术选股', '历史覆盖']"
           :key="t"
           :class="{ on: view === t }"
-          @click="view = t"
+          @click="showView(t)"
         >
           {{ t }}
         </button>
       </div>
-      <div class="rows">
+      <div class="rows wrap catalog-actions">
         <small>{{ num(filtered.length, 0) }} 只</small>
+        <button
+          class="btn sm"
+          :disabled="!subset.length"
+          @click="starPage"
+          title="勾选本页股票，批量添加到自选或分组"
+        >
+          <Star />
+          本页自选
+        </button>
         <button
           class="btn sm compare-button"
           :class="{ tint: choices[market].length }"
@@ -419,6 +692,53 @@ function download() {
           导出 CSV
         </button>
       </div>
+    </div>
+    <PatternFilter
+      v-if="technical || chartRules"
+      v-model:value="chartRules"
+      v-model:any="anyPattern"
+      :rows="pool"
+      :short-session="active.coverage.shortSession"
+      :expanded="technical"
+      @expand="showView('技术选股')"
+    />
+    <div v-if="historical || depth || exclusion || scope === 'unrated'" class="depth-panel">
+      <div class="rows wrap">
+        <select v-model="depth" aria-label="有效日线长度">
+          <option value="">全部历史长度</option>
+          <option v-for="[v, t] in depthOptions" :key="v" :value="v">{{ t }}</option>
+        </select>
+        <select v-if="showReasons" v-model="exclusion" aria-label="首个未评分原因">
+          <option value="">不限未评分原因</option>
+          <option v-if="exclusion && !active.coverage.excluded[exclusion]" :value="exclusion">
+            {{ exclusion }} · 暂无
+          </option>
+          <option v-for="[reason, n] in reasons" :value="reason" :key="reason">
+            {{ reason }} · {{ num(n, 0) }}
+          </option>
+        </select>
+        <button v-else class="link" @click="chooseScope('unrated')">
+          查看未评分原因
+          <ChevronRight />
+        </button>
+        <small v-if="active.coverage.chartCount != null" class="depth-figure">
+          名录内有日线
+          <b>{{ num(active.coverage.chartCount, 0) }}</b>
+          只 · 共 {{ num(active.coverage.chartBars, 0) }} 条
+        </small>
+      </div>
+      <details v-if="historical">
+        <summary>以各股末个有效交易日为准 · 口径与缺失说明</summary>
+        <p>
+          首末日与日数取自本机可核对的完整图表，期间可能有停牌和数据缺口。
+          <template v-if="market === 'cn'">北交所日线从 2021 年 11 月 15 日开市起统计。</template>
+          未评分按全名录首个未通过条件计数，成交额中位数来自近期研究窗口。
+        </p>
+        <p>
+          按来源复权价计算近一年涨跌和最大回撤、三年与五年复合年化。取周年日或此前十天内最近交易日，平均每年至少
+          190 条记录。数据不足或极端跳变留空。个股历史表现不代表策略回测或预期收益。
+        </p>
+      </details>
     </div>
     <div class="empty" v-if="loading">
       <LoaderCircle class="spin" />
@@ -435,7 +755,7 @@ function download() {
       <button class="btn" @click="reset">清除筛选</button>
     </div>
     <div v-else class="table-scroll" ref="table">
-      <table>
+      <table :class="{ 'history-table': historical }">
         <thead>
           <tr>
             <th class="fixed-col">股票 / 行业</th>
@@ -469,9 +789,14 @@ function download() {
                   @change="compareStock(market, r.symbol, false)"
                 />
                 <WatchButton :m="market" :symbol="r.symbol" />
-                <button class="symbol left" @click.stop="openStock(market, r.symbol)" :title="r.name">
+                <button
+                  class="symbol left"
+                  @click.stop="openStock(market, r.symbol)"
+                  :title="r.name + ' · ' + note(r)"
+                >
                   <b class="ellipsis">{{ r.name }}</b>
                   <small class="ellipsis">{{ r.symbol }} · {{ r.sector }}</small>
+                  <small v-if="historical && r.reason" class="compact-reason">{{ r.reason }}</small>
                 </button>
               </div>
             </td>
@@ -481,13 +806,34 @@ function download() {
               </span>
               <span
                 v-else
-                :class="['change', 'r5', 'r20', 'r63', 'salesYoY', 'profitYoY'].includes(k) ? tone(r[k]) : ''"
+                :class="[
+                  [
+                    'change',
+                    'r5',
+                    'r20',
+                    'r63',
+                    'salesYoY',
+                    'profitYoY',
+                    'r1y',
+                    'r3y',
+                    'r5y',
+                    'gap5',
+                    'gap20',
+                    'gap60',
+                    'streak',
+                  ].includes(k)
+                    ? tone(r[k])
+                    : '',
+                  { warn: k === 'historyEnd' && r.historyEnd && historyDate(r.historyEnd) !== active.asOf },
+                ]"
               >
                 {{ format(r, k) }}
               </span>
               <small v-if="k === 'price' && r.date !== active.asOf" class="warn">
                 {{ shortDate(r.date) }}
               </small>
+              <small v-if="k === 'historyDays'">{{ r.historyFeed }}</small>
+              <small v-if="k === 'streak' && Math.abs(r.streak || 0) === 63">≥ 63 日</small>
             </td>
             <td>
               <span
@@ -502,11 +848,27 @@ function download() {
                 <template v-if="r.newsCount">· {{ r.newsCount }} 条 · {{ shortDate(r.latestNews) }}</template>
               </small>
               <small v-if="wireOnly && r.wireCount">关联快讯 · {{ r.wireCount }} 条</small>
+              <small
+                v-if="technical && r.patterns?.length"
+                :title="describePatterns(r.patterns)"
+                class="ellipsis tech-summary"
+              >
+                {{ describePatterns(r.patterns) }}
+              </small>
               <small v-if="matter && r.lastNotice" :title="r.filingTopics?.join('、')">
                 最近公告 · {{ shortDate(r.lastNotice) }}
               </small>
               <small v-if="(schedule || upcoming) && dateHint(r)">
-                {{ schedule === 'exDate' ? '除权除息' : '日程' }} · {{ shortDate(dateHint(r)?.day) }}
+                {{
+                  schedule === 'exDate'
+                    ? '除权除息'
+                    : schedule === 'unlockDate'
+                      ? '预计解禁'
+                      : schedule === 'reportDate'
+                        ? '财报或会议'
+                        : '日程'
+                }}
+                · {{ shortDate(dateHint(r)?.day) }}
               </small>
             </td>
           </tr>
@@ -514,6 +876,7 @@ function download() {
       </table>
     </div>
     <Pager v-model:page="page" v-model:size="size" :count="count" :total="filtered.length" />
+    <WatchImport ref="importer" />
   </section>
   <div class="rows catalog-note">
     <ShieldCheck />
@@ -521,6 +884,58 @@ function download() {
   </div>
 </template>
 <style scoped>
+.depth-panel {
+  padding: 12px 20px;
+  background: var(--flat);
+  color: var(--sub);
+  font-size: 12px;
+}
+.depth-panel select {
+  height: 32px;
+  max-width: 100%;
+  font-size: 12px;
+}
+.depth-figure {
+  margin-left: auto;
+  font-size: 12px;
+}
+.depth-figure b {
+  color: var(--brand);
+}
+.depth-panel details {
+  margin-top: 8px;
+  line-height: 1.7;
+}
+.depth-panel summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.depth-panel p {
+  margin: 6px 0 0;
+}
+.preset-controls {
+  gap: 9px;
+}
+.preset-controls select {
+  max-width: 160px;
+  font-size: 12px;
+  height: 31px;
+}
+.preset-editor {
+  padding: 10px 13px;
+  background: var(--flat);
+  border-radius: 8px;
+  margin: 12px 0 4px;
+  gap: 8px;
+}
+.preset-editor small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.preset-editor input {
+  width: min(226px, 100%);
+  height: 34px;
+}
 .filter-card {
   padding: 18px 21px;
 }
@@ -609,6 +1024,12 @@ function download() {
 }
 .tabs {
   border: 0;
+  flex-wrap: wrap;
+}
+.tech-summary {
+  display: block;
+  max-width: 155px;
+  color: var(--sub);
 }
 .table-scroll {
   max-height: clamp(340px, calc(100vh - 420px), 880px);
@@ -681,7 +1102,13 @@ tr:hover .fixed-col {
   accent-color: var(--brand);
 }
 @media (max-width: 720px) {
-  .compare-button .lucide {
+  .catalog-actions {
+    gap: 6px;
+  }
+  .catalog-actions .btn {
+    padding-inline: 7px;
+  }
+  .catalog-actions .lucide {
     display: none;
   }
   .catalog .card-heading {
@@ -694,9 +1121,35 @@ tr:hover .fixed-col {
   background: var(--brand-bg);
 }
 .status {
-  max-width: 114px;
+  max-width: 122px;
+  white-space: normal;
+  line-height: 1.45;
   font-size: 12px;
   display: inline-block;
+}
+.compact-reason {
+  display: none;
+}
+@media (max-width: 1450px) {
+  .history-table :is(th, td):not(.fixed-col) {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .history-table th button {
+    gap: 2px;
+  }
+  .history-table .status {
+    max-width: 100px;
+    text-align: left;
+  }
+}
+@media (max-width: 1210px) {
+  .compact-reason {
+    display: block;
+    white-space: normal;
+    line-height: 1.45;
+    color: var(--sub);
+  }
 }
 .catalog-note {
   font-size: 12px;
@@ -713,10 +1166,13 @@ tr:hover .fixed-col {
   }
   .scope {
     width: 100%;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
   }
   .scope button {
-    padding: 5px 9px;
+    padding: 6px 2px;
+    height: auto;
     flex: 1;
     font-size: 12px;
   }
@@ -749,7 +1205,7 @@ tr:hover .fixed-col {
     padding: 10px 0;
   }
   .catalog .card-heading small {
-    display: none;
+    font-size: 11px;
   }
   .symbol {
     width: 91px;
@@ -759,6 +1215,12 @@ tr:hover .fixed-col {
   }
   .fixed-col .rows {
     gap: 4px;
+  }
+  .depth-panel {
+    padding: 10px 13px;
+  }
+  .depth-figure {
+    margin-left: 0;
   }
 }
 </style>

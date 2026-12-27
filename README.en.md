@@ -17,6 +17,12 @@ python -m rl_quant_trading.studio
 
 On Windows, use `studio.cmd` after building. Run `./scripts/install_studio_shortcut.ps1` to install a desktop shortcut. With the x64 .NET 10 SDK it also builds a WebView2 window, isolated from your personal browser profile. Without this optional host the loopback service opens a dedicated Edge window or the default browser. Use `python -m rl_quant_trading.studio --serve` to open the printed local address manually. The public repository contains no market database. Populate each market from the desktop or use `--refresh all`. Data access depends on provider availability. A full history expansion can take hours and resumes from local checkpoints. See the [guide](docs/studio.md) and [validation notes](docs/studio_validation.md).
 
+The market terminal links stock lists, multi-chart comparisons, historical filings and issuer financials. Optional daily checks run while the app is open. An optional offline model selects evidence for review without controlling position sizes. The phone brief supports a one-time transfer on a trusted private network or an offline PDF. It excludes personal positions and budgets.
+
+The [archive guide](docs/studio_history.md) covers reproducible multi-decade studies, the two-horizon portfolio, turnover and exit constraints. Index history can start much earlier than the stock selection tests. The two sets of results are separate.
+
+![Local market terminal with the same synthetic index series for each region](docs/images/studio-market.png)
+
 ![Zhiheng desktop comparison using synthetic data](docs/images/studio-comparison.png)
 
 The screenshot uses synthetic companies, prices and index levels. The desktop compares up to four stocks on the same exchange calendar. It also tracks changes to the first published plan and lists upcoming events, disclosure checks and local opening times.

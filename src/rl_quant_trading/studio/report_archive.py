@@ -33,7 +33,16 @@ def batch(client, market, start, end, today):
         raise ValueError("缺少可核对的港股披露日，不做回填")
 
 
-def capture(db: Store, client: Client, m: str, today: date, *, since=date(2023, 7, 1), force=False):
+def capture(
+    db: Store,
+    client: Client,
+    m: str,
+    today: date,
+    *,
+    since=date(2023, 7, 1),
+    force=False,
+    skip_sparse=False,
+):
     if since.month not in (1, 4, 7, 10) or since.day != 1 or m not in {"cn", "us"}:
         raise ValueError("请指定季度起点及可用市场")
     start = since
@@ -66,6 +75,12 @@ def capture(db: Store, client: Client, m: str, today: date, *, since=date(2023, 
                     data[code] = entry
             if len(data) < 100 and (today - end).days < 90 and not old:
                 break
+            if skip_sparse and not old and len(data) < 100 and (today - end).days > 365:
+                # Preserve gaps explicitly. Do not make a partial quarter available to scoring.
+                yield key, 0
+                done += 1
+                start = end + timedelta(days=1)
+                continue
             if len(data) < 100 or (old and len(data) < 0.7 * len(old["data"])):
                 raise FeedError("历史财务覆盖缺口过大 " + key)
             db.put("dated_reports", m, {"observed": stamp(), "data": data}, key)
@@ -81,11 +96,16 @@ def main():
     parser.add_argument("--market", choices=["cn", "us", "both"], default="both")
     parser.add_argument("--since", type=date.fromisoformat, default=date(2023, 7, 1))
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--skip-sparse", action="store_true", help="跳过超过一年且不足 100 家的空缺季度，输出 0"
+    )
     args = parser.parse_args()
     db, client = Store(args.data), Client()
     for m in ("cn", "us") if args.market == "both" else [args.market]:
         today = datetime.now(MARKETS[m].tz).date()
-        for end, n in capture(db, client, m, today, since=args.since, force=args.force):
+        for end, n in capture(
+            db, client, m, today, since=args.since, force=args.force, skip_sparse=args.skip_sparse
+        ):
             print(stamp(), m, end, n, flush=True)
 
 

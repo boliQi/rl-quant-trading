@@ -27,9 +27,32 @@ _DDL = """
 CREATE TABLE IF NOT EXISTS bars(
     market TEXT, symbol TEXT, last_day INTEGER, source TEXT, fetched TEXT,
     count INTEGER, payload BLOB, PRIMARY KEY (market, symbol));
+CREATE INDEX IF NOT EXISTS bar_catalog ON bars(
+    market,symbol,last_day,source,fetched,count,length(payload));
 CREATE TABLE IF NOT EXISTS records(
     kind TEXT, market TEXT, item TEXT, updated TEXT, payload BLOB,
     PRIMARY KEY(kind, market, item));
+CREATE TABLE IF NOT EXISTS activity_sheet(
+    id INTEGER PRIMARY KEY, market TEXT NOT NULL, day TEXT NOT NULL, fetched TEXT NOT NULL,
+    url TEXT NOT NULL, venues TEXT NOT NULL, total INTEGER NOT NULL, checksum TEXT NOT NULL,
+    UNIQUE(market,day,checksum));
+CREATE TABLE IF NOT EXISTS activity_line(
+    sheet INTEGER NOT NULL, symbol TEXT NOT NULL, numbers BLOB NOT NULL,
+    PRIMARY KEY(sheet, symbol)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS filing_sheet(
+    market TEXT, notice_day TEXT, fetched TEXT NOT NULL,
+    total INTEGER NOT NULL, loaded INTEGER NOT NULL, partial INTEGER NOT NULL,
+    PRIMARY KEY(market,notice_day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS filing_header(
+    market TEXT NOT NULL, symbol TEXT NOT NULL, number TEXT NOT NULL,
+    notice_day TEXT NOT NULL, displayed TEXT NOT NULL, observed TEXT NOT NULL,
+    title TEXT NOT NULL, category TEXT NOT NULL, issuer TEXT NOT NULL, remote_id TEXT NOT NULL,
+    subject TEXT NOT NULL, level TEXT NOT NULL, link TEXT NOT NULL,
+    PRIMARY KEY(market,symbol,number));
+CREATE INDEX IF NOT EXISTS filing_symbol_day ON filing_header(market,symbol,displayed DESC);
+CREATE INDEX IF NOT EXISTS filing_filter ON filing_header(
+    market,displayed DESC,number DESC,symbol,observed,level,subject);
+CREATE INDEX IF NOT EXISTS filing_day ON filing_header(market,notice_day);
 CREATE TABLE IF NOT EXISTS snapshots(
     id INTEGER PRIMARY KEY, market TEXT NOT NULL, day TEXT NOT NULL,
     created TEXT NOT NULL, payload BLOB NOT NULL);
@@ -43,6 +66,11 @@ CREATE TABLE IF NOT EXISTS editions(
 CREATE TABLE IF NOT EXISTS watching(
     market TEXT, symbol TEXT, created TEXT, updated TEXT, note TEXT,
     PRIMARY KEY (market, symbol));
+CREATE TABLE IF NOT EXISTS watch_group(
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS watch_member(
+    folder TEXT NOT NULL, market TEXT NOT NULL, symbol TEXT NOT NULL,
+    PRIMARY KEY(folder, market, symbol)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS saved(
     id INTEGER PRIMARY KEY, market TEXT, day TEXT, horizon INTEGER,
     symbol TEXT, created TEXT, updated TEXT, status TEXT, note TEXT, payload BLOB,
@@ -108,6 +136,18 @@ class Store:
             ).fetchall()
         for kind, item, payload in records:
             yield kind, item, unpack(payload)
+
+    def news_attempts(self, market: str) -> dict[str, str]:
+        """Order the rotation without loading article bodies or treating failures as coverage."""
+        with self.db() as con:
+            return dict(
+                con.execute(
+                    """SELECT item,MAX(updated) FROM records
+                   WHERE market=? AND kind IN ('market_news','stock_news','search_news','news_miss')
+                   GROUP BY item""",
+                    (market,),
+                ).fetchall()
+            )
 
     def updated(self, kind: str, market: str, item: str = "") -> str:
         with self.db() as con:
@@ -194,6 +234,40 @@ class Store:
                 "SELECT payload FROM bars WHERE market=? AND symbol=?", (market, symbol)
             ).fetchone()
         return np.frombuffer(zlib.decompress(row[0]), dtype="<f8").reshape(-1, 7) if row else None
+
+    def archive_series(self, market: str, symbol: str):
+        """Read one symbol without creating an archive or running migrations."""
+        path = self.root / "history" / "workspace.db"
+        if not path.is_file():
+            return None, None
+        con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)
+        try:
+            row = con.execute(
+                "SELECT source,payload FROM bars WHERE market=? AND symbol=?", (market, symbol)
+            ).fetchone()
+        finally:
+            con.close()
+        if not row:
+            return None, None
+        return row[0], np.frombuffer(zlib.decompress(row[1]), dtype="<f8").reshape(-1, 7)
+
+    def archive_items(self, market, symbol, kinds):
+        """Read one stock and the actual date span of each optional data source."""
+        path = self.root / "history" / "workspace.db"
+        if not path.is_file() or not kinds or not symbol:
+            return {}
+        con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)
+        try:
+            names = ",".join("?" for _ in kinds)
+            return {
+                (kind, k): unpack(payload)
+                for kind, k, payload in con.execute(
+                    f"SELECT kind,item,payload FROM records WHERE market=? AND item IN (?, '') AND kind IN ({names})",
+                    (market, symbol, *kinds),
+                )
+            }
+        finally:
+            con.close()
 
     def read_market(self, market: str, symbols: set[str]) -> dict[str, np.ndarray]:
         result = {}
@@ -288,6 +362,14 @@ class Store:
     def watch(self, market: str, symbol: str, enabled: bool, note: str | None = None) -> None:
         with self.db() as con:
             if not enabled:
+                con.execute(
+                    """UPDATE watch_group SET version=? WHERE id IN
+                    (SELECT folder FROM watch_member WHERE market=? AND symbol=?)""",
+                    (uuid4().hex, market, symbol),
+                )
+                con.execute(
+                    "DELETE FROM watch_member WHERE market=? AND symbol=?", (market, symbol)
+                )
                 con.execute("DELETE FROM watching WHERE market=? AND symbol=?", (market, symbol))
             else:
                 when = stamp()

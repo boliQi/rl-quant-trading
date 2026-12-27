@@ -12,6 +12,14 @@ if TYPE_CHECKING:
     from .factors import Factors, Panel
 
 STRESS = 0.002
+OPEN_WINDOWS = {5: (-0.65, 0.25), 63: (-1.35, 0.35)}
+
+
+def in_opening_window(relative, atr, horizon):
+    """Unrounded, split-adjusted research approximation to the plan watch range."""
+    low, high = OPEN_WINDOWS[horizon]
+    spread = np.maximum(atr, 0.003)
+    return (relative >= spread * low) & (relative <= spread * high)
 
 
 def sample_rows(p, f, horizon, start, stop):
@@ -113,9 +121,7 @@ def sensitivity(p: Panel, f: Factors, rows, horizon, scores, limit, k=10, *, aud
             index = market_ret * slots if matched else market_ret
             return _compress(outcomes, index, stress, slots, phases, horizon)
 
-        atr = np.maximum(at(f.raw["atr"], rows), 0.003)
-        low, high = (-0.65, 0.25) if horizon == 5 else (-1.35, 0.35)
-        band = can_enter & (relative >= atr * low) & (relative <= atr * high)
+        band = can_enter & in_opening_window(relative, at(f.raw["atr"], rows), horizon)
         result[name] = {"open": basket(can_enter, False), "range": basket(band, True)}
         if name == audit:
             first = phases == 0

@@ -46,6 +46,10 @@ def _fetch(db, client, m, now, key, period, getter, *, offline, required=False, 
             if not fresh or count(fresh) < fraction * count(old):
                 raise FeedError("覆盖数量明显下降")
             client.check()
+            if key == "reports" and old:
+                from .financial_history import retain_previous
+
+                retain_previous(db, m, old, fresh)
             db.put(key, m, fresh)
             return fresh, "ok"
         except Cancelled:
@@ -103,20 +107,16 @@ def _supply(db, client, market, now, offline):
             offline=offline,
             fraction=0.6,
         )
-        profile = (
-            None
-            if m == "cn"
-            else pool.submit(
-                _fetch,
-                db,
-                client,
-                m,
-                now,
-                "profiles",
-                72,
-                lambda: profiles(client, m),
-                offline=offline,
-            )
+        profile = pool.submit(
+            _fetch,
+            db,
+            client,
+            m,
+            now,
+            "profiles",
+            72,
+            lambda: profiles(client, m),
+            offline=offline,
         )
         catalog, cat_state = _fetch(
             db,
@@ -211,7 +211,7 @@ def _supply(db, client, market, now, offline):
             "fetched": db.updated("reports", m),
         },
     ]
-    if m != "cn":
+    if info or m != "cn":
         feeds.append(
             {
                 "name": "东方财富 · 公司资料",
@@ -223,6 +223,10 @@ def _supply(db, client, market, now, offline):
             }
         )
     rows = join_listings(market, items, prices, info, reports, day)
+    if m == "hk":
+        from .hk_archive import update_display
+
+        update_display(db, rows)
     return rows, feeds
 
 
@@ -260,12 +264,12 @@ def supply(
     previous_count=0,
     renew=(),
 ):
-    """Modes: cached (air-gapped), research (fresh context), news (wider coverage), daily (bounded), expand, rebuild."""
+    """Allow bounded updates, complete chart/news passes, and offline recalculation."""
     m, day = market.code, market.completed(now)
-    if mode not in {"daily", "cached", "research", "news", "expand", "rebuild", "inspect"}:
+    if mode not in {"daily", "cached", "research", "news", "scan", "expand", "rebuild", "inspect"}:
         raise ValueError("未知更新模式")
     rows, feeds = _supply(
-        db, client, market, now, mode in {"cached", "research", "news", "inspect"}
+        db, client, market, now, mode in {"cached", "research", "news", "scan", "inspect"}
     )
     if focus and focus not in rows:
         raise ValueError("缺少该证券")
@@ -274,9 +278,10 @@ def supply(
     requested = request_codes(db, m, focus)
     priority = list(dict.fromkeys(requested + list(renew)))
     desired = choose(market, rows, day, DEFAULT_SIZE[m], priority)
-    # Include every name above the screening cap and price thresholds on full builds.
+    # Liquidity, lot and capitalization rules affect priority and eligibility, not access
+    # to daily charts. Every trading line belongs in the history denominator.
     extras = [s for s, r in rows.items() if _missing(market, r, day) == "尚未载入历史"]
-    desired = list(dict.fromkeys(desired + extras + old))
+    desired = list(dict.fromkeys([*desired, *extras, *old, *rows]))
     fresh = [
         s
         for s in desired
@@ -325,4 +330,17 @@ def supply(
         )
     if len(eligible) < 12:
         raise FeedError("同日历史序列不足 12 只，请稍后重试或扩充样本")
-    return rows, feeds, eligible, {"target": len(fresh), "progress": counters}
+    return (
+        rows,
+        feeds,
+        eligible,
+        {
+            "target": len(fresh),
+            "progress": counters,
+            "missingHistories": len(fresh) - len(eligible),
+            "historyDepth": {
+                str(n): sum(record["count"] >= n for record in eligible.values())
+                for n in (2, 126, 252, 756, 1260)
+            },
+        },
+    )

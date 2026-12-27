@@ -22,14 +22,14 @@ LABEL = "东方财富 · 市场公告索引"
 ANNOUNCEMENT_TYPE = {"cn": "A", "hk": "H", "us": "U"}
 
 
-def parse(item, m, lookup, now):
+def parse(item, m, lookup, now, *, retained_days=LOOKBACK):
     if not re.fullmatch(r"AN\d+", str(item.get("art_code", ""))):
         return
     try:
         when = datetime.fromisoformat(item["display_time"][:19]).replace(tzinfo=SHANGHAI)
     except (TypeError, ValueError, KeyError):
         return
-    if when > now or when < now - timedelta(days=LOOKBACK + 1):
+    if when > now or when < now - timedelta(days=retained_days + 1):
         return
     kind = ANNOUNCEMENT_TYPE[m]
     title = item.get("title_ch") or item.get("title", "")
@@ -46,13 +46,19 @@ def parse(item, m, lookup, now):
             title, url, when, "东方财富 · 公告", "filing", now, code=lookup[key], extra=category
         )
         if event:
+            # The platform may assign an earlier business date to a filing.
+            # Keep both dates and never substitute the business date for availability.
+            event["noticeDay"] = str(item.get("notice_date") or "")[:10]
+            event["filingId"] = item["art_code"]
+            event["issuerName"] = str(company.get("short_name") or "")[:100]
+            event["securityId"] = str(company.get("inner_code") or "")[:40]
             yield event
 
 
-def get_day(client: Client, m, lookup, now, day):
+def get_day(client: Client, m, lookup, now, day, *, retained_days=LOOKBACK, page_limit=DAY_LIMIT):
     seen = set()
     items = []
-    for i in range(1, DAY_LIMIT + 1):
+    for i in range(1, page_limit + 1):
         params = {
             "ann_type": ANNOUNCEMENT_TYPE[m],
             "sr": -1,
@@ -62,16 +68,22 @@ def get_day(client: Client, m, lookup, now, day):
             "begin_time": str(day),
             "end_time": str(day),
         }
-        response = client.json(ANNOUNCE, params=params, gap=1.05, timeout=12)["data"]
+        response = client.json(
+            ANNOUNCE, params=params, gap=1.25 if retained_days > LOOKBACK else 1.05, timeout=15
+        )["data"]
         total = int(response["total_hits"])
         batch = response.get("list") or []
-        if int(response["page_index"]) != i or (not batch and total > (i - 1) * PAGE_SIZE):
+        if (
+            total < 0
+            or int(response["page_index"]) != i
+            or (not batch and total > (i - 1) * PAGE_SIZE)
+        ):
             raise FeedError("市场公告索引缺页")
         for item in batch:
             if (item.get("notice_date") or "")[:10] != str(day):
                 raise FeedError("市场公告未按指定日期返回")
             if item["art_code"] not in seen:
-                items.extend(parse(item, m, lookup, now))
+                items.extend(parse(item, m, lookup, now, retained_days=retained_days))
                 seen.add(item["art_code"])
         if i >= math.ceil(total / PAGE_SIZE):
             return {
@@ -79,7 +91,7 @@ def get_day(client: Client, m, lookup, now, day):
                 "data": items,
                 "raw": len(seen),
                 "total": total,
-                "truncated": len(seen) < 0.98 * total,
+                "truncated": len(seen) < total,
             }
     return {"fetched": stamp(), "data": items, "raw": len(seen), "total": total, "truncated": True}
 
@@ -123,6 +135,9 @@ def collect(db: Store, client: Client, m, rows, now, *, offline=False, refresh=F
             if now - timedelta(days=LOOKBACK) <= visible <= now and item["symbol"] in rows:
                 events[item["symbol"]].append(item)
     client.report(m, "bulletins", LOOKBACK, LOOKBACK)
+    from .notice_history import sync_index
+
+    sync_index(db, m, since=str(today - timedelta(days=LOOKBACK - 1)), check=client.check)
     state = (
         "failed"
         if not fetched

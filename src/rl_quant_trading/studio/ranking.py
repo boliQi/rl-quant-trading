@@ -13,6 +13,7 @@ import numpy as np
 from .events import tags
 from .markets import HORIZONS, Market, iso
 from .prices import PRICE_EPS
+from .universe import non_equity
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -115,6 +116,8 @@ def _missing(market: Market, row: dict, day: date, has_prices=False):
         return "缺少当日收盘报价"
     if q.get("amount", 0) <= 0 or q.get("shares", 0) <= 0:
         return "无有效成交"
+    if reason := non_equity(market.code, row):
+        return reason
     if market.code == "cn" and re.search(r"^(?:S?\*?ST|退)", row["name"], re.I):
         return "风险警示或退市标签"
     if market.code == "hk" and not row.get("lotConfirmed"):

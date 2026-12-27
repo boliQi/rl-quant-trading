@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+from calendar import monthrange
 from datetime import datetime, timedelta
+from functools import partial
 from xml.etree import ElementTree
 
 from .fundamentals import CN_DC, number
@@ -28,6 +30,31 @@ UST = (
     "TextView?type=daily_treasury_yield_curve"
 )
 VIX = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
+HK_MONETARY = (
+    "market-data-and-statistics/monthly-statistical-bulletin/financial/monetary-statistics"
+)
+HK_MONTHLY = "https://apidocs.hkma.gov.hk/documentation/" + HK_MONETARY + "/"
+EM_ECONOMY = "https://data.eastmoney.com/cjsj/"
+MAINLAND = (
+    (
+        "货币供应",
+        "hbgyl",
+        "CURRENCY_SUPPLY",
+        [("BASIC_CURRENCY_SAME", "国内 M2 同比", "%"), ("CURRENCY_SAME", "国内 M1 同比", "%")],
+    ),
+    ("新增信贷", "xzxd", "RMB_LOAN", [("RMB_LOAN", "人民币新增信贷", "亿元")]),
+    ("社会消费", "xfp", "TOTAL_RETAIL", [("RETAIL_TOTAL_SAME", "社零总额同比", "%")]),
+    ("工业生产", "gyzjz", "INDUS_GROW", [("BASE_SAME", "规上工业增加值同比", "%")]),
+    (
+        "海关进出口",
+        "hgjck",
+        "CUSTOMS",
+        [
+            ("EXIT_BASE_SAME", "出口金额同比（美元）", "%"),
+            ("IMPORT_BASE_SAME", "进口金额同比（美元）", "%"),
+        ],
+    ),
+)
 
 
 def _readings(rows, time_field, keys, source, link, now, *, monthly=False):
@@ -61,6 +88,10 @@ def _readings(rows, time_field, keys, source, link, now, *, monthly=False):
                 "monthly": monthly,
                 "source": source,
                 "url": link,
+                "history": [
+                    [str(d), round(observations[d], 5)]
+                    for d in reversed(days[: 24 if monthly else 63])
+                ],
                 "observed": stamp(),
             }
         )
@@ -75,13 +106,78 @@ def _em(client, name, field):
         params={
             "reportName": name,
             "columns": "ALL",
-            "pageSize": 8,
+            "pageSize": 24,
             "pageNumber": 1,
             "sortColumns": field,
             "sortTypes": "-1",
         },
     )
     return raw["result"]["data"]
+
+
+def domestic(client, now, *, entry):
+    label, slug, key, fields = entry
+    data = _em(client, "RPT_ECONOMY_" + key, "REPORT_DATE")
+    values = _readings(
+        data,
+        "REPORT_DATE",
+        fields,
+        "东方财富 · " + label,
+        EM_ECONOMY + slug + ".html",
+        now,
+        monthly=True,
+    )
+    for value in values:
+        # e.g. industrial production and PPI both use the raw field BASE_SAME.
+        value["key"] = key + "_" + value["key"]
+    return values
+
+
+def hk_monthly(client, now):
+    data = client.json(
+        "https://api.hkma.gov.hk/public/" + HK_MONETARY, params={"pagesize": 42}, gap=1.2
+    )
+    # The bulletin includes YYYY-00 annual summaries alongside monthly observations.
+    records = {}
+    for record in data["result"]["records"]:
+        period = record.get("end_of_month") or ""
+        try:
+            datetime.strptime(period, "%Y-%m")
+        except (ValueError, TypeError):
+            continue
+        records[period] = record
+    rows = []
+    for period, x in records.items():
+        y, m = map(int, period.split("-"))
+        previous = records.get(f"{y - 1}-{m:02d}", {})
+        row = {
+            "month": period + f"-{monthrange(y, m)[1]:02d}",
+            "yield_govbond_10y": x.get("yield_govbond_10y"),
+            "best_lending_rate": x.get("best_lending_rate"),
+        }
+        for field in ["m2_total", "m2_hkd"]:
+            before = number(previous.get(field))
+            current = number(x.get(field))
+            if before and before > 0 and current is not None and current > 0:
+                row[field + "_yoy"] = 100 * (current / before - 1)
+        if number(x.get("aggr_balance")) is not None:
+            row["hk_balance"] = float(x["aggr_balance"]) / 100
+        rows.append(row)
+    return _readings(
+        rows,
+        "month",
+        [
+            ("m2_total_yoy", "香港 M2 同比", "%"),
+            ("m2_hkd_yoy", "港元 M2 同比", "%"),
+            ("hk_balance", "银行体系总结余", "亿港元"),
+            ("yield_govbond_10y", "港元 10 年债息", "%"),
+            ("best_lending_rate", "最优惠贷款利率", "%"),
+        ],
+        "香港金管局 · 月报",
+        HK_MONTHLY,
+        now,
+        monthly=True,
+    )
 
 
 def lpr(client, now):
@@ -131,7 +227,7 @@ def shibor(client, now):
 
 
 def hkma(client, now):
-    raw = client.json(HKMA, params={"pagesize": 12})
+    raw = client.json(HKMA, params={"pagesize": 63}, gap=1.2)
     fields = [
         ("hibor_fixing_1m", "1 个月 HIBOR", "%"),
         ("hibor_overnight", "隔夜 HIBOR", "%"),
@@ -140,29 +236,46 @@ def hkma(client, now):
     return _readings(raw["result"]["records"], "end_of_date", fields, "香港金管局", HKMA_DOCS, now)
 
 
-def treasury(client, now):
+def treasury(client, now, *, real=False):
     items = []
     for year in [now.year, now.year - 1]:
         xml = client.get(
             YIELDS,
-            params={"data": "daily_treasury_yield_curve", "field_tdr_date_value": year},
+            params={
+                "data": "daily_treasury_real_yield_curve" if real else "daily_treasury_yield_curve",
+                "field_tdr_date_value": year,
+            },
             max_bytes=2_000_000,
         )
-        if b"<!ENTITY" in xml.upper():
+        if b"<!ENTITY" in xml.upper() or b"<!DOCTYPE" in xml.upper():
             raise FeedError("不支持的 XML 格式")
         doc = ElementTree.fromstring(xml)
         for row in doc.findall(".//{*}properties"):
             values = {el.tag.split("}")[-1]: el.text for el in row}
-            if number(values.get("BC_2YEAR")) and number(values.get("BC_10YEAR")):
+            if (
+                number(values.get("BC_2YEAR")) is not None
+                and number(values.get("BC_10YEAR")) is not None
+            ):
                 values["spread"] = (float(values["BC_10YEAR"]) - float(values["BC_2YEAR"])) * 100
             items.append(values)
-        if len(items) > 3:
+        if len(items) >= 63:
             break
+    if real:
+        return _readings(
+            items,
+            "NEW_DATE",
+            [("TC_5YEAR", "美国 5 年实际利率", "%"), ("TC_10YEAR", "美国 10 年实际利率", "%")],
+            "美国财政部 · TIPS",
+            UST.replace("treasury_yield", "treasury_real_yield"),
+            now,
+        )
     return _readings(
         items,
         "NEW_DATE",
         [
             ("BC_10YEAR", "美国 10 年期国债", "%"),
+            ("BC_3MONTH", "美国 3 个月国债", "%"),
+            ("BC_30YEAR", "美国 30 年期国债", "%"),
             ("BC_2YEAR", "美国 2 年期国债", "%"),
             ("spread", "10 年与 2 年利差", "bp"),
         ],
@@ -174,7 +287,7 @@ def treasury(client, now):
 
 def vix(client, now):
     raw = client.get(VIX)
-    entries = list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))[-12:]
+    entries = list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))[-63:]
     for row in entries:
         row["day"] = datetime.strptime(row["DATE"], "%m/%d/%Y").date().isoformat()
     return _readings(entries, "day", [("CLOSE", "VIX 波动率指数", "")], "Cboe", VIX, now)
@@ -221,24 +334,36 @@ def bls(client, now, series):
         if number(point["value"]) is not None:
             by_month[int(point["year"]), int(key[1:])] = float(point["value"])
     rows = []
-    cpi = series == "CUUR0000SA0"
+    label, unit, slug = {
+        "CUUR0000SA0": ("美国 CPI 同比", "%", "cpi/"),
+        "LNS14000000": ("美国失业率", "%", "cps/"),
+        "CES0000000001": ("非农就业月增", "万人", "ces/"),
+        "CES0500000003": ("美国私营时薪同比", "%", "ces/"),
+        "LNS11300000": ("美国劳动参与率", "%", "cps/"),
+    }[series]
     for (year, month), value in by_month.items():
-        prior = by_month.get((year - 1, month))
-        if cpi and not prior:
-            continue
+        if series in ("CUUR0000SA0", "CES0500000003"):
+            prior = by_month.get((year - 1, month))
+            if not prior:
+                continue
+            value = 100 * (value / prior - 1)
+        elif series == "CES0000000001":
+            prior = by_month.get((year, month - 1) if month > 1 else (year - 1, 12))
+            if prior is None:
+                continue
+            value = (value - prior) / 10
         rows.append(
             {
                 "date": f"{year:04d}-{month:02d}-01",
-                series: 100 * (value / prior - 1) if cpi else value,
+                series: value,
             }
         )
-    label = "美国 CPI 同比" if cpi else "美国失业率"
     return _readings(
         rows,
         "date",
-        [(series, label, "%")],
+        [(series, label, unit)],
         "美国劳工统计局",
-        BLS_OVERVIEW + ("cpi/" if cpi else "cps/"),
+        BLS_OVERVIEW + slug,
         now,
         monthly=True,
     )
@@ -295,6 +420,7 @@ def indicators(market):
             ],
             "hk": [
                 ("香港金管局 · 拆息", HKMA_DOCS, hkma),
+                ("香港金管局 · 货币统计", HK_MONTHLY, hk_monthly),
                 ("美国财政部", UST, treasury),
                 ("采购经理指数", PMI, pmi),
                 ("中国 CPI / PPI", PMI, china_prices),
@@ -302,6 +428,21 @@ def indicators(market):
             "us": [
                 ("美国财政部", UST, treasury),
                 ("Cboe · VIX", VIX, vix),
+                (
+                    "美国劳工统计局 · 非农",
+                    BLS_OVERVIEW + "ces/",
+                    lambda c, t: bls(c, t, "CES0000000001"),
+                ),
+                (
+                    "美国劳工统计局 · 工资",
+                    BLS_OVERVIEW + "ces/",
+                    lambda c, t: bls(c, t, "CES0500000003"),
+                ),
+                (
+                    "美国劳工统计局 · 参与率",
+                    BLS_OVERVIEW + "cps/",
+                    lambda c, t: bls(c, t, "LNS11300000"),
+                ),
                 (
                     "美国劳工统计局 · CPI",
                     BLS_OVERVIEW + "cpi/",
@@ -314,9 +455,26 @@ def indicators(market):
                 ),
             ],
         }[market]
+        + (
+            [
+                (
+                    "中国 · " + entry[0],
+                    EM_ECONOMY + entry[1] + ".html",
+                    partial(domestic, entry=entry),
+                )
+                for entry in MAINLAND
+            ]
+            if market in {"cn", "hk"}
+            else []
+        )
         + [("欧洲央行 · 参考汇率", ECB_PAGE, lambda c, t: exchange(c, t, market))]
         + (
             [
+                (
+                    "美国财政部 · 实际利率",
+                    UST.replace("treasury_yield", "treasury_real_yield"),
+                    partial(treasury, real=True),
+                ),
                 (
                     "纽约联储 · SOFR",
                     NYFED + "secured/sofr/last/10.json",

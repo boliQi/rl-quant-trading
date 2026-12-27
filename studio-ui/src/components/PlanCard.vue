@@ -3,7 +3,7 @@ import { ref, shallowRef, watch, computed } from 'vue'
 import { Bookmark, ArrowUpRight, ArrowRight, LoaderCircle, CircleAlert } from '@lucide/vue'
 import { api } from '../api'
 import type { Plan, Detail } from '../types'
-import { market, horizon, openStock, save, savedPlan, active } from '../state'
+import { market, horizon, openStock, save, savedPlan, active, viewQuote } from '../state'
 import { pct, price, shortDate, tone, num } from '../format'
 import PriceLine from './PriceLine.vue'
 import WatchButton from './WatchButton.vue'
@@ -61,6 +61,7 @@ watch(
         <span :class="tone(plan.change)">{{ pct(plan.change, 2, true) }}</span>
       </div>
       <div class="chart-time rows">
+        <button class="open-k" title="打开行情中心" @click="viewQuote(plan.market, plan.symbol)">K 线</button>
         <button
           v-for="n in [20, 60, 120]"
           :key="n"

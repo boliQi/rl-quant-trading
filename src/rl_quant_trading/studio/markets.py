@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 UTC = timezone.utc
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HORIZONS = (5, 63)
-VERSION = "1.0"
+VERSION = "1.1"
 CALENDAR_YEARS = {2026, 2027}
 
 
@@ -65,6 +65,9 @@ class Market:
     def session(self, day: date) -> bool:
         return day.weekday() < 5 and day not in _HOLIDAYS[self.code]
 
+    def shortened(self, day: date) -> bool:
+        return day in _EARLY[self.code]
+
     def shift(self, day: date, sessions: int) -> date:
         step = 1 if sessions > 0 else -1
         while sessions:
@@ -75,7 +78,7 @@ class Market:
 
     def close(self, day: date) -> datetime:
         hour = self.close_hour
-        if day in _EARLY[self.code]:
+        if self.shortened(day):
             hour = 12 if self.code == "hk" else 13
         return datetime.combine(day, time(hour, 10 if self.code == "hk" else 0), self.tz)
 

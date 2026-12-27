@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from functools import lru_cache
 from itertools import zip_longest
 import logging
 import os
 import re
+import unicodedata
 
 from . import agenda, events, industry, macro, publications
 from .markets import Market, stamp
@@ -115,14 +117,53 @@ def recent(when: str, now: datetime, *, hours: float) -> bool:
     return timedelta(0) <= now - datetime.fromisoformat(when) < timedelta(hours=hours)
 
 
+@lru_cache(maxsize=1)
+def _traditional_converter():
+    from opencc import OpenCC
+
+    return OpenCC("t2s")
+
+
+@lru_cache(maxsize=12000)
+def _issuer_text(value, hk):
+    raw = unicodedata.normalize("NFKC", value)
+    if hk:
+        raw = _traditional_converter().convert(raw)
+    return re.sub(r"\s+", "", raw)
+
+
+def _issuer_name(title, market, name):
+    """Compare normalized names while preserving the original, linked headline."""
+    hk = market == "hk"
+    name = _issuer_text(name, hk)
+    label = (
+        re.sub(r"-(?:SW|W|S|B|T|R|P)$", "", name) if hk else re.sub(r"^(?:\*?ST|[NC])", "", name)
+    )
+    if len(label) < 2 or not re.search(r"[\u4e00-\u9fff]", label):
+        return False
+    text = _issuer_text(title, hk)
+    if label not in text:
+        return False
+    if label.endswith(("证券", "资本")) and re.search(
+        re.escape(label)
+        + r"[：:]?(?:首予|重申|研报|给予|予|首度覆盖|维持.{1,35}评级|上调.{1,30}目标价)",
+        text,
+    ):
+        return False
+    if label.endswith(("港", "机场")) and re.search(
+        r"(?:部队|舰艇|航母|海军|军舰|航班|抵达|返航|舰返回|舰驶入)", text
+    ):
+        return False
+    return True
+
+
 def mentions(title: str, market: str, row: dict) -> bool:
     """Avoid matching a short ticker embedded in a word or a similarly named company."""
     if NOISE.search(title):
         return False
     symbol = row["symbol"].split(".")[0]
     if market == "cn":
-        name = re.sub(r"^(?:\*?ST|[NC])", "", row["name"])
-        return (len(name) > 1 and name in title) or bool(
+        return _issuer_name(title, market, row["name"]) or bool(
             re.search(r"(?<!\d)" + re.escape(symbol) + r"(?!\d)", title)
         )
     english = row.get("english") or ""
@@ -138,12 +179,208 @@ def mentions(title: str, market: str, row: dict) -> bool:
             )
         return bool(re.search(r"(?<![a-zA-Z0-9])" + code + r"(?![a-zA-Z0-9])", title))
     # Chinese headlines may use simplified or traditional characters, or a reduced code.
-    compact = re.sub(r"-(?:SW|W|S|B|T|R|P)$", "", row["name"])
-    if (len(compact) >= 2 and compact in title) or re.search(
-        r"(?<!\d)0*" + str(int(symbol)) + r"(?:\.HK|[)\]）])", title, re.I
+    ticker = str(int(symbol))
+    if re.search(
+        rf"(?<![\w.])0*{ticker}\.HK(?![A-Za-z0-9])|[（(\[]\s*(?=\d{{4,5}}[)\]）])0*{ticker}[)\]）]",
+        title,
+        re.I,
     ):
         return True
+    if _issuer_name(title, market, row["name"]):
+        return True
     return _mentions_name(title, english)
+
+
+NEWS_KINDS = ("market_news", "stock_news", "search_news")
+HISTORY_DAYS = 90
+
+
+def retain_news(db, market, code, kind, old, now):
+    """Keep headline links displaced by a successful refresh outside scoring."""
+    if kind not in NEWS_KINDS or not old:
+        return
+    key = kind + "_archive"
+    past = db.get(key, market, code, default=[])
+    kept = [
+        r
+        for r in [*old, *past]
+        if r.get("symbol") == code
+        and r.get("kind") == "news"
+        and now - timedelta(days=HISTORY_DAYS) <= datetime.fromisoformat(r["published"]) <= now
+    ]
+    db.put(key, market, events.dedup(kept, limit=90), code)
+
+
+def _equity_alias(name, market):
+    value = _issuer_text(name, market == "hk")
+    return events.company_term(value, market)
+
+
+def _brand(english):
+    tokens = re.findall(r"[a-z0-9]+", (english or "").casefold())
+    if tokens and tokens[0] == "the":
+        tokens = tokens[1:]
+    stop = {
+        "co",
+        "company",
+        "corp",
+        "corporation",
+        "inc",
+        "llc",
+        "ltd",
+        "limited",
+        "plc",
+        "class",
+        "series",
+        "common",
+        "ordinary",
+        "shares",
+        "depositary",
+    }
+    for i, part in enumerate(tokens[1:], 1):
+        if part in stop:
+            tokens = tokens[:i]
+            break
+    # A legal suffix is often omitted in headlines (e.g. Coca-Cola Company).
+    while len(tokens) > 1 and tokens[-1] in {"company", "holding", "holdings", "group"}:
+        tokens.pop()
+    return tuple(tokens[:5])
+
+
+@lru_cache(maxsize=16000)
+def _phrase(words):
+    parts = [
+        re.escape(word) + ("s?" if word in {"communication", "investment", "resource"} else "")
+        for word in words
+    ]
+    return re.compile(r"(?<![a-z0-9])" + r"[\W_]+".join(parts) + r"(?![a-z0-9])", re.I)
+
+
+@lru_cache(maxsize=8000)
+def _tag(symbol):
+    # Share classes can be written with or without a dot.
+    code = re.escape(symbol)
+    if len(symbol) >= 4 and symbol.isalpha() and symbol[-1] in "ABC":
+        code = code[:-1] + r"\.?" + code[-1]
+    return re.compile(
+        r"(?:(?i:NYSE|NASDAQ|AMEX)\s*:\s*|\$\s*|\(\s*)" + code + r"(?![A-Za-z0-9]|\.[A-Za-z0-9])"
+    )
+
+
+class IssuerNames:
+    """Resolve name collisions against the local directory, without modifying downloaded headlines."""
+
+    def __init__(self, market, rows, other=None):
+        self.market = market
+        self.longer = defaultdict(set)
+        self.class_codes = defaultdict(set)
+        self.brands = {}
+        self.distinct = defaultdict(set)
+        if market in ("cn", "hk"):
+            labels = {_equity_alias(r.get("name", ""), market) for r in rows.values()}
+            alternate = "hk" if market == "cn" else "cn"
+            labels.update(
+                _equity_alias(r.get("name", ""), alternate) for r in (other or {}).values()
+            )
+            for name in labels:
+                for i in range(len(name) - 1):
+                    for j in range(i + 2, len(name) + 1):
+                        if name[i:j] != name and name[i:j] in labels:
+                            self.longer[name[i:j]].add(name)
+        if market == "us":
+            for code, row in rows.items():
+                issuer = row.get("issuerKey")
+                if issuer:
+                    self.class_codes[issuer].add(code)
+                words = _brand(row.get("english"))
+                if words:
+                    self.brands[code] = words
+                    self.distinct[words[0]].add(words)
+
+    @classmethod
+    def local(cls, db, market, rows):
+        other = "hk" if market == "cn" else "cn"
+        quotes = db.get("quotes", other, default={}) if market in ("cn", "hk") else {}
+        return cls(market, rows, quotes)
+
+    def accepts(self, title, row):
+        m = self.market
+        if not mentions(title, m, row):
+            return False
+        code = row["symbol"]
+        if m != "us":
+            label = _equity_alias(row["name"], m)
+            longer = self.longer.get(label)
+            text = _issuer_text(title, m == "hk")
+            if not longer or label not in text:
+                return True
+            for full in sorted(longer, key=len, reverse=True):
+                text = text.replace(full, " ")
+            if label in text:
+                return True
+            if m == "cn":
+                return bool(re.search(r"(?<!\d)" + re.escape(code[:6]) + r"(?!\d)", text))
+            ticker = str(int(code.split(".")[0]))
+            return bool(re.search(rf"(?<!\d)0*{ticker}(?:\.HK|\))", text, re.I))
+
+        if _tag(code).search(title):
+            return True
+        siblings = self.class_codes.get(row.get("issuerKey"), ())
+        if any(_tag(other).search(title) for other in siblings if other != code):
+            return False
+        words = self.brands.get(code)
+        if not words or len(self.distinct[words[0]]) <= 1:
+            return True
+        # A bare ticker equal to the first word (e.g. PTC) may name another issuer.
+        if code.casefold() != words[0] and re.search(
+            r"(?<![\w.])" + re.escape(code) + r"(?![\w.])", title
+        ):
+            return True
+        group = self.distinct[words[0]]
+        for size in range(1, len(words) + 1):
+            if not any(other != words and other[:size] == words[:size] for other in group):
+                return bool(_phrase(words[:size]).search(title))
+        # A short legal name may be embedded in a more specific competing brand.
+        for other in group:
+            if len(other) > len(words) and other[: len(words)] == words:
+                title = _phrase(other[: len(words) + 1]).sub(" ", title)
+        return bool(_phrase(words).search(title))
+
+
+def older_news(db, market, row, current, now, *, names=None):
+    """Read older public links on demand without marking the ticker as checked."""
+    from .store import unpack
+
+    code = row["symbol"]
+    with db.db() as con:
+        saved = con.execute(
+            """SELECT kind,payload FROM records WHERE market=? AND item=?
+            AND kind IN ('market_news','stock_news','search_news',
+            'market_news_archive','stock_news_archive','search_news_archive')""",
+            (market, code),
+        ).fetchall()
+    if not saved:
+        return []
+    stories = []
+    for kind, payload in saved:
+        data = unpack(payload)
+        if kind in NEWS_KINDS:
+            data = data.get("data", [])
+        stories.extend(
+            r
+            for r in data
+            if r.get("symbol") == code
+            and r.get("kind") == "news"
+            and now - timedelta(days=HISTORY_DAYS) <= datetime.fromisoformat(r["published"]) <= now
+            and (names.accepts(r["title"], row) if names else mentions(r["title"], market, row))
+        )
+    existing = {r["url"] for r in current}
+    titles = {r["title"] for r in current}
+    return [
+        r
+        for r in events.dedup(stories, limit=90)
+        if r["url"] not in existing and r["title"] not in titles
+    ]
 
 
 def cached(
@@ -173,6 +410,7 @@ def cached(
             if not new and not empty_ok:
                 raise FeedError("未返回可用数据")
             client.check()
+            retain_news(db, market, name, kind, value, now)
             value, when, state = new, stamp(), "ok"
             db.put(kind, market, {"data": value, "fetched": when}, name)
         except Cancelled:
@@ -379,8 +617,19 @@ def _disclosures(db, client, market, rows, codes, now, offline, recheck):
         for code in group:
             data = [r for r in batch if r["symbol"] == code]
             if not data and len(batch) >= 90:
-                # A full page may be dominated by a single issuer.
-                continue
+                # A full page may be dominated by a single issuer. Distinguish
+                # this from a successful search with no notices for this stock.
+                client.check()
+                try:
+                    single = events.announcements(client, market, [code], now)
+                except Cancelled:
+                    raise
+                except Exception as exc:
+                    logger.info("单股公告复核 %s: %s", m, type(exc).__name__)
+                    continue
+                data = [r for r in single if r["symbol"] == code]
+                if single and not data:
+                    continue
             result[code] = data
             when = stamp()
             mirror[code] = {"state": "ok", "fetched": when}
@@ -412,6 +661,7 @@ def _disclosures(db, client, market, rows, codes, now, offline, recheck):
 
 
 NEWS_BATCH = 72
+NEWS_OUTSIDE = 24
 
 
 def news_batch(rows, order, excluded, *, limit=NEWS_BATCH):
@@ -445,17 +695,45 @@ def news_batch(rows, order, excluded, *, limit=NEWS_BATCH):
     return selected
 
 
-def _recent_articles(db, m, now, eligible):
+def _recent_articles(db, m, now, eligible, *, hours=48):
     """Reuse recently checked tickers, including completed lookups with no matching titles."""
     if not eligible:
         return {}
     articles = defaultdict(dict)
-    for kind, code, record in db.recent_news(m, now - timedelta(hours=48)):
-        if code not in eligible or not recent(record.get("fetched"), now, hours=48):
+    for kind, code, record in db.recent_news(m, now - timedelta(hours=hours)):
+        if code not in eligible or not recent(record.get("fetched"), now, hours=hours):
             continue
         if isinstance(record.get("data"), list):
             articles[code][kind] = record
     return articles
+
+
+def expanded_queue(rows, order, active, excluded, *, full=False, attempts=None):
+    """Oldest date first within each pool. Break ties by sector and both horizon ranks."""
+    attempts = attempts or {}
+    eligible = set(active).intersection(rows) - excluded
+    if order:
+        eligible.update((set(order[5]) | set(order[63])).intersection(rows) - excluded)
+
+    def age(s):
+        return attempts.get(s, "")[:10]
+
+    def liquid(s):
+        return (-(rows[s].get("quote", {}).get("amount") or 0), s)
+
+    ranked = news_batch(rows, order, excluded, limit=len(rows))
+    # Give alternate listings a turn even when the same issuer is in both rankings.
+    ranked_set = set(ranked)
+    rated = (set(order[5]) | set(order[63])) if order else set()
+    ranked.extend(sorted((eligible & rated) - ranked_set, key=liquid))
+    outside = sorted(eligible - rated, key=liquid)
+    ranked.sort(key=age)
+    outside.sort(key=age)
+    if full:
+        return ranked + outside
+    # Leave the original 72 research slots intact. Unused ones can cover other active shares.
+    selected = ranked[:NEWS_BATCH]
+    return selected + outside[: NEWS_BATCH + NEWS_OUTSIDE - len(selected)]
 
 
 def company_context(
@@ -472,15 +750,29 @@ def company_context(
     focus="",
     order=None,
     broaden=False,
+    active=(),
+    full=False,
+    daily_scan=False,
 ):
     """Check requested symbols, then reuse optional public news for the broader rated universe."""
     m = market.code
+    names = IssuerNames.local(db, m, rows)
     codes = list(dict.fromkeys(c for c in codes if c in rows))
     recheck = set(codes) if refresh else {focus} if focus else set()
     primary = set(codes)
-    eligible = set(order[5]) - primary if order else set()
-    saved = _recent_articles(db, m, now, eligible)
-    extra = news_batch(rows, order, primary | set(saved)) if broaden and not offline else []
+    eligible = (set(active) | ((set(order[5]) | set(order[63])) if order else set())) - primary
+    # Keep recently checked inactive listings visible even on the next focused refresh.
+    # Reading this cache never adds a ticker to the outbound request queue.
+    saved = _recent_articles(
+        db, m, now, set(rows) - primary, hours=20 if daily_scan and full else 48
+    )
+    extra = (
+        expanded_queue(
+            rows, order, eligible, primary | set(saved), full=full, attempts=db.news_attempts(m)
+        )
+        if broaden and not offline
+        else []
+    )
     total = len(codes) + len(extra)
     client.report(m, "evidence", 0, total + 1)
     feeds = defaultdict(list)
@@ -521,7 +813,8 @@ def company_context(
                     ttl=0.25 if code in recheck else 4,
                     empty_ok=True,
                     max_age=48,
-                    offline=offline or (broaden and code in primary),
+                    offline=offline
+                    or (broaden and code in primary and (not full or feed is events.search_news)),
                 )
             attempts[feed.__name__] = meta
             if values is not None:
@@ -532,7 +825,7 @@ def company_context(
                     if r.get("symbol") == code
                     and r.get("kind") == "news"
                     and now - timedelta(days=35) <= datetime.fromisoformat(r["published"]) <= now
-                    and mentions(r["title"], m, row)
+                    and names.accepts(r["title"], row)
                 )
             if len(stories) >= 4:
                 break
@@ -545,6 +838,9 @@ def company_context(
         feeds[code] = articles
         if ok:
             checked.add(code)
+        elif broaden and not offline and code not in primary:
+            # A blocked or permanently empty provider must not monopolise each future batch.
+            db.put("news_miss", m, {}, code)
 
     for code, prior in saved.items():
         client.check()
@@ -555,11 +851,16 @@ def company_context(
         disclosures = pool.submit(
             _disclosures, db, client, market, rows, codes, now, offline or broaden, recheck
         )
-        futures = [pool.submit(news, code) for code in codes + extra]
-        for i, f in enumerate(as_completed(futures), 1):
+        queue = codes + extra
+        for offset in range(0, len(queue), NEWS_BATCH):
             client.check()
-            record(f.result())
-            client.report(m, "evidence", i, total + 1)
+            if full and offset and client.stop.wait(3):
+                client.check()
+            futures = [pool.submit(news, code) for code in queue[offset : offset + NEWS_BATCH]]
+            for i, f in enumerate(as_completed(futures), 1):
+                client.check()
+                record(f.result())
+                client.report(m, "evidence", offset + i, total + 1)
         filings, mirror, direct = disclosures.result()
     combined = {}
     for code in codes:

@@ -8,6 +8,7 @@ export const currencies = { cn: 'CNY', hk: 'HKD', us: 'USD' }
 export const zones = { cn: 'Asia/Shanghai', hk: 'Asia/Hong_Kong', us: 'America/New_York' }
 export const pages: Record<Page, string> = {
   home: '研究概览',
+  terminal: '行情中心',
   book: '三地计划',
   screener: '股票筛选',
   watch: '我的自选',
@@ -37,6 +38,7 @@ export const names = {
 export const newsNames = { policy: '机构发布', news: '新闻', filing: '公告', wire: '关联快讯' }
 export const horizonName = (h: Horizon | number) => (Number(h) === 5 ? '短期' : '长期')
 export function num(x: Num | undefined, places = 2, sign = false): string {
+  if (x != null && Math.abs(x) < 0.5 * 10 ** -places) x = 0
   return x == null || !Number.isFinite(x)
     ? '—'
     : (sign && x > 0 ? '+' : '') +

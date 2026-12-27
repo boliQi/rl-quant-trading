@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from '@lucide/vue'
 import { api } from '../api'
-import { active, horizon, market, job } from '../state'
+import { active, horizon, market, job, validationScope as scope } from '../state'
 import { resource, csv } from '../data'
 import { pct, num, names } from '../format'
 import { colors, themeChart, axis } from '../charts'
@@ -20,6 +20,9 @@ import TimingPanel from '../components/TimingPanel.vue'
 import ConditionalPanel from '../components/ConditionalPanel.vue'
 import ArchivePanel from '../components/ArchivePanel.vue'
 import PeriodToggle from '../components/PeriodToggle.vue'
+const LongHistory = defineAsyncComponent(() => import('../components/LongHistory.vue'))
+const JointHistory = defineAsyncComponent(() => import('../components/JointHistory.vue'))
+const OrderStudy = defineAsyncComponent(() => import('../components/OrderStudy.vue'))
 const Chart = defineAsyncComponent(() => import('../components/ChartFrame.vue'))
 const { value: studies, loading, error, retry } = resource(api.studies)
 watch(job, (next, prev) => {
@@ -141,257 +144,291 @@ function exportResults() {
 }
 </script>
 <template>
-  <section class="card card-pad study-heading">
-    <div class="between wrap">
-      <h2 class="title-icon">
-        <History />
-        量价信号验证
-      </h2>
-      <PeriodToggle />
-    </div>
-    <p>
-      这项研究以历史量价排序为主。当前计划还会使用最新财报、公告、风险额度和开盘区间，实际触发情况请在「计划复盘」中查看。
-    </p>
-    <div class="hint caution">
-      <TriangleAlert />
-      <span>
-        历史面板由当前股票名录和流动性筛出，存在幸存者与样本选择偏差。
-        <template v-if="diag.notes.length">{{ diag.notes.join('，') }}。</template>
-        开发中已查看过测试段，属于回顾性比较。
-      </span>
-    </div>
-  </section>
-  <div v-if="loading" class="empty card">
-    <LoaderCircle class="spin" />
-    正在读取验证结果
-  </div>
-  <div v-else-if="error" class="empty card">
-    {{ error }}
-    <button class="btn" @click="retry">重试</button>
-  </div>
-  <template v-else-if="s && test && outcomes">
-    <section class="card card-pad">
-      <header class="between wrap">
-        <div>
-          <h3 class="rows">
-            {{ names[key] }}
-            <span class="pill blue">检验段 · 首组</span>
-          </h3>
-          <small class="rows date-label">
-            <CalendarRange />
-            {{ test.start }} 至 {{ test.end }} · {{ test.periods }} 期 · 每期 {{ s.picks }} 只
-          </small>
-        </div>
-        <div class="segment compact">
-          <button :class="{ on: mode === 'return' }" @click="mode = 'return'">累计表现</button>
-          <button :class="{ on: mode === 'dd' }" @click="mode = 'dd'">回撤</button>
-        </div>
-      </header>
-      <div class="metrics">
-        <div>
-          <small>扣费后累计</small>
-          <b>{{ pct(outcomes.return) }}</b>
-        </div>
-        <div>
-          <small>同期{{ s.benchmark }}</small>
-          <b>{{ pct(test.index.return) }}</b>
-        </div>
-        <div>
-          <small>相差百分点</small>
-          <b :class="outcomes.return >= test.index.return ? 'brand' : 'warn'">
-            {{ num((outcomes.return - test.index.return) * 100, 2, true) }}
-          </b>
-        </div>
-        <div>
-          <small>最大回撤</small>
-          <b>{{ pct(outcomes.drawdown) }}</b>
-        </div>
-        <div>
-          <small>战胜基准期数占比</small>
-          <b>{{ pct(outcomes.beat, 1, false, false) }}</b>
-        </div>
-        <div>
-          <small>成本再加 20 bp</small>
-          <b>{{ pct(outcomes.stressed) }}</b>
-        </div>
-      </div>
-      <Chart :options="options" label="量价模型与基准的检验段首组曲线" />
-      <p>
-        区间均为信号后下一交易日开盘到第
-        {{ horizon }} 日收盘，逐期连接。基准同期进出，不计相邻周期隔夜收益。可点击图例隐藏曲线。
-      </p>
-    </section>
-    <section class="card">
-      <header class="card-heading wrap">
-        <h2>检验段首组对照</h2>
-        <button class="btn sm" @click="exportResults">
-          <Download />
-          导出逐期结果
-        </button>
-      </header>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>排序方法</th>
-              <th>累计表现</th>
-              <th>最大回撤</th>
-              <th>平均单期</th>
-              <th>正收益期占比</th>
-              <th>最差单期</th>
-              <th>平均排名 IC</th>
-              <th>加压表现</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="v in tableRows(test.metrics, test.index)"
-              :key="v.name"
-              :class="{ selected: v.name === key }"
-            >
-              <td>
-                {{ v.name === 'index' ? s.benchmark : seriesNames[v.name] }}
-                <span v-if="v.name === key" class="pill positive">采用</span>
-              </td>
-              <td>{{ pct(v.return) }}</td>
-              <td>{{ pct(v.drawdown) }}</td>
-              <td>{{ pct(v.mean) }}</td>
-              <td>{{ pct(v.win, 1, false, false) }}</td>
-              <td>{{ pct(v.worst) }}</td>
-              <td>{{ num(v.ic, 4) }}</td>
-              <td>{{ pct(v.stressed) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="card-foot">
-        <CircleHelp />
-        可选股票等权参考 {{ pct(test.equalUniverse) }}。排名 IC 衡量信号排序和随后收益排名的相关性。
-      </div>
-    </section>
-    <ConditionalPanel v-if="s.conditional" :study="s" />
-    <TimingPanel v-if="s.timing" :study="s" />
-    <ArchivePanel :study="s" />
-    <section v-if="controls" class="card">
-      <header class="card-heading wrap">
-        <h2>历史名单复核 · 沪深 300</h2>
-        <span class="pill blue">
-          {{ controls.historical.start }} 至 {{ controls.historical.end }} ·
-          {{ controls.historical.periods }} 期
-        </span>
-      </header>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>纳入方式</th>
-              <th>每期可选数量</th>
-              <th>量价规则</th>
-              <th>规则最大回撤</th>
-              <th>20 日动量</th>
-              <th>同期指数</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="v in comparisons" :key="v.title">
-              <td>{{ v.title }}</td>
-              <td>{{ v.minEligible }} – {{ v.maxEligible }}</td>
-              <td>{{ pct(v.rule.return) }}</td>
-              <td>{{ pct(v.rule.drawdown) }}</td>
-              <td>{{ pct(v.momentum.return) }}</td>
-              <td>{{ pct(v.index.return) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="card-foot">
-        <CircleHelp />
-        <span>
-          单独用项目历史成分档案做对照。第一行只在当日成分内排名，第二行将
-          {{ controls.through }}
-          的名单固定用于过去各期。两组共用原始报价、分红送转、资金和交易成本假设。档案每天有
-          {{ controls.quotedMin }} 至
-          {{ controls.quotedMax }}
-          只有报价的成分股，上市前与缺失时段无法补齐。此项和上方全市场测试的范围不同。
-        </span>
-      </div>
-    </section>
-    <div class="validation-notes">
-      <article class="card card-pad">
-        <h3 class="title-icon">
-          <ChartNoAxesCombined />
-          时间顺序与模型选择
-        </h3>
-        <p>
-          在 2024 年对比量价规则、20
-          日动量、滚动回归与模型融合。只在各组周期足够时，按加压后单期超额的下四分位选择方法。缺少支持时保留规则作观察。
-        </p>
-        <p v-if="s.rollingFit?.ready">
-          滚动回归只学习已结束的交易，使用最近 {{ s.rollingFit.matured }} 个截面，半衰期
-          {{ s.rollingFit.halfLife }} 日。最近标签到期日为 {{ s.rollingFit.lastLabel }}。
-        </p>
-        <p>
-          模型融合由 65% 规则分位与 35% LightGBM 分位组成。检验段起点 {{ s.testFit.split }}。{{
-            s.testFit.backend === 'lightgbm'
-              ? '训练样本 ' + num(s.testFit.rows, 0) + ' 条，最后一个标签到期于 ' + s.testFit.lastLabel + '。'
-              : '训练条件不足，跳过融合方法。'
-          }}共 {{ s.features }} 项量价因子。
-        </p>
-      </article>
-      <article class="card card-pad">
-        <h3>成交假设与限制</h3>
-        <p>
-          每期使用 {{ s.picks }} 个等额名额，允许小数股，单次往返成本
-          {{ s.costBps }}
-          bp。遇到开盘无法买入时保持现金，不事后替换股票。模拟不含外汇兑换、交易权限及个人税负。
-        </p>
-        <p>
-          采用方案共建仓 {{ num(outcomes.positions, 0) }} 次，未能买入
-          {{ num(outcomes.missedEntries, 0) }} 次，期末无法确认卖出
-          {{ num(outcomes.unresolvedExits, 0) }} 次。持有期缺少收盘价共
-          {{ num(outcomes.stalePositionDays, 0) }} 个持仓日，沿用已知价格估值。
-        </p>
-        <p>不可确认卖出的仓位按市值结算统计，下一期重新分配，可能高估可交易性。</p>
-      </article>
-    </div>
-    <section class="card">
-      <button class="between collapsible" @click="periods = !periods">
-        <h3>逐期跟踪 · {{ test.periods }} 期</h3>
-        <ChevronDown :class="{ flipped: periods }" />
+  <div class="between wrap">
+    <div class="tabs research-tabs" role="group" aria-label="验证范围">
+      <button
+        :class="{ on: scope === 'recent' }"
+        :aria-pressed="scope === 'recent'"
+        @click="scope = 'recent'"
+      >
+        近期验证
       </button>
-      <div class="table-scroll cycle-list" v-if="periods">
-        <table>
-          <thead>
-            <tr>
-              <th>信号日</th>
-              <th>开盘日</th>
-              <th>期末日</th>
-              <th>候选数</th>
-              <th>规则</th>
-              <th>融合</th>
-              <th>滚动</th>
-              <th>动量</th>
-              <th>基准</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in test.cycles.slice().reverse()" :key="r.signal">
-              <td>{{ r.signal }}</td>
-              <td>{{ r.entry }}</td>
-              <td>{{ r.exit }}</td>
-              <td>{{ num(r.count, 0) }}</td>
-              <td>{{ pct(r.rule) }}</td>
-              <td>{{ pct(r.blend) }}</td>
-              <td>{{ pct(r.rolling) }}</td>
-              <td>{{ pct(r.momentum) }}</td>
-              <td>{{ pct(r.index) }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <button :class="{ on: scope === 'long' }" :aria-pressed="scope === 'long'" @click="scope = 'long'">
+        跨年代检验
+      </button>
+      <button :class="{ on: scope === 'joint' }" :aria-pressed="scope === 'joint'" @click="scope = 'joint'">
+        双周期组合
+      </button>
+      <button
+        :class="{ on: scope === 'orders' }"
+        :aria-pressed="scope === 'orders'"
+        @click="scope = 'orders'"
+      >
+        换手检验
+      </button>
+    </div>
+    <PeriodToggle v-if="scope === 'long'" />
+  </div>
+  <JointHistory v-if="scope === 'joint'" />
+  <OrderStudy v-else-if="scope === 'orders'" />
+  <LongHistory v-else-if="scope === 'long'" />
+  <template v-else>
+    <section class="card card-pad study-heading">
+      <div class="between wrap">
+        <h2 class="title-icon">
+          <History />
+          量价信号验证
+        </h2>
+        <PeriodToggle />
+      </div>
+      <p>
+        这项研究以历史量价排序为主。当前计划还会使用最新财报、公告、风险额度和开盘区间，实际触发情况请在「计划复盘」中查看。
+      </p>
+      <div class="hint caution">
+        <TriangleAlert />
+        <span>
+          历史面板由当前股票名录和流动性筛出，存在幸存者与样本选择偏差。
+          <template v-if="diag.notes.length">{{ diag.notes.join('，') }}。</template>
+          开发中已查看过测试段，属于回顾性比较。
+        </span>
       </div>
     </section>
+    <div v-if="loading" class="empty card">
+      <LoaderCircle class="spin" />
+      正在读取验证结果
+    </div>
+    <div v-else-if="error" class="empty card">
+      {{ error }}
+      <button class="btn" @click="retry">重试</button>
+    </div>
+    <template v-else-if="s && test && outcomes">
+      <section class="card card-pad">
+        <header class="between wrap">
+          <div>
+            <h3 class="rows">
+              {{ names[key] }}
+              <span class="pill blue">检验段 · 首组</span>
+            </h3>
+            <small class="rows date-label">
+              <CalendarRange />
+              {{ test.start }} 至 {{ test.end }} · {{ test.periods }} 期 · 每期 {{ s.picks }} 只
+            </small>
+          </div>
+          <div class="segment compact">
+            <button :class="{ on: mode === 'return' }" @click="mode = 'return'">累计表现</button>
+            <button :class="{ on: mode === 'dd' }" @click="mode = 'dd'">回撤</button>
+          </div>
+        </header>
+        <div class="metrics">
+          <div>
+            <small>扣费后累计</small>
+            <b>{{ pct(outcomes.return) }}</b>
+          </div>
+          <div>
+            <small>同期{{ s.benchmark }}</small>
+            <b>{{ pct(test.index.return) }}</b>
+          </div>
+          <div>
+            <small>相差百分点</small>
+            <b :class="outcomes.return >= test.index.return ? 'brand' : 'warn'">
+              {{ num((outcomes.return - test.index.return) * 100, 2, true) }}
+            </b>
+          </div>
+          <div>
+            <small>最大回撤</small>
+            <b>{{ pct(outcomes.drawdown) }}</b>
+          </div>
+          <div>
+            <small>战胜基准期数占比</small>
+            <b>{{ pct(outcomes.beat, 1, false, false) }}</b>
+          </div>
+          <div>
+            <small>成本再加 20 bp</small>
+            <b>{{ pct(outcomes.stressed) }}</b>
+          </div>
+        </div>
+        <Chart :options="options" label="量价模型与基准的检验段首组曲线" />
+        <p>
+          区间均为信号后下一交易日开盘到第
+          {{ horizon }} 日收盘，逐期连接。基准同期进出，不计相邻周期隔夜收益。可点击图例隐藏曲线。
+        </p>
+      </section>
+      <section class="card">
+        <header class="card-heading wrap">
+          <h2>检验段首组对照</h2>
+          <button class="btn sm" @click="exportResults">
+            <Download />
+            导出逐期结果
+          </button>
+        </header>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>排序方法</th>
+                <th>累计表现</th>
+                <th>最大回撤</th>
+                <th>平均单期</th>
+                <th>正收益期占比</th>
+                <th>最差单期</th>
+                <th>平均排名 IC</th>
+                <th>加压表现</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="v in tableRows(test.metrics, test.index)"
+                :key="v.name"
+                :class="{ selected: v.name === key }"
+              >
+                <td>
+                  {{ v.name === 'index' ? s.benchmark : seriesNames[v.name] }}
+                  <span v-if="v.name === key" class="pill positive">采用</span>
+                </td>
+                <td>{{ pct(v.return) }}</td>
+                <td>{{ pct(v.drawdown) }}</td>
+                <td>{{ pct(v.mean) }}</td>
+                <td>{{ pct(v.win, 1, false, false) }}</td>
+                <td>{{ pct(v.worst) }}</td>
+                <td>{{ num(v.ic, 4) }}</td>
+                <td>{{ pct(v.stressed) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card-foot">
+          <CircleHelp />
+          可选股票等权参考 {{ pct(test.equalUniverse) }}。排名 IC 衡量信号排序和随后收益排名的相关性。
+        </div>
+      </section>
+      <ConditionalPanel v-if="s.conditional" :study="s" />
+      <TimingPanel v-if="s.timing" :study="s" />
+      <ArchivePanel :study="s" />
+      <section v-if="controls" class="card">
+        <header class="card-heading wrap">
+          <h2>历史名单复核 · 沪深 300</h2>
+          <span class="pill blue">
+            {{ controls.historical.start }} 至 {{ controls.historical.end }} ·
+            {{ controls.historical.periods }} 期
+          </span>
+        </header>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>纳入方式</th>
+                <th>每期可选数量</th>
+                <th>量价规则</th>
+                <th>规则最大回撤</th>
+                <th>20 日动量</th>
+                <th>同期指数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="v in comparisons" :key="v.title">
+                <td>{{ v.title }}</td>
+                <td>{{ v.minEligible }} – {{ v.maxEligible }}</td>
+                <td>{{ pct(v.rule.return) }}</td>
+                <td>{{ pct(v.rule.drawdown) }}</td>
+                <td>{{ pct(v.momentum.return) }}</td>
+                <td>{{ pct(v.index.return) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card-foot">
+          <CircleHelp />
+          <span>
+            单独用项目历史成分档案做对照。第一行只在当日成分内排名，第二行将
+            {{ controls.through }}
+            的名单固定用于过去各期。两组共用原始报价、分红送转、资金和交易成本假设。档案每天有
+            {{ controls.quotedMin }} 至
+            {{ controls.quotedMax }}
+            只有报价的成分股，上市前与缺失时段无法补齐。此项和上方全市场测试的范围不同。
+          </span>
+        </div>
+      </section>
+      <div class="validation-notes">
+        <article class="card card-pad">
+          <h3 class="title-icon">
+            <ChartNoAxesCombined />
+            时间顺序与模型选择
+          </h3>
+          <p>
+            在 2024 年对比量价规则、20
+            日动量、滚动回归与模型融合。只在各组周期足够时，按加压后单期超额的下四分位选择方法。缺少支持时保留规则作观察。
+          </p>
+          <p v-if="s.rollingFit?.ready">
+            滚动回归只学习已结束的交易，使用最近 {{ s.rollingFit.matured }} 个截面，半衰期
+            {{ s.rollingFit.halfLife }} 日。最近标签到期日为 {{ s.rollingFit.lastLabel }}。
+          </p>
+          <p>
+            模型融合由 65% 规则分位与 35% LightGBM 分位组成。检验段起点 {{ s.testFit.split }}。{{
+              s.testFit.backend === 'lightgbm'
+                ? '训练样本 ' +
+                  num(s.testFit.rows, 0) +
+                  ' 条，最后一个标签到期于 ' +
+                  s.testFit.lastLabel +
+                  '。'
+                : '训练条件不足，跳过融合方法。'
+            }}共 {{ s.features }} 项量价因子。
+          </p>
+        </article>
+        <article class="card card-pad">
+          <h3>成交假设与限制</h3>
+          <p>
+            每期使用 {{ s.picks }} 个等额名额，允许小数股，单次往返成本
+            {{ s.costBps }}
+            bp。遇到开盘无法买入时保持现金，不事后替换股票。模拟不含外汇兑换、交易权限及个人税负。
+          </p>
+          <p>
+            采用方案共建仓 {{ num(outcomes.positions, 0) }} 次，未能买入
+            {{ num(outcomes.missedEntries, 0) }} 次，期末无法确认卖出
+            {{ num(outcomes.unresolvedExits, 0) }} 次。持有期缺少收盘价共
+            {{ num(outcomes.stalePositionDays, 0) }} 个持仓日，沿用已知价格估值。
+          </p>
+          <p>不可确认卖出的仓位按市值结算统计，下一期重新分配，可能高估可交易性。</p>
+        </article>
+      </div>
+      <section class="card">
+        <button class="between collapsible" @click="periods = !periods">
+          <h3>逐期跟踪 · {{ test.periods }} 期</h3>
+          <ChevronDown :class="{ flipped: periods }" />
+        </button>
+        <div class="table-scroll cycle-list" v-if="periods">
+          <table>
+            <thead>
+              <tr>
+                <th>信号日</th>
+                <th>开盘日</th>
+                <th>期末日</th>
+                <th>候选数</th>
+                <th>规则</th>
+                <th>融合</th>
+                <th>滚动</th>
+                <th>动量</th>
+                <th>基准</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in test.cycles.slice().reverse()" :key="r.signal">
+                <td>{{ r.signal }}</td>
+                <td>{{ r.entry }}</td>
+                <td>{{ r.exit }}</td>
+                <td>{{ num(r.count, 0) }}</td>
+                <td>{{ pct(r.rule) }}</td>
+                <td>{{ pct(r.blend) }}</td>
+                <td>{{ pct(r.rolling) }}</td>
+                <td>{{ pct(r.momentum) }}</td>
+                <td>{{ pct(r.index) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <div v-else class="card empty">当前没有足够的完整历史周期可供验证。</div>
   </template>
-  <div v-else class="card empty">当前没有足够的完整历史周期可供验证。</div>
 </template>
 <style scoped>
 .study-heading .hint {

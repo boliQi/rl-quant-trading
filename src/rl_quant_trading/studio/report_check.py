@@ -59,9 +59,8 @@ def dated_panel(dates, symbols, archive):
         if not use.any():
             continue
         periods[use, j] = date_id(end)
-        bins[use, j] = (date_id(end) // 100) * 10 + {"累计": 1, "年报": 2, "单季": 3}.get(
-            record["kind"], 0
-        )
+        category = {"累计": 1, "年报": 2, "单季": 3}.get(record["kind"], 0)
+        bins[use, j] = (date_id(end) // 100) * 100 + category * 10 + (record.get("quarters") or 0)
         for k in FIELDS:
             fields[k][use, j] = record.get(k)
     fields["period"] = periods

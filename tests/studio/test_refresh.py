@@ -37,6 +37,33 @@ def test_market_local_filing_window_and_nearest_appointment():
     assert "监管与纠纷" in result["filingTopics"] and result["daysAhead"] == 4
 
 
+def test_calendar_preserves_dates_across_types_and_excludes_unknown_symbols():
+    def note(kind, d, symbol="X"):
+        return dict(kind=kind, day=d, symbol=symbol, title=kind, source="模拟")
+
+    state = {
+        "market": "cn",
+        "created": "2026-12-26T01:00:00+00:00",
+        "rows": {"X": {"name": "模拟企业", "sector": "工业"}},
+        "context": {"agenda": [note("macro", "2026-12-31", "")]},
+        "schedule": {
+            "X": [
+                note("earnings", "2027-01-08"),
+                note("unlock", "2026-12-28"),
+                note("exDate", "2027-01-08"),
+            ],
+            "Y": [note("unlock", "2027-01-01", "Y")],
+        },
+    }
+    f = views.event_fields(state, "X")
+    assert f["appointment"] == "2026-12-28" and f["unlockDate"]["days"] == 2
+    assert f["reportDate"] == f["exDate"] == {"day": "2027-01-08", "days": 13}
+    entries = views.calendar_for(state)
+    assert [r["kind"] for r in entries] == ["unlock", "macro", "earnings", "exDate"]
+    assert entries[0]["name"] == "模拟企业" and entries[0]["sector"] == "工业"
+    assert "name" not in state["schedule"]["X"][1]
+
+
 def test_daily_gap_needs_deeper_refresh_but_small_and_first_panels_are_untouched():
     market = MARKETS["cn"]
     day = date(2026, 12, 28)

@@ -12,15 +12,35 @@ from pathlib import Path
 
 import numpy as np
 
+from . import evidence_archive
 from .factors import panel, factors
+from .long_reports import eligible_records
 from .markets import HORIZONS, MARKETS, iso
 from .monthly import capture, mask, summary
 from .net import Client, FeedError
-from .report_check import compare, reports
+from .report_check import compare
 from .store import Store
+from .universe import research_histories
 from .validation import study
 
 START = date(2023, 8, 1)
+
+
+def financial_sources(db, m, keys, rows, through):
+    """Never splice two archives with different visibility assumptions."""
+    sources = []
+    if m != "hk":
+        original = list(eligible_records(db, m, keys))
+        if original:
+            sources.append(("东方财富 · 历季披露", original))
+    archive = db.root / "history"
+    if (archive / "workspace.db").is_file():
+        tape = Store(archive)
+        if header := tape.get(evidence_archive.BOOK, m):
+            records = list(evidence_archive.records(tape, m, rows, keys, through))
+            if records:
+                sources.append((header["source"], records))
+    return sources
 
 
 def check(db: Store, client: Client, m: str, *, offline=False):
@@ -34,7 +54,8 @@ def check(db: Store, client: Client, m: str, *, offline=False):
         raise FeedError("缺少历史月度名单")
     keys = set(sym for batch in dated.values() for sym in batch)
     prices = db.read_market(m, keys)
-    p = panel(mk, index, prices)
+    rows = (db.latest(m) or {}).get("rows", {})
+    p = panel(mk, index, research_histories(m, rows, prices))
     member, expected = mask(p, dated)
     overview = summary(p, member, expected)
     if overview["coverage"] < 0.9:
@@ -45,7 +66,7 @@ def check(db: Store, client: Client, m: str, *, offline=False):
     gap = (expected > 0) & (observed < 0.7 * expected)
     overview["gaps"] = [iso(t) for t in p.dates[gap]]
     last = np.broadcast_to(member[-1], member.shape) & (expected[:, None] > 0)
-    archive = list(reports(db, m, keys)) if m != "hk" else []
+    archives = financial_sources(db, m, keys, rows, through)
     studies = {str(h): {} for h in HORIZONS}
     done = 0
     for label, selector in (("lagged", member), ("fixed", last)):
@@ -68,8 +89,8 @@ def check(db: Store, client: Client, m: str, *, offline=False):
                     periods=test["periods"],
                     index=test["index"],
                 )
-                if archive:
-                    result["finance"] = compare(p, f, h, archive)
+                for target, (source, archive) in zip(("finance", "alternative"), archives):
+                    result[target] = {"source": source, **compare(p, f, h, archive)}
             elif dates != result.pop("dates"):
                 raise FeedError("月度成分对照期间不一致")
             result[label] = {

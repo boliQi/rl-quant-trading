@@ -2,6 +2,7 @@ export type Market = 'cn' | 'hk' | 'us'
 export type Horizon = '5' | '63'
 export type Page =
   | 'home'
+  | 'terminal'
   | 'book'
   | 'screener'
   | 'watch'
@@ -12,11 +13,28 @@ export type Page =
   | 'validation'
   | 'sources'
   | 'settings'
-export type Mode = 'daily' | 'expand' | 'cached' | 'inspect' | 'rebuild' | 'replicate' | 'research' | 'news'
+export type Mode =
+  'daily' | 'expand' | 'cached' | 'inspect' | 'rebuild' | 'replicate' | 'research' | 'news' | 'scan'
+export type Freshness = {
+  enabled: boolean
+  scope?: 'focus' | 'batch' | 'active' | 'directory'
+  markets: Record<
+    Market,
+    {
+      state: 'pending' | 'settling' | 'empty' | 'updated' | 'cancelled' | 'failed' | 'attempted'
+      next: string
+      cycle: string
+      lastSuccess: string | null
+      lastAttempt: string | null
+      mode: 'research' | 'daily'
+    }
+  >
+}
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
 
 export interface Job {
+  automatic?: boolean
   barsMinutes?: number | null
   id: number
   running: boolean
@@ -183,13 +201,32 @@ export interface Forward {
   rows: Edition[]
 }
 export interface Watch {
+  groups?: string[]
   market: Market
   symbol: string
   note: string
   updated: string
   created: string
 }
+export interface WatchGroup {
+  id: string
+  name: string
+  version: string
+}
+export interface WatchStock {
+  market: Market
+  symbol: string
+  name: string
+  snapshot: number
+}
+export interface WatchPreview {
+  items: WatchStock[]
+  issues: { token: string; reason: string }[]
+  duplicates: number
+}
 export interface Home {
+  watchGroups?: WatchGroup[]
+  updates?: Freshness
   markets: Record<Market, MarketData>
   prefs: Prefs
   version: string
@@ -239,6 +276,8 @@ export interface PlanReferences {
   news: ReferenceLead
 }
 export interface MarketData {
+  triggers?: CloseRule[]
+  filters?: { name: string; version: string; criteria: FilterCriteria }[]
   references?: Record<string, PlanReferences>
   preopen?: OpeningCheck
   holdings: Inventory
@@ -290,6 +329,16 @@ export interface Breadth {
   down: number
 }
 export interface Coverage {
+  chartCount?: number
+  shortSession?: boolean
+  chartBars?: number
+  chartDepth?: Record<string, number>
+  gapCheck?: { source: string; symbols: number; bars: number; through: string } | null
+  historyDepth?: Record<string, number>
+  missingHistories?: number
+  activeNewsChecked?: number
+  activeWithNews?: number
+  activeNewsIncomplete?: number
   drivers?: number
   extended?: number
   marketNotices?: number
@@ -307,6 +356,7 @@ export interface Coverage {
   ratedWithNews?: number
   ratedNewsIncomplete?: number
   newsBatchSize?: number
+  newsExtraSize?: number
   withFilings: number
   withNews: number
   wireCompanies?: number
@@ -319,6 +369,7 @@ export interface Coverage {
   policies: number
   scheduled?: number
   exDates?: number
+  unlocks?: number
   target: number
   shortlist: number
   studyReused: boolean
@@ -327,6 +378,10 @@ export interface Coverage {
 }
 export interface Upcoming {
   kind?: string
+  sector?: string
+  estimated?: boolean
+  shares?: number
+  fraction?: number
   title: string
   symbol: string
   day: string
@@ -335,6 +390,38 @@ export interface Upcoming {
   source: string
   timezone: string
   observed: string
+}
+export type ActivityKey =
+  | 'balance'
+  | 'buy'
+  | 'repay'
+  | 'net'
+  | 'floatRatio'
+  | 'loanShares'
+  | 'loanValue'
+  | 'shortShares'
+  | 'shortValue'
+  | 'shortVolume'
+  | 'reported'
+  | 'exempt'
+  | 'volumeRatio'
+  | 'delta'
+  | 'change'
+export type ActivityRow = {
+  symbol: string
+  name: string
+  sector: string
+  day: string
+  previous?: string
+} & Partial<Record<ActivityKey, Num>>
+export interface Activity {
+  id: number
+  market: Market
+  day: string
+  source: string
+  url: string
+  sheets: { day: string; fetched: string; url: string; venues: string; total: number; complete: boolean }[]
+  items: ActivityRow[]
 }
 export interface News {
   subject?: string
@@ -394,6 +481,7 @@ export interface Driver extends Indicator {
 export interface Macro {
   name: string
   key: string
+  history?: [string, number][]
   value: number
   change: Num
   day: string
@@ -405,6 +493,7 @@ export interface Macro {
   source: string
 }
 export interface Basket {
+  history?: import('./long').MethodCheck
   budget: number
   remaining: number
   loss: number
@@ -469,7 +558,24 @@ export interface Plan {
   member?: boolean
 }
 export interface Stock {
+  patterns?: string[]
+  gap5?: number
+  gap20?: number
+  gap60?: number
+  amplitude?: number
+  streak?: number
+  volRatio?: number
+  historyStart?: number
+  historyEnd?: number
+  historyDays?: number
+  historyFeed?: string
+  amount20?: Num
+  r1y?: Num
+  r3y?: Num
+  r5y?: Num
+  dd1y?: Num
   exDate?: { day: string; days: number }
+  unlockDate?: { day: string; days: number }
   reportDate?: { day: string; days: number }
   filingTopics?: string[]
   wireCount?: number
@@ -512,6 +618,39 @@ export interface Stock {
   longBlock: string
   search: string
 }
+export type FilingMark = Pick<
+  FilingHistory['items'][number],
+  'displayed' | 'noticeDay' | 'title' | 'url' | 'category'
+>
+export interface FilingHistory {
+  market: Market
+  archive: null | {
+    from: string
+    to: string
+    days: number
+    missing: number
+    partial: number
+    fetched: string
+  }
+  sections: string[]
+  page: number
+  size: number
+  total: number
+  items: {
+    symbol: string
+    number: string
+    noticeDay: string
+    displayed: string
+    observed: string
+    title: string
+    category: string
+    issuer: string
+    name: string
+    subject: string
+    level: 'info' | 'review' | 'hold'
+    url: string
+  }[]
+}
 export interface Report {
   resultsNotice?: News
   period?: string
@@ -531,8 +670,104 @@ export interface Report {
   debt: Num
   source: string
 }
+export type ReportPoint = Partial<Report> & {
+  period: string
+  kind: string
+  periodType?: string
+  updated?: string
+  effective?: string
+  start?: string
+}
+export interface Financials {
+  id: number
+  symbol: string
+  periods: ReportPoint[]
+  excluded: number
+  issuerMatched: boolean
+  archive?: {
+    matched: (ReportPoint & {
+      quarters: number
+      published: string
+      url?: string
+      form?: string
+      taxonomy?: string
+    })[]
+    link: string
+    info: { source: string; from: string; to: string } | null
+    ownership: { period: string; published: string; url: string; side: 'P' | 'S'; shares: number }[]
+    ownershipInfo: { source: string; from: string; to: string } | null
+  }
+}
 export type Bar = [string, number, number, number, number, number, Num]
+export type SessionCount = 1 | 5
+export interface Intraday {
+  id: number
+  market: Market
+  symbol: string
+  day: string
+  step: number
+  zone: string
+  source: string
+  fetched: string
+  base: number
+  baseLabel: string
+  official: number
+  cached: boolean
+  complete: boolean
+  days: { day: string; close: Num; points: [string, Num, Num][]; samples: number }[]
+}
+export interface EvidenceCheck {
+  topic: string
+  refs: string[]
+  focus: string
+  warnings: string[]
+  question: string
+  check: string
+  observation: string
+}
+export interface AnalystReview {
+  version: number
+  running: boolean
+  busy: boolean
+  ready: boolean
+  device: string | null
+  model: string
+  error: string | null
+  case: {
+    asOf: string
+    metrics: { relative?: number; growthGap?: number; outlier?: boolean }
+    h: number
+    symbol: string
+    market: Market
+    name: string
+    sector: string
+    score: Num
+    gate: string
+    flags: string[]
+    gaps: string[]
+    evidence: { id: string; kind: string; source: string; day: string; text: string; url: string }[]
+  }
+  checks: EvidenceCheck[]
+  result:
+    | (EvidenceCheck & {
+        generated: string
+        asOf: string
+        model: string
+      })
+    | null
+}
 export interface Detail {
+  releases?: Array<{
+    period: string
+    published: string
+    effective?: string
+    quarters: number
+    form?: string
+    salesYoY?: Num
+    profitYoY?: Num
+    source: string
+    url?: string
+  }>
   related?: Stock[]
   market: Market
   asOf: string
@@ -545,11 +780,23 @@ export interface Detail {
     lot: number
     lotConfirmed: boolean
     english?: string
+    company?: {
+      fullName?: string
+      business?: string
+      region?: string
+      exchange?: string
+      founded?: string
+      industry?: string
+    }
+    listed?: string
     quote: { pb: Num; prev: Num; amount: Num; open: Num; high: Num; low: Num }
   }
   stat: KeyMap<Num> | null
   source?: string
   chart: Bar[]
+  inactiveHistory?: boolean
+  newsArchive?: News[]
+  filingMarks?: FilingMark[]
   history: { source: string; count: number; fetched: string } | null
   plans: Partial<Record<Horizon, Plan>>
   evidence: {
@@ -680,6 +927,7 @@ export interface ArchiveTrial {
   timing: Trials
 }
 export interface FinanceTrial {
+  source?: string
   n: number
   periods: number
   required: number
@@ -721,6 +969,7 @@ export interface Monthly {
   fixed: ArchiveTrial
   index: Metric
   finance?: FinanceTrial
+  alternative?: FinanceTrial
 }
 export interface Study {
   conditional?: {
@@ -768,4 +1017,79 @@ export interface Study {
   validation: Test
   test: Test
   testFit: { backend: string; rows: number; lastLabel?: string; split: string; sessions?: number }
+}
+
+export type RuleField = 'above' | 'below' | 'gain' | 'loss'
+export type RuleLevels = Partial<Record<RuleField, number>>
+export interface CloseRule {
+  market: Market
+  symbol: string
+  name: string
+  version: string
+  date: string
+  price: Num
+  change: Num
+  levels: RuleLevels
+  matches: RuleField[]
+  incomplete: boolean
+  available: boolean
+  seen: boolean
+  stale: boolean
+  unread: boolean
+}
+export type SortField =
+  | 'gap5'
+  | 'gap20'
+  | 'gap60'
+  | 'volRatio'
+  | 'streak'
+  | 'amplitude'
+  | 'historyStart'
+  | 'historyEnd'
+  | 'historyDays'
+  | 'amount20'
+  | 'r1y'
+  | 'r3y'
+  | 'r5y'
+  | 'dd1y'
+  | 'price'
+  | 'change'
+  | 'amount'
+  | 'cap'
+  | 'pe'
+  | 'roe'
+  | 'profitYoY'
+  | 'salesYoY'
+  | 'short'
+  | 'long'
+  | 'r5'
+  | 'r20'
+  | 'r63'
+  | 'vol'
+  | 'dd'
+export interface FilterCriteria {
+  chartRules: string
+  anyPattern: boolean
+  depth: string
+  exclusion: string
+  group: string
+  industry: string
+  matter: string
+  query: string
+  wireOnly: boolean
+  scope: string
+  schedule: '' | 'exDate' | 'reportDate' | 'unlockDate'
+  upcoming: string
+  view: string
+  direction: boolean
+  sort: SortField
+  newsScope: string
+  check: boolean
+  watched: boolean
+  profit: boolean
+  clear: boolean
+  minScore: number | ''
+  minCap: number | ''
+  maxPE: number | ''
+  maxVol: number | ''
 }

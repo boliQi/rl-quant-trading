@@ -1,0 +1,234 @@
+.tape-layer {
+  position: absolute;
+  left: 13px;
+  top: 9px;
+  pointer-events: none;
+}
+.flag {
+  position: absolute;
+  top: calc(100% + 2px);
+  transform: translateX(-50%);
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 11%, var(--surface));
+  line-height: 15px;
+  font-size: 10px;
+  text-align: center;
+  padding: 0;
+  font-weight: 650;
+  pointer-events: auto;
+  transition: box-shadow 0.12s ease;
+}
+[data-type='财报'] {
+  color: var(--brand-strong);
+}
+[data-type='公告'] {
+  color: var(--blue, #526ec6);
+}
+[data-type='资讯'] {
+  color: var(--sub);
+}
+.flag i {
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.flag:hover,
+.flag.highlight {
+  box-shadow: 0 0 0 1px currentColor;
+  background: var(--surface);
+  z-index: 2;
+}
+.strokes,
+.draw-hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.draw-hit {
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+}
+.strokes g {
+  stroke: var(--brand);
+  stroke-width: 1.65;
+  fill: var(--surface);
+}
+.strokes .preview {
+  stroke: var(--blue, #526ec6);
+}
+.strokes text {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  fill: var(--brand-strong);
+  font-weight: 650;
+  font-size: 11px;
+}
+.calendar,
+.draw-controls {
+  position: absolute;
+  right: 10px;
+  z-index: 4;
+  background: var(--surface);
+  box-shadow: 0 6px 20px #0c2f461a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+}
+.draw-controls,
+.calendar header,
+.calendar nav,
+article > div,
+.calendar button,
+.draw-controls button,
+label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.draw-controls {
+  top: 61.9%;
+  padding: 3px 4px;
+  gap: 2px;
+  max-width: calc(100% - 20px);
+}
+.draw-controls span {
+  font-size: 11px;
+  color: var(--sub);
+  padding: 0 5px;
+}
+.draw-controls button,
+.calendar button {
+  font-size: 11.5px;
+  gap: 3px;
+  padding: 4px 6px;
+  line-height: 1.3;
+  border-radius: 4px;
+}
+.draw-controls button:hover,
+.calendar button:hover,
+.calendar button[aria-pressed='true'],
+.draw-controls button[aria-pressed='true'] {
+  color: var(--brand-strong);
+  background: var(--brand-bg);
+}
+.calendar svg,
+.draw-controls svg {
+  width: 14px;
+  height: 14px;
+}
+.calendar {
+  display: flex;
+  flex-direction: column;
+  top: 7px;
+  bottom: 8px;
+  width: min(355px, calc(100% - 20px));
+  overflow: hidden;
+}
+.calendar header {
+  padding: 8px 10px 5px 14px;
+  font-size: 12px;
+}
+.calendar header span,
+article div > span,
+.calendar small,
+.calendar label,
+.calendar footer {
+  color: var(--sub);
+  font-size: 11px;
+}
+.calendar label {
+  gap: 3px;
+  margin-left: auto;
+  cursor: pointer;
+}
+.calendar input {
+  accent-color: var(--brand);
+  margin: 0;
+}
+.calendar header button:last-child,
+article div > span,
+article div button {
+  margin-left: auto;
+}
+.calendar header strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.calendar nav {
+  padding: 3px 12px 7px;
+  border-bottom: 1px solid var(--line);
+  gap: 3px;
+}
+.note-list {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 6px 0 13px;
+}
+.note-list .empty {
+  text-align: center;
+  margin: 40px auto;
+  color: var(--sub);
+}
+article {
+  padding: 9px 0;
+  line-height: 1.6;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+article + article {
+  border-top: 1px solid var(--edge);
+}
+article.traced {
+  background: var(--brand-faint);
+  border-left: 3px solid var(--brand);
+  padding-inline: 8px;
+}
+article > div {
+  font-size: 11px;
+  color: var(--sub);
+  margin-bottom: 3px;
+}
+article a,
+.calendar .fact-link {
+  font-weight: 580;
+  color: var(--ink);
+  text-align: left;
+  padding: 0;
+  line-height: 1.6;
+}
+article a:hover,
+.fact-link:hover {
+  color: var(--brand);
+}
+article a svg {
+  display: inline;
+  width: 10px;
+  height: 10px;
+}
+article p {
+  margin: 4px 0;
+  font-size: 11px;
+}
+.calendar footer {
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+  background: var(--flat);
+}
+@media (max-width: 1100px) {
+  .draw-controls span {
+    display: none;
+  }
+}

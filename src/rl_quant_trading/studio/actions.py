@@ -7,11 +7,13 @@ import re
 
 from bs4 import BeautifulSoup
 
-from .fundamentals import CN_DC, rows
+from .fundamentals import CN_DC, number, rows
 from .markets import MARKETS, stamp
 from .net import FeedError, restricted_hkex
 
 CN_SOURCE = "https://data.eastmoney.com/yjfp/"
+CN_UNLOCK = "https://data.eastmoney.com/dxf/detail.html?market=all"
+CN_UNLOCK_LABEL = "东方财富 · 限售股解禁"
 HK_MAIN = "https://www3.hkexnews.hk/reports/doe/eent.htm"
 HK_GEM = "https://www3.hkexnews.hk/reports/doe/eentgem.htm"
 HK_DIV = "https://hk.eastmoney.com/"
@@ -33,6 +35,67 @@ def record(m, code, day, title, provider, url, *, kind="exDate", estimated=False
         "kind": kind,
         "estimated": estimated,
     }
+
+
+def cn_unlocks(client, now):
+    """Indicative dates only. A lock-up ending is not a sale or a price adjustment."""
+    mk = MARKETS["cn"]
+    today = now.astimezone(mk.tz).date()
+    end = today + timedelta(days=155)
+    fields = "SECUCODE,FREE_DATE,FREE_SHARES_TYPE,CURRENT_FREE_SHARES,TOTAL_RATIO,EUTIME"
+    entries = rows(
+        client,
+        "RPT_LIFT_STAGE",
+        fields,
+        api=CN_DC,
+        limit=15,
+        where=f"(FREE_DATE>='{today}')(FREE_DATE<='{end}')",
+        sort="FREE_DATE,SECUCODE",
+    )
+    out = {}
+    for row in entries:
+        symbol = row.get("SECUCODE") or ""
+        if not re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", symbol):
+            continue
+        try:
+            day = date.fromisoformat(row["FREE_DATE"][:10])
+            updated = datetime.fromisoformat(row["EUTIME"]).replace(tzinfo=mk.tz)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not today <= day <= end or updated > now:
+            continue
+        kind = " ".join((row.get("FREE_SHARES_TYPE") or "").split())[:80]
+        v = record(
+            "cn",
+            symbol,
+            day,
+            "限售股解禁预告" + (" · " + kind if kind else ""),
+            CN_UNLOCK_LABEL,
+            CN_UNLOCK,
+            kind="unlock",
+            estimated=True,
+        )
+        count = number(row.get("CURRENT_FREE_SHARES"))
+        ratio = number(row.get("TOTAL_RATIO"))
+        if count and 0 < count < 1e9 and ratio and 0 < ratio <= 1:
+            v.update(shares=round(count * 10000), fraction=ratio)
+        if not mk.session(day):
+            v["title"] += " · 非交易日，待核实"
+        out[symbol, day, kind] = v
+    return list(out.values())
+
+
+def confirm_unlock(event, row):
+    """Show scale only if the issuer's latest reported cap independently supports it."""
+    if event.get("kind") != "unlock" or not event.get("fraction"):
+        return event
+    q = row["quote"]
+    size, ratio = event.get("shares"), event["fraction"]
+    price, cap = q.get("price"), q.get("cap")
+    if not (size and cap and price and 0.98 <= size * price / cap / ratio <= 1.02):
+        return {k: v for k, v in event.items() if k not in ("shares", "fraction")}
+    share = f"{ratio:.2%}" if ratio >= 0.0001 else "不足 0.01%"
+    return {**event, "title": event["title"] + f" · 预计占总股本 {share}"}
 
 
 def cn_distributions(client, now):
@@ -223,7 +286,10 @@ def hk_distributions(client, now):
 
 def sources(m):
     if m == "cn":
-        return [("A 股 · 除权除息", CN_SOURCE, cn_distributions)]
+        return [
+            ("A 股 · 除权除息", CN_SOURCE, cn_distributions),
+            (CN_UNLOCK_LABEL, CN_UNLOCK, cn_unlocks),
+        ]
     if m == "hk":
         if restricted_hkex(HK_MAIN):
             return [(HK_DIV_LABEL, HK_DIV, hk_distributions)]

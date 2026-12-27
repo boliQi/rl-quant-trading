@@ -1,5 +1,11 @@
 import type {
+  AnalystReview,
+  Activity,
+  Bar,
   Detail,
+  Financials,
+  Intraday,
+  SessionCount,
   Home,
   Job,
   Market,
@@ -8,10 +14,14 @@ import type {
   Saved,
   Status,
   Stock,
+  Upcoming,
   Study,
   Horizon,
   Forward,
 } from './types'
+import type { LongReport } from './long'
+import type { IndexData } from './indices'
+import type { BriefReport, DeliveryState, DeliveryInfo } from './pocket'
 
 let token = ''
 let handshake: Promise<string> | undefined
@@ -48,12 +58,103 @@ async function request<T>(route: string, body?: object, signal?: AbortSignal, re
   return value as T
 }
 export const api = {
+  filingHistory: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./types').FilingHistory>(
+      'filing_history?' + new URLSearchParams(query),
+      undefined,
+      signal,
+    ),
+  disclosures: (m: Market, day: string, symbol: string, signal: AbortSignal) =>
+    request<import('./disclosures').ReportBook>(
+      'disclosures?m=' + m + '&day=' + encodeURIComponent(day) + '&symbol=' + encodeURIComponent(symbol),
+      undefined,
+      signal,
+    ),
+  activity: (m: Market, day: string, symbol: string, signal: AbortSignal) =>
+    request<Activity>(
+      'activity?m=' + m + '&day=' + encodeURIComponent(day) + '&symbol=' + encodeURIComponent(symbol),
+      undefined,
+      signal,
+    ),
+  rotation: (m: Market, span: number, signal: AbortSignal) =>
+    request<{ id: number; data: import('./rotation').ReturnMatrix | null }>(
+      'rotation?m=' + m + '&span=' + span,
+      undefined,
+      signal,
+    ),
+  calendar: (m: Market, signal: AbortSignal) =>
+    request<{ id: number; items: Upcoming[] }>('calendar?m=' + m, undefined, signal),
+  pocket: () => request<DeliveryInfo>('pocket'),
+  openPocket: (host: string) =>
+    request<DeliveryState & { url: string; report: BriefReport }>('pocket_open', { host }),
+  pocketStatus: () => request<DeliveryState>('pocket_status'),
+  closePocket: () => request<DeliveryState>('pocket_close', {}),
+  intraday: (market: Market, symbol: string, days: SessionCount, version: number, signal: AbortSignal) =>
+    request<Intraday>('intraday', { market, symbol, days, version }, signal),
+  indices: (m: Market, signal?: AbortSignal) => request<IndexData>('indices?m=' + m, undefined, signal),
+  indexChart: (m: Market, s: string, signal?: AbortSignal) =>
+    request<IndexData>('indices?m=' + m + '&symbol=' + encodeURIComponent(s), undefined, signal),
+  jointStudy: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./joint').JointReport | null }>('joint?m=' + m, undefined, signal),
+  longStudy: (m: Market, signal?: AbortSignal) =>
+    request<{ report: LongReport | null }>('long_study?m=' + m, undefined, signal),
+  samples: (
+    m: Market,
+    h: Horizon,
+    method: string,
+    created: string,
+    start: string,
+    end: string,
+    signal: AbortSignal,
+  ) =>
+    request<import('./long').PairedSamples>(
+      'samples?' + new URLSearchParams({ m, h, method, created, start, end }),
+      undefined,
+      signal,
+    ),
+  period: (m: Market, path: string, created: string, start: string, end: string, signal: AbortSignal) =>
+    request<import('./long').PeriodStats>(
+      'period?' + new URLSearchParams({ m, path, created, start, end }),
+      undefined,
+      signal,
+    ),
+  review: (
+    market: Market,
+    symbol: string,
+    h: number,
+    version: number,
+    signal: AbortSignal,
+    action?: 'start' | 'cancel',
+  ) =>
+    action
+      ? request<AnalystReview>('review', { market, symbol, h, version, action }, signal)
+      : request<AnalystReview>(
+          'review?m=' + market + '&symbol=' + encodeURIComponent(symbol) + '&h=' + h + '&version=' + version,
+          undefined,
+          signal,
+        ),
   home: () => request<Home>('home'),
+  eventStudy: (m: Market, signal?: AbortSignal) =>
+    request<{ id: number; report: import('./disclosures').EventStudy | null }>(
+      'event_study?m=' + m,
+      undefined,
+      signal,
+    ),
+  watchPreview: (codes: string) => request<import('./types').WatchPreview>('watch_preview', { codes }),
   status: () => request<Status>('status'),
+  checkOpen: () => request<Job>('check_open', {}),
   search: (q: string, m: Market, signal?: AbortSignal) =>
     request<Stock[]>('search?m=' + m + '&q=' + encodeURIComponent(q), undefined, signal),
   stock: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Detail>('stock?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  financials: (m: Market, symbol: string, signal?: AbortSignal) =>
+    request<Financials>('financials?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  history: (m: Market, symbol: string, signal?: AbortSignal) =>
+    request<{ id: number; chart: Bar[]; source: string }>(
+      'history?m=' + m + '&symbol=' + encodeURIComponent(symbol),
+      undefined,
+      signal,
+    ),
   stocks: (m: Market, signal?: AbortSignal) =>
     request<{ id: number; market: Market; items: Stock[] }>('stocks?m=' + m, undefined, signal),
   feed: (m: Market, signal?: AbortSignal) =>
@@ -66,6 +167,17 @@ export const api = {
   refresh: (market: Market | 'all', mode: Mode, symbol?: string) =>
     request<Job>('refresh', { market, mode, symbol }),
   cancel: () => request<Job>('cancel', {}),
-  update: (action: 'holding' | 'settings' | 'watch' | 'save' | 'journal', payload: object) =>
-    request<{ ok: boolean; revision: number }>(action, payload),
+  update: (
+    action:
+      | 'holding'
+      | 'settings'
+      | 'watch'
+      | 'watch_group'
+      | 'save'
+      | 'journal'
+      | 'opening_updates'
+      | 'watch_close'
+      | 'filter_preset',
+    payload: object,
+  ) => request<{ ok: boolean; revision: number }>(action, payload),
 }

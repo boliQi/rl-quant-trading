@@ -24,6 +24,8 @@ class Panel:
     lows: np.ndarray
     volume: np.ndarray
     raw: np.ndarray
+    constraints: np.ndarray | None = None
+    turnover: np.ndarray | None = None
 
     def at(self, mask: np.ndarray | slice) -> Panel:
         return Panel(
@@ -37,6 +39,8 @@ class Panel:
             self.lows[mask],
             self.volume[mask],
             self.raw[mask],
+            self.constraints[mask] if self.constraints is not None else None,
+            self.turnover[mask] if self.turnover is not None else None,
         )
 
 
@@ -150,9 +154,10 @@ class LatestFactors:
         }
 
 
-def training_dates(p: Panel, days, step=5):
+def training_dates(p: Panel, days, step=5, *, anchor=None):
     # Fix the sample grid at the first validation day, independent of a rolling history's left edge.
-    anchor = np.searchsorted(p.dates, 20240101)
+    if anchor is None:
+        anchor = np.searchsorted(p.dates, 20240101)
     return (days - anchor) % step == 0
 
 
@@ -183,7 +188,9 @@ def factors(
     raw["high20"], raw["low20"] = high20, low20
     raw["range"] = (c[t] - low20) / np.maximum(high20 - low20, 0.0001)
     raw["position"] = (c[t] - p.lows[t]) / np.maximum(0.0001, p.highs[t] - p.lows[t])
-    raw["amount20"] = rolling(p.raw * p.volume, 20, "median", 16)[t]
+    turnover = p.raw * p.volume if p.turnover is None else p.turnover
+    raw["amount20"] = rolling(turnover, 20, "median", 16)[t]
+    del turnover
     raw["volumePulse"] = rolling(p.volume, 3, minimum=2)[t] / np.maximum(
         1, rolling(p.volume, 20, minimum=16)[t]
     )

@@ -7,7 +7,10 @@ import { names, num, pct } from '../format'
 import type { Study, Method } from '../types'
 const props = defineProps<{ study: Study }>()
 const data = computed(() => props.study.monthly)
-const reports = computed(() => data.value?.finance)
+const useAlternative = ref(false)
+const reports = computed(() =>
+  useAlternative.value && data.value?.alternative ? data.value.alternative : data.value?.finance,
+)
 const keys: Method[] = ['rule', 'momentum', 'rolling', 'blend']
 const visible = ref(false),
   confirm = ref(false)
@@ -25,8 +28,8 @@ function exportReport() {
   if (!reports.value) return
   csv(
     '历史财报覆盖-' + market.value + '-' + props.study.horizon + '日',
-    ['信号日', '当期有效财报覆盖率', '是否纳入对照'],
-    reports.value.dates.map((r) => [r.day, r.coverage, r.included ? '是' : '否']),
+    ['信号日', '当期有效财报覆盖率', '是否纳入对照', '来源'],
+    reports.value.dates.map((r) => [r.day, r.coverage, r.included ? '是' : '否', reports.value?.source]),
   )
 }
 function run() {
@@ -49,9 +52,9 @@ function run() {
     <div class="hint caution" v-if="confirm">
       <CircleHelp />
       <div class="grow">
-        将读取 {{ study.benchmark }} 的逐月成分档案{{
-          market === 'hk' ? '' : '和历季财报'
-        }}，首次下载可能需要数分钟。请先在数据中心扩充日线，以免历史报价覆盖不足。本次复核不会改动当前计划。
+        将读取
+        {{ study.benchmark }}
+        的逐月成分档案和可用的历史财报，首次下载可能需要数分钟。请先在数据中心扩充日线，以免历史报价覆盖不足。本次复核不会改动当前计划。
       </div>
       <button class="btn sm" @click="confirm = false">取消</button>
       <button class="btn sm primary" @click="run">开始复核</button>
@@ -137,6 +140,11 @@ function run() {
         加入财报的影响
         <span class="pill">近似复核</span>
       </h2>
+      <select v-if="data?.alternative" v-model="useAlternative" aria-label="切换财报对照来源">
+        <option :value="false">{{ data.finance?.source }}</option>
+        <option :value="true">{{ data.alternative.source }}</option>
+      </select>
+      <small v-else-if="reports.source">{{ reports.source }}</small>
       <button class="btn sm" @click="exportReport">
         <Download />
         导出披露覆盖
@@ -183,13 +191,14 @@ function run() {
           成长性替换相应量价权重。只连接两组共有的合格周期，区间可能不连续。
         </template>
         <template v-else>保留期数不足 {{ reports.minPeriods }} 期，暂不展示表现。</template>
+        <template v-if="data?.alternative">不同来源分别检验，覆盖日期和会计口径可能不同。</template>
         财报仍可能被事后修订，部分年份缺失，请谨慎解释。
       </span>
     </div>
   </section>
   <div v-else-if="market === 'hk' && data" class="hint">
     <CircleHelp />
-    <span>当前港股财报来源缺少准确披露日期。财务指标只用于当前研究，跳过历史财报复核。</span>
+    <span>本次复核未取得可用的港股披露日期档案。导入带日期的财报后可重新复核。</span>
   </div>
 </template>
 <style scoped>

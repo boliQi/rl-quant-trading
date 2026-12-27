@@ -1,0 +1,94 @@
+import type { Horizon, Market, Num } from './types'
+
+export interface Lead {
+  kind?: string
+  day: string
+  source: string
+  title: string
+  url: string
+}
+export interface Note {
+  name: string
+  symbol: string
+  sector: string
+  price: number
+  change: Num
+  score: number
+  rank: number
+  entry: string
+  opening: string
+  midReview: string
+  secondReview?: string | null
+  expires: string
+  condition: string
+  exit: string
+  levels: { low: number; high: number; invalid: number; review: number }
+  spark: number[]
+  reason: string[]
+  blockers: string[]
+  warnings: string[]
+  leads: Lead[]
+  events: Lead[]
+}
+export interface BriefMarket {
+  market: Market
+  name: string
+  currency: string
+  asOf: string
+  created: string
+  stale: boolean
+  index: { name: string; price: number; r1: Num }
+  breadth: { up: number; down: number; flat: number }
+  rated: number
+  risk: { state: string; reasons: string[] }
+  groups: Record<Horizon, { notes: string[]; items: Note[] }>
+}
+export interface BriefReport {
+  created: string
+  markets: BriefMarket[]
+}
+export interface DeliveryState {
+  state: 'idle' | 'active' | 'closed' | 'claimed' | 'expired'
+  remaining: number
+}
+export interface DeliveryInfo extends DeliveryState {
+  hosts: string[]
+  report: BriefReport
+}
+export const windows: Horizon[] = ['5', '63']
+export const tenor = (h: Horizon) => (h === '5' ? '短期 · 5 日' : '中长期 · 63 日')
+export const px = (x: number, m: Market) => x.toFixed(m === 'hk' ? 3 : 2)
+export const signed = (n: Num) => (n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(2) + '%')
+export const tint = (n: Num) => (n == null || n === 0 ? '' : n > 0 ? 'hot' : 'cool')
+export function timestamp(iso: string) {
+  const date = new Date(iso)
+  const part = (v: number) => String(v).padStart(2, '0')
+  return (
+    date.getFullYear() +
+    '-' +
+    part(date.getMonth() + 1) +
+    '-' +
+    part(date.getDate()) +
+    ' ' +
+    part(date.getHours()) +
+    ':' +
+    part(date.getMinutes())
+  )
+}
+export function trace(values: number[]) {
+  if (values.length < 2) return ''
+  const lo = Math.min(...values),
+    range = Math.max(...values) - lo
+  return values
+    .map((v, i) =>
+      [
+        ((i / (values.length - 1)) * 84).toFixed(1),
+        range ? (29 - (27 * (v - lo)) / range).toFixed(1) : '15',
+      ].join(','),
+    )
+    .join(' ')
+}
+export function gate(p: Note, now: number) {
+  if (now >= Date.parse(p.opening)) return '开盘已过'
+  return p.blockers.length ? '仅观察' : '模拟候选'
+}

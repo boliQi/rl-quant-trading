@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 import math
+import re
 
 from .markets import SHANGHAI, stamp
 from .net import Client, FeedError
@@ -55,15 +56,54 @@ def rows(
     raise FeedError(f"{name} 分页数超过预期")
 
 
+def _company(record):
+    def clean(k, size=90):
+        v = " ".join(str(record.get(k) or "").split())
+        return v[:size].rstrip() + "…" if len(v) > size else v
+
+    return {
+        "fullName": clean("ORG_NAME"),
+        "business": clean("MAIN_BUSINESS", 280) or clean("ORG_PROFILE", 280),
+        "region": clean("PROVINCE") or clean("COUNTRY") or clean("REG_PLACE"),
+        "founded": clean("FOUND_DATE")[:10],
+        "exchange": clean("TRADE_MARKETT") or clean("BELONG_MARKET"),
+        "industry": clean("EM2016") or clean("BELONG_INDUSTRY"),
+    }
+
+
+def _a_profiles(client):
+    fields = "SECUCODE,SECURITY_NAME_ABBR,ORG_CODE,ORG_NAME,MAIN_BUSINESS,PROVINCE,LISTING_DATE,FOUND_DATE,EM2016,TRADE_MARKETT,SECURITY_TYPEE"
+    records = {}
+    for r in rows(
+        client,
+        "RPT_F10_BASIC_ORGINFO",
+        fields,
+        where='(SECURITY_TYPEE="A股")',
+        api=CN_DC,
+        sort="SECUCODE",
+    ):
+        symbol = r["SECUCODE"]
+        if r["SECURITY_TYPEE"] != "A股" or not re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", symbol):
+            continue
+        records[symbol] = {
+            "name": r["SECURITY_NAME_ABBR"],
+            "orgCode": r.get("ORG_CODE"),
+            "listed": (r.get("LISTING_DATE") or "")[:10],
+            "sector": (r.get("EM2016") or "").split("-")[-1],
+            "company": _company(r),
+        }
+    return records
+
+
 def profiles(client: Client, market: str) -> dict[str, dict]:
     if market == "cn":
-        return {}
-    columns = "SECUCODE,SECURITY_CODE,SECURITY_NAME_ABBR,BELONG_INDUSTRY,BELONG_MARKET,ORG_CODE"
+        return _a_profiles(client)
+    columns = "SECUCODE,SECURITY_CODE,SECURITY_NAME_ABBR,BELONG_INDUSTRY,BELONG_MARKET,ORG_CODE,ORG_NAME,FOUND_DATE"
     if market == "hk":
-        columns += ",TRADE_UNIT,LISTING_DATE,ORG_EN_ABBR,CURRENCY"
+        columns += ",TRADE_UNIT,LISTING_DATE,ORG_EN_ABBR,CURRENCY,MAIN_BUSINESS,REG_PLACE"
         where = '(BELONG_MARKET in ("香港主板","香港创业板"))'
     else:
-        columns += ",SECURITY_TYPE"
+        columns += ",SECURITY_TYPE,COUNTRY,ORG_PROFILE"
         where = '(SECURITY_TYPE in ("美股","美国存托凭证"))'
     records = {}
     for r in rows(client, f"RPT_{market.upper()}F10_INFO_ORGPROFILE", columns, where=where):
@@ -76,6 +116,7 @@ def profiles(client: Client, market: str) -> dict[str, dict]:
             "sector": r["BELONG_INDUSTRY"],
             "orgCode": r.get("ORG_CODE"),
             "securityType": r.get("SECURITY_TYPE"),
+            "company": _company(r),
             "listed": (r.get("LISTING_DATE") or "")[:10],
             "tradeLot": int(number(r.get("TRADE_UNIT"), 0)),
             **(
@@ -138,7 +179,7 @@ def _cn(client, today, *, periods=None):
             )
 
 
-def _other(client, market, today, *, start=None, end=None):
+def _other(client, market, today, *, start=None, end=None, annual_only=False):
     is_us = market == "us"
     report = "RPT_USF10_FN_GMAININDICATOR" if is_us else "RPT_HKF10_FN_MAININDICATOR"
     profit = "PARENT_HOLDER_NETPROFIT" if is_us else "HOLDER_PROFIT"
@@ -155,7 +196,9 @@ def _other(client, market, today, *, start=None, end=None):
     where = f"(REPORT_DATE>='{start or cutoff}')"
     if end:
         where += f"(REPORT_DATE<'{end}')"
-    if is_us:
+    if annual_only:
+        where += '(DATE_TYPE_CODE="001")'
+    elif is_us:
         where += '(DATE_TYPE_CODE in ("003","006","007","008","001"))'
     for r in rows(client, report, fields, where=where, sort="SECUCODE,REPORT_DATE,DATE_TYPE_CODE"):
         if is_us and not r["SECUCODE"].endswith((".N", ".O", ".A")):
@@ -178,7 +221,9 @@ def _other(client, market, today, *, start=None, end=None):
                 "debt": number(r["DEBT_ASSET_RATIO"]),
                 "eps": number(r["BASIC_EPS"]),
                 "cashPerShare": number(r.get("PER_NETCASH_OPERATE")),
-                "ccy": r.get("CURRENCY_ABBR") or r.get("CURRENCY") or "",
+                # On the HK feed CURRENCY can refer to the trading currency
+                # even when the amount columns were converted to renminbi.
+                "ccy": (r.get("CURRENCY_ABBR") or r.get("CURRENCY") or "") if is_us else "",
                 **(
                     {
                         "periodType": r.get("REPORT_TYPE"),
@@ -192,7 +237,7 @@ def _other(client, market, today, *, start=None, end=None):
         )
 
 
-def _us_financials(client, today, *, start=None, end=None):
+def _us_financials(client, today, *, start=None, end=None, annual_only=False):
     fields = (
         "SECUCODE,SECURITY_CODE,REPORT_DATE,DATE_TYPE_CODE,NOTICE_DATE,TOTAL_INCOME,"
         "TOTAL_INCOME_YOY,PARENT_HOLDER_NETPROFIT,PARENT_HOLDER_NETPROFIT_YOY,ROE,"
@@ -201,7 +246,11 @@ def _us_financials(client, today, *, start=None, end=None):
     where = f"(REPORT_DATE>='{start or today - timedelta(days=190)}')"
     if end:
         where += f"(REPORT_DATE<'{end}')"
-    where += '(DATE_TYPE_CODE in ("003","006","007","008","001"))'
+    where += (
+        '(DATE_TYPE_CODE="001")'
+        if annual_only
+        else '(DATE_TYPE_CODE in ("003","006","007","008","001"))'
+    )
     for kind in ("B", "I"):
         for r in rows(
             client,

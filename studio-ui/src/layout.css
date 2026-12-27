@@ -98,6 +98,37 @@
   color: #62e2c6;
   stroke-width: 2.1;
 }
+.inbox-bell {
+  position: relative;
+}
+.inbox-bell b {
+  position: absolute;
+  min-width: 15px;
+  right: 0;
+  top: 0;
+  padding: 0 3px;
+  line-height: 15px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: white;
+  background: #c05221;
+}
+.nav-number.nav-alert {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #ffce7a;
+  background: #563e251f;
+}
+.nav-number.nav-alert svg {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 680px) {
+  .app-head:has(.market-modes) .inbox-bell {
+    display: none;
+  }
+}
 .nav-number {
   margin-left: auto;
   color: #b3c6d3;
@@ -336,6 +367,17 @@
 }
 .app-loading {
   height: 100%;
+}
+.content.quote-workspace {
+  padding: 12px 14px 7px;
+  gap: 8px;
+  max-width: none;
+}
+.quote-workspace .disclaimer {
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  font-size: 11px;
 }
 .disclaimer {
   display: flex;
@@ -650,5 +692,75 @@
   }
   .top-grid .plan-preview .preview-graph {
     min-height: 106px;
+  }
+}
+
+.market-modes {
+  margin-left: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.market-modes > button {
+  flex-shrink: 0;
+}
+@media (max-width: 670px) {
+  .app-head:has(.market-modes) h1 {
+    display: none;
+  }
+  .market-modes {
+    margin: 0;
+  }
+  .market-modes button {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+}
+@media (max-width: 390px) {
+  .app-head:has(.market-modes) .theme-btn {
+    display: none;
+  }
+}
+
+.market-modes .compact-label {
+  display: none;
+}
+@media (min-width: 761px) and (max-width: 1320px) {
+  .app-head:has(.market-modes) .search-trigger {
+    width: 34px;
+    justify-content: center;
+    padding: 0;
+    color: var(--sub);
+    border: 0;
+    background: none;
+  }
+  .app-head:has(.market-modes) .search-trigger :is(kbd, span) {
+    display: none;
+  }
+}
+@media (max-width: 855px), (min-width: 981px) and (max-width: 1100px) {
+  .market-modes .full-label {
+    display: none;
+  }
+  .market-modes .compact-label {
+    display: inline;
+  }
+  .app-head:has(.market-modes) .market-modes > button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 430px) {
+  .app-head:has(.market-modes) .market-modes > button {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .app-head:has(.market-modes) {
+    gap: 2px;
+    padding-inline: 7px;
+  }
+  .app-head:has(.market-modes) .head-actions {
+    gap: 2px;
   }
 }

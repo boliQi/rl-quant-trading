@@ -56,13 +56,15 @@ def labels(p: Panel, f: Factors, horizon: int):
     return out, end
 
 
-def _train(p, f, target, end, split: int, horizon: int):
+def _train(p, f, target, end, split: int, horizon: int, *, since=20220101, anchor=None):
     """Fit only on labels that have matured before the split (including the exit)."""
     report = {"backend": "rule", "rows": 0, "lastLabel": None, "split": iso(split)}
     ready = (end < len(p.dates)) & (p.dates[np.minimum(end, len(p.dates) - 1)] < split)
-    ready &= p.dates[f.days] >= 20220101
+    ready &= p.dates[f.days] >= since
     # Training dates are fixed by the calendar, independent of any out-of-sample prices.
-    samples = np.flatnonzero(ready & training_dates(p, f.days, 5 if horizon == 5 else 10))
+    samples = np.flatnonzero(
+        ready & training_dates(p, f.days, 5 if horizon == 5 else 10, anchor=anchor)
+    )
     if len(samples) < 12:
         return None, report
     y = target[samples]

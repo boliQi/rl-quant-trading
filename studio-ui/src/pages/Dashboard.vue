@@ -13,8 +13,10 @@ import {
   ListFilter,
   ArrowUpRight,
   ShieldCheck,
+  ChartNoAxesCombined,
 } from '@lucide/vue'
-import { active, go, market, horizon, openStock, openSector, version } from '../state'
+import { active, go, market, horizon, openStock, openSector, version, inspectHistory } from '../state'
+import { armNames } from '../long'
 import { num, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
 import MarketCards from '../components/MarketCards.vue'
@@ -22,6 +24,7 @@ import EmptyMarket from '../components/EmptyMarket.vue'
 import PeriodToggle from '../components/PeriodToggle.vue'
 
 const basket = computed(() => active.value.plans[horizon.value])
+const test = computed(() => basket.value?.history)
 const selected = ref(0)
 const plan = computed(() => basket.value.items[selected.value] || basket.value.items[0])
 const sectors = computed(() => active.value.breadth.sectors)
@@ -152,7 +155,8 @@ function select(index: number) {
         >
           <TriangleAlert v-if="basket.diagnostic.notes.length" />
           <ShieldCheck v-else />
-          <span class="ellipsis">
+          <span class="risk-copy">
+            <b>近期验证</b>
             {{
               basket.diagnostic.scale === 0
                 ? basket.diagnostic.notes[0] + '，暂停模拟建仓'
@@ -163,6 +167,24 @@ function select(index: number) {
           </span>
           <span class="rows push">
             验证详情
+            <ChevronRight />
+          </span>
+        </button>
+        <button
+          v-if="test"
+          class="across"
+          @click="inspectHistory(market, horizon)"
+          :title="armNames[test.method] + ' · ' + test.benchmark + '历史成分，按各起点组比较，仅检验量价。'"
+        >
+          <ChartNoAxesCombined />
+          <span>量价检验 {{ test.start.slice(0, 4) }}–{{ test.end.slice(0, 4) }}</span>
+          <span>
+            最深回撤
+            <b class="down">{{ pct(test.drawdown, 1) }}</b>
+          </span>
+          <span class="phase-count">超越持有指数 {{ test.beat }} / {{ test.phases }} 组</span>
+          <span class="push rows">
+            跨年代检验
             <ChevronRight />
           </span>
         </button>
@@ -504,6 +526,53 @@ function select(index: number) {
 .test-note.caution {
   background: var(--gold-bg);
   color: var(--gold);
+}
+.risk-copy {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.risk-copy b {
+  margin-right: 7px;
+}
+.across {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--sub);
+  font-size: 12px;
+  text-align: left;
+  margin: -3px 22px 14px;
+  flex-wrap: wrap;
+  line-height: 1.35;
+}
+.across .lucide {
+  width: 15px;
+  height: 15px;
+  color: var(--brand);
+}
+.across .push {
+  color: var(--brand);
+  gap: 3px;
+  white-space: nowrap;
+}
+.across:hover .push {
+  text-decoration: underline;
+}
+@media (max-width: 1430px) {
+  .phase-count {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .across {
+    margin-inline: 14px;
+    gap: 5px 8px;
+    font-size: 11px;
+  }
+  .across > .lucide {
+    display: none;
+  }
 }
 .test-note > .lucide {
   width: 16px;

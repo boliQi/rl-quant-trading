@@ -10,6 +10,7 @@ import unicodedata
 from .events import ANNOUNCE, evidence
 from .markets import SHANGHAI, stamp
 from .net import Cancelled, FeedError
+from .store import unpack
 
 log = logging.getLogger(__name__)
 # No inference from a quarter end alone. Issuer, report kind, period and title must agree.
@@ -58,7 +59,7 @@ def matches(period: str, title: str, category: str) -> bool:
     )
 
 
-def parse(row, codes, period, now):
+def parse(row, codes, period, now, *, archival=False):
     key = row.get("art_code") or ""
     if not re.fullmatch("AN[0-9]+", key):
         return None
@@ -74,8 +75,17 @@ def parse(row, codes, period, now):
     category = " ".join(v.get("column_name") or "" for v in row.get("columns") or [])
     if not matches(period, title, category):
         return None
+    date_only = archival and not row.get("display_time")
     try:
-        event = datetime.fromisoformat(row["display_time"][:19]).replace(tzinfo=SHANGHAI)
+        if date_only:
+            # Older source rows retain the notice day but not the publication
+            # time. Keep only the date, and only for historical F10 links.
+            when = date.fromisoformat(row["notice_date"][:10])
+            if when >= now.astimezone(SHANGHAI).date() - timedelta(days=305):
+                return None
+            event = datetime.combine(when, datetime.min.time(), SHANGHAI)
+        else:
+            event = datetime.fromisoformat(row["display_time"][:19]).replace(tzinfo=SHANGHAI)
     except (KeyError, TypeError, ValueError):
         return None
     day = event.date()
@@ -83,7 +93,7 @@ def parse(row, codes, period, now):
         return None
     if str(day) != (row.get("notice_date") or "")[:10]:
         return None
-    return evidence(
+    item = evidence(
         title,
         f"https://data.eastmoney.com/notices/detail/{code}/{key}.html",
         event,
@@ -92,17 +102,22 @@ def parse(row, codes, period, now):
         now,
         code=codes[code],
         extra=category,
+        precision="date" if date_only else "time",
     )
+    return {**item, "published": str(day)} if date_only and item else item
 
 
-def fetch(client, period, symbols, now, budget):
+def fetch(client, period, symbols, now, budget, *, archival=False):
     codes = {s[:5]: s for s in symbols}
     start = date.fromisoformat(period)
     end = min(start + timedelta(days=120), now.astimezone(SHANGHAI).date())
     found = defaultdict(dict)
     seen = set()
     expected = None
-    for page in range(1, 5):
+    # A takeover can generate over a thousand dealing disclosures in a single
+    # interval. Only expand an isolated historical lookup, still within budget.
+    maximum = 16 if archival and len(symbols) == 1 else 4
+    for page in range(1, maximum + 1):
         client.check()
         if not next(budget, None):
             raise FeedError("本次业绩公告核对已达上限")
@@ -116,14 +131,16 @@ def fetch(client, period, symbols, now, budget):
             begin_time=str(start + timedelta(days=1)),
             end_time=str(end),
         )
-        data = client.json(ANNOUNCE, params=params, gap=1.1, timeout=12)["data"]
+        data = client.json(ANNOUNCE, params=params, gap=2.3 if archival else 1.1, timeout=12)[
+            "data"
+        ]
         total = int(data["total_hits"])
         if int(data["page_index"]) != page or expected not in (None, total):
             raise FeedError("业绩公告页码或总数变化")
         expected = total
         for row in data["list"]:
             seen.add(row.get("art_code"))
-            item = parse(row, codes, period, now)
+            item = parse(row, codes, period, now, archival=archival)
             if item:
                 found[item["symbol"]][item["url"]] = item
         if page >= math.ceil(total / 100):
@@ -133,14 +150,30 @@ def fetch(client, period, symbols, now, budget):
     raise FeedError("公告过多，无法核实完整期间")
 
 
-def attach(db, client, rows, symbols, now, *, offline=False):
+def available(db, rows):
+    """Load only the latest matching period of each issuer in one SQLite read."""
+    with db.db() as con:
+        records = con.execute(
+            "SELECT item,payload FROM records WHERE kind=? AND market='hk'", (KEY,)
+        )
+        result = {}
+        for key, payload in records:
+            code, _, period = key.partition(":")
+            if period and (rows.get(code, {}).get("report") or {}).get("period") == period:
+                result[code] = unpack(payload)
+    return result
+
+
+def attach(db, client, rows, symbols, now, *, offline=False, include_cached=False):
     """Attach a separate source only to current research. The archive keeps its own dates."""
     pending = defaultdict(list)
     observed = {}
     usable = {}
     wanted = []
     today = now.astimezone(SHANGHAI).date()
-    for code in dict.fromkeys(symbols):
+    cached = available(db, rows) if include_cached else {}
+    targets = dict.fromkeys(symbols)
+    for code in dict.fromkeys([*targets, *cached]):
         report = rows.get(code, {}).get("report") or {}
         if not re.fullmatch(r"0\d{4}\.HK", code) or not standard_report(report):
             continue
@@ -148,19 +181,21 @@ def attach(db, client, rows, symbols, now, *, offline=False):
         age = (today - date.fromisoformat(period)).days
         if not 0 < age <= 305:
             continue
-        wanted.append(code)
-        old = db.get(KEY, "hk", code + ":" + period)
+        old = cached.get(code) if include_cached else db.get(KEY, "hk", code + ":" + period)
         if old:
             elapsed = now - datetime.fromisoformat(old["fetched"])
             ttl = timedelta(
                 days=30 if old.get("item") and age > 120 else 7 if old.get("item") else 2
             )
             if timedelta() <= elapsed < ttl:
+                wanted.append(code)
                 observed[code] = old["fetched"]
                 if old.get("item"):
                     usable[code] = old["item"]
                 continue
-        pending[period].append(code)
+        if code in targets:
+            wanted.append(code)
+            pending[period].append(code)
     if not wanted:
         return None
     requests = iter(range(1, MAX_REQUESTS + 1))
@@ -185,15 +220,21 @@ def attach(db, client, rows, symbols, now, *, offline=False):
                     db.put(KEY, "hk", {"fetched": fetched, "item": item}, code + ":" + period)
                     if item:
                         usable[code] = item
+    matched = 0
     for code, item in usable.items():
-        if item["symbol"] == code and datetime.fromisoformat(item["published"]) <= now:
+        if (
+            item.get("precision") != "date"
+            and item["symbol"] == code
+            and datetime.fromisoformat(item["published"]) <= now
+        ):
             rows[code]["report"] = {**rows[code]["report"], "resultsNotice": item}
+            matched += 1
     missing = len(wanted) - len(observed)
     return {
         "kind": "reports",
         "name": LABEL,
         "url": "https://data.eastmoney.com/notices/",
-        "count": len(usable),
+        "count": matched,
         "requested": len(wanted),
         "failed": missing,
         "state": (

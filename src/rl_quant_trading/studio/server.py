@@ -1,4 +1,4 @@
-"""Loopback-only desktop service. No remote listener, broker credentials or trade routes."""
+"""Loopback-only desktop API. A separate opt-in reader can serve one public brief."""
 
 from __future__ import annotations
 
@@ -13,9 +13,12 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .jobs import Jobs
+from .intraday import Reader
+from . import handoff, pocket
+from .analyst import Reviews
 from .markets import MARKETS
 from .store import Store, dump
-from .views import Workspace, events_for
+from .views import Workspace, calendar_for, events_for
 
 logger = logging.getLogger(__name__)
 MIME = {
@@ -40,6 +43,9 @@ class Service(ThreadingHTTPServer):
         self.secret = secrets.token_urlsafe(24)
         self.view = Workspace(db)
         self.jobs = Jobs(self.view)
+        self.intraday = Reader(self.view)
+        self.delivery = handoff.Delivery()
+        self.reviews = Reviews(self.view)
         self.last_active = time.monotonic()
         self.payloads = {}
         self.lock = threading.RLock()
@@ -57,12 +63,49 @@ class Service(ThreadingHTTPServer):
             }
         if route == "home":
             return view.home()
+        if route == "pocket":
+            return {
+                "report": pocket.snapshot(view),
+                "hosts": handoff.interfaces(),
+                **self.delivery.status(),
+            }
+        if route == "pocket_status":
+            return self.delivery.status()
+        if route == "review":
+            return self.reviews.request(
+                "status", m, data.get("symbol"), int(data.get("h", 0)), int(data.get("version", 0))
+            )
         if route == "stocks":
             return view.listing(m)
+        if route == "rotation":
+            from .rotation import read
+
+            return read(view.state(m), int(data.get("span", "0")))
+        if route == "indices":
+            from .indices import quotes
+
+            return quotes(view.db, view.state(m), data.get("symbol", ""))
         if route == "search":
             return view.search(data.get("q", ""), m)
         if route == "stock":
             return view.detail(m, data.get("symbol", ""))
+        if route == "financials":
+            from .financial_history import timeline
+
+            return timeline(view.db, view.state(m), data.get("symbol", ""))
+        if route == "history":
+            from .views import chart_bundle
+
+            state = view.state(m)
+            symbol = data.get("symbol", "")
+            if symbol not in state["rows"]:
+                raise ValueError("找不到证券")
+            daily, source = chart_bundle(view.db, state, symbol, full=True)
+            return {
+                "id": state["id"],
+                "chart": daily,
+                "source": source or "日线",
+            }
         if route == "journal":
             return view.journal()
         if route == "forward":
@@ -87,17 +130,96 @@ class Service(ThreadingHTTPServer):
                         **monthly["studies"][h],
                     }
             return studies
+        if route == "long_study":
+            if m not in MARKETS:
+                raise ValueError("请选择有效市场")
+            return {"report": view.db.get("long_study", m)}
+        if route == "joint":
+            from .joint import KEY
+
+            if m not in MARKETS:
+                raise ValueError("请选择有效市场")
+            return {"report": view.db.get(KEY, m)}
+        if route == "period":
+            from .periods import read
+
+            return read(view.db, m, data)
+        if route == "samples":
+            from .periods import compare
+
+            return compare(view.db, m, data)
+        if route == "filing_history":
+            from .notice_history import search
+
+            return search(view.db, view.state(m), data)
         if route == "feed":
             state = view.state(m)
             return {"id": state["id"], "items": events_for(state)}
+        if route == "calendar":
+            state = view.state(m)
+            return {"id": state["id"], "items": calendar_for(state)}
+        if route == "disclosures":
+            from .disclosures import read
+
+            return read(
+                view.db, view.state(m), symbol=data.get("symbol", ""), day=data.get("day", "")
+            )
+        if route == "event_study":
+            from .event_study import KEY
+
+            snapshot = view.state(m)
+            result = view.db.get(KEY, m)
+            if result and result["asOf"] > snapshot["asOf"]:
+                result = None
+            return {"id": snapshot["id"], "report": result}
+        if route == "activity":
+            from .activity import read
+
+            return read(
+                view.db, view.state(m), symbol=data.get("symbol", ""), day=data.get("day", "")
+            )
         raise ValueError("读取请求无效")
 
     def dispatch_post(self, route, data):
+        if route == "watch_preview":
+            from .watchlists import preview
+
+            return preview(self.view, data.get("codes"))
+        if route == "pocket_open":
+            return self.delivery.start(data.get("host"), self.view, self.dist)
+        if route == "pocket_close":
+            self.delivery.close()
+            return self.delivery.status()
+        if route == "intraday":
+            return self.intraday.read(
+                data.get("market"),
+                data.get("symbol"),
+                data.get("days"),
+                data.get("version"),
+                busy=self.jobs.status()["running"],
+            )
+        if route == "review":
+            return self.reviews.request(
+                data.get("action"),
+                data.get("market"),
+                data.get("symbol"),
+                data.get("h"),
+                data.get("version"),
+            )
+        if route == "check_open":
+            return self.jobs.check_open()
         if route == "refresh":
             return self.jobs.start(data.get("market"), data.get("mode"), data.get("symbol", ""))
         if route == "cancel":
             return self.jobs.cancel()
         return self.view.mutate(route, data)
+
+    def server_close(self):
+        if hasattr(self, "delivery"):
+            self.delivery.close()
+        if hasattr(self, "reviews"):
+            self.reviews.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -224,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: values[-1] for k, values in parse_qs(split.query, max_num_fields=8).items()}
         market = query.get("m")
         if (
-            route in {"stocks", "feed", "study"}
+            route in {"stocks", "feed", "study", "calendar"}
             and market in MARKETS
             and "gzip" in self.headers.get("Accept-Encoding", "")
         ):

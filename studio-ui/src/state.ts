@@ -22,15 +22,63 @@ export const collapsed = ref(localStorage.getItem('collapsed') === 'yes')
 export const showNav = ref(false)
 export const showSearch = ref(false)
 export const refreshMenu = ref(false)
-export const drawer = shallowRef<{ m: Market; symbol: string; tab?: string; h: Horizon }>()
+export const drawer = shallowRef<{
+  m: Market
+  symbol: string
+  tab?: string
+  h: Horizon
+  activityDay?: string
+}>()
 export const industryFocus = ref('')
+export const sectorView = ref<'sectors' | 'rotation' | 'materials'>('sectors')
+export function openRotation() {
+  go('industry')
+  sectorView.value = 'rotation'
+}
 export const sectorLink = ref('')
-export const catalogLink = ref('')
+export const quoteLink = ref('')
+export const quoteFiling = shallowRef<{
+  market: Market
+  symbol: string
+  mark: import('./types').FilingMark
+}>()
+export const terminalMode = ref<'quote' | 'pulse' | 'activity' | 'index' | 'disclosure'>('quote')
+export const compareWall = ref(false)
+export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders'>('recent')
+export function inspectJoint(m: Market) {
+  go('validation', m)
+  validationScope.value = 'joint'
+}
+export function inspectHistory(m: Market, h: Horizon) {
+  horizon.value = h
+  go('validation', m)
+  validationScope.value = 'long'
+}
+export function viewQuote(m: Market, symbol: string, mark?: import('./types').FilingMark) {
+  quoteFiling.value = mark ? { market: m, symbol, mark } : undefined
+  terminalMode.value = 'quote'
+  quoteLink.value = symbol
+  go('terminal', m)
+}
+export const catalogLink = ref<{ group: string; depth?: string; exclusion?: string }>()
 export const notices = ref<{ id: number; message: string; type: 'info' | 'error' }[]>([])
 export const watches = computed(
   () => new Map((home.value?.watching || []).map((w) => [labelKey(w.market, w.symbol), w])),
 )
 export const isWatched = (m: Market, symbol: string) => watches.value.has(labelKey(m, symbol))
+export const watchGroups = computed(() => home.value?.watchGroups || [])
+export function inGroup(m: Market, symbol: string, group: string) {
+  const item = watches.value.get(labelKey(m, symbol))
+  if (!item) return false
+  if (!group) return true
+  return group === 'loose' ? !item.groups?.length : !!item.groups?.includes(group)
+}
+export const closeRules = computed(() =>
+  markets
+    .flatMap((m) => home.value?.markets[m]?.triggers || [])
+    .sort((a, b) => Number(b.unread) - Number(a.unread)),
+)
+export const unreadRules = computed(() => closeRules.value.filter((x) => x.unread).length)
 export const savedPlan = (p: Plan) =>
   saved.value.find(
     (x) => x.market === p.market && x.day === p.asOf && x.symbol === p.symbol && x.horizon === p.horizon,
@@ -54,6 +102,8 @@ export function dismiss(id: number) {
 export const message = (e: unknown) => (e instanceof Error ? e.message : '操作未完成')
 
 export function go(target: Page, m: Market = market.value) {
+  if (target !== 'industry' || page.value !== 'industry') sectorView.value = 'sectors'
+  if (target !== 'validation' || page.value !== 'validation') validationScope.value = 'recent'
   page.value = target
   market.value = m
   drawer.value = undefined
@@ -67,21 +117,22 @@ function fromHash() {
   const [p, m] = location.hash.replace(/^#\/?/, '').split('/')
   if (markets.includes(m as Market)) market.value = m as Market
   if (Object.hasOwn(pages, p)) page.value = p as Page
+  if (page.value !== 'validation') validationScope.value = 'recent'
   document.title = pages[page.value] + ' · 知衡投研'
   drawer.value = undefined
   document.getElementById('workspace')?.scrollTo(0, 0)
 }
-export function openStock(m: Market, symbol: string, tab?: string, h = horizon.value) {
+export function openStock(m: Market, symbol: string, tab?: string, h = horizon.value, activityDay?: string) {
   showSearch.value = false
   refreshMenu.value = false
-  drawer.value = { m, symbol, tab, h }
+  drawer.value = { m, symbol, tab, h, activityDay }
 }
 export function openSector(sector: string) {
   sectorLink.value = sector
   go('screener')
 }
-export function openGroup(group: string) {
-  catalogLink.value = group
+export function openGroup(group: string, filters: { depth?: string; exclusion?: string } = {}) {
+  catalogLink.value = { group, ...filters }
   go('screener')
 }
 export async function load(silent = false) {
@@ -120,6 +171,21 @@ async function poll() {
       else {
         expandedJob.value = false
         notify(status.job.cancelled ? '更新已取消，已保留完整结果' : '研究数据已更新')
+      }
+    }
+    const updates = home.value?.updates
+    if (
+      !document.hidden &&
+      updates?.enabled &&
+      !job.value?.running &&
+      !offline.value &&
+      !isLoading.value &&
+      markets.some((m) => updates.markets[m].state === 'pending')
+    ) {
+      const started = await api.checkOpen()
+      if (started.running) {
+        job.value = started
+        if (started.automatic) notify('正在更新到期市场的收盘资料与资讯，可随时取消')
       }
     }
   } catch {
@@ -167,8 +233,9 @@ export async function toggleWatch(m: Market, symbol: string, note?: string) {
   const enabled = note !== undefined || !isWatched(m, symbol)
   if (
     !enabled &&
-    watches.value.get(labelKey(m, symbol))?.note &&
-    !window.confirm('移出自选也会移除这条自选笔记。确认移出？')
+    (watches.value.get(labelKey(m, symbol))?.note ||
+      watches.value.get(labelKey(m, symbol))?.groups?.length) &&
+    !window.confirm('移出自选会一并清除此股的自选笔记和分组归属。确认移出？')
   )
     return false
   return change(

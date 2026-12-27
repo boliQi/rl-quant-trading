@@ -225,3 +225,36 @@ def test_announced_hk_distributions_use_the_ex_date_not_the_payment(monkeypatch)
     assert records[0]["symbol"] == SYMBOL
     assert records[0]["day"] == "2026-12-28" and records[0]["kind"] == "exDate"
     assert records[0]["url"].endswith("00555")
+
+
+def test_full_set_of_valid_cached_results_needs_no_additional_requests(store, monkeypatch):
+    monkeypatch.setattr(hk_results, "stamp", lambda: NOW.isoformat())
+    client = Source([news()])
+    hk_results.attach(store, client, {SYMBOL: financial_row()}, [SYMBOL], NOW)
+    rows = {SYMBOL: financial_row(), "00444.HK": financial_row()}
+    # The expanded cache must not introduce another network call for a non-priority issuer.
+    status = hk_results.attach(store, client, rows, [], NOW, include_cached=True)
+    assert status["count"] == status["requested"] == 1 and client.calls == 1
+    assert "resultsNotice" in rows[SYMBOL]["report"]
+    assert "resultsNotice" not in rows["00444.HK"]["report"]
+    rows[SYMBOL]["report"]["period"] = "2026-09-30"
+    assert hk_results.attach(store, client, rows, [], NOW, include_cached=True) is None
+
+
+def test_archived_hk_notice_day_never_supplies_a_false_publication_time():
+    doc = {
+        **news(),
+        "display_time": "",
+        "notice_date": "2024-08-21 00:00:00",
+        "title_ch": "截至2024年6月30日止六个月中期业绩公告",
+    }
+    args = (doc, {"00555": SYMBOL}, "2024-06-30", NOW)
+    assert hk_results.parse(*args) is None
+    item = hk_results.parse(*args, archival=True)
+    assert item["precision"] == "date" and item["published"] == item["day"] == "2024-08-21"
+    assert not hk_results.parse(
+        {**news(), "display_time": ""}, {"00555": SYMBOL}, PERIOD, NOW, archival=True
+    )
+    assert not hk_results.parse(
+        {**doc, "notice_date": "2024-11-30"}, {"00555": SYMBOL}, "2024-06-30", NOW, archival=True
+    )

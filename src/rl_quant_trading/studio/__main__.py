@@ -141,7 +141,7 @@ def serve(root: Path, dist: Path, *, desktop=True, port=0):
             # Edge throttles hidden windows, so tolerate long gaps between heartbeats.
             while True:
                 time.sleep(10)
-                if service.jobs.status()["running"]:
+                if service.jobs.status()["running"] or service.reviews.busy():
                     service.last_active = time.monotonic()
                 elif time.monotonic() - service.last_active > 240:
                     if _native_window_open(service.server_port):
@@ -179,7 +179,7 @@ def main():
     group.add_argument("--refresh", choices=["all", *MARKETS])
     parser.add_argument(
         "--mode",
-        choices=["daily", "research", "news", "expand", "cached", "rebuild"],
+        choices=["daily", "research", "news", "scan", "expand", "cached", "rebuild"],
         default="daily",
     )
     parser.add_argument("--port", type=int, default=0)

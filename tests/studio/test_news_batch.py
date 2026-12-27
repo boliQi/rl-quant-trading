@@ -174,3 +174,67 @@ def test_company_news_rejects_currency_pairs_foreign_ticker_collisions_and_quote
     assert context.mentions("Shipbuilder (NASDAQ:ECO) announces earnings", "us", other)
     canadian = {"symbol": "TRP", "name": "能源", "english": "TC Energy Corporation"}
     assert context.mentions("TC Energy (TSX:TRP) files a company update", "us", canadian)
+
+
+def test_company_names_preserve_the_original_title_and_disambiguate():
+    def test_title(title, name, code="06198.HK"):
+        return context.mentions(
+            title, "hk" if code.endswith(".HK") else "cn", {"symbol": code, "name": name}
+        )
+
+    assert test_title("深天马A发布年度报告", "深天马Ａ", "000050.SZ")
+    assert test_title("万科A拟回购", "万  科Ａ", "000002.SZ")
+    assert test_title("金山雲第三季收入增加", "金山云", "03896.HK")
+    assert test_title("中國銀行全年業績公布", "中国银行", "03988.HK")
+    assert test_title("港口(06198)年度分红报告", "青岛港")
+    assert test_title("港口 (6198.HK) 预告", "青岛港")
+    assert not test_title("遼寧艦返回青島港", "青岛港")
+    assert not test_title("港口(3)事项", "香港中华煤气", "00003.HK")
+    assert not test_title("招商證券首予某企業買入評級", "招商证券", "06099.HK")
+
+
+def test_rotation_preserves_ranked_quota_and_prevents_starvation():
+    rows, order = listing(213)
+    symbols = list(rows)
+    ranked = symbols[:120]
+    order = {5: ranked, 63: ranked[::-1]}
+    dates = {k: "2026-12-05T23:59:00+00:00" for k in symbols}
+    dates[ranked[90]] = "2026-11-30T08:00:00+00:00"
+    for x in (ranked[85], symbols[-2]):
+        del dates[x]
+    chosen = context.expanded_queue(rows, order, set(rows), set(), attempts=dates)
+    assert len(chosen) == len(set(chosen)) == 96
+    assert len(set(chosen) & set(ranked)) == 72
+    assert chosen[0:2] == [ranked[85], ranked[90]]
+    assert chosen[72] == symbols[-2]
+    # Even when all lookups have become stale, earlier misses/cold symbols take precedence.
+    seen = set(chosen)
+    for day in (9, 12, 15, 18):
+        for x in chosen:
+            dates[x] = f"2026-12-{day:02d}T02:10:00+00:00"
+        chosen = context.expanded_queue(rows, order, set(rows), set(), attempts=dates)
+        seen.update(chosen)
+    assert seen == set(rows)
+    outside = context.expanded_queue(rows, order, set(symbols[:-1]), set(ranked), attempts=dates)
+    assert len(outside) == 92 and not set(outside) & set(ranked)
+    assert symbols[-1] not in outside
+
+
+def test_failed_lookups_are_rotated_but_never_marked_as_checked(store, monkeypatch):
+    rows, order = listing(100)
+    attempts = []
+
+    def market_news(client, market, row, now):
+        attempts.append(row["symbol"])
+        raise FeedError("unavailable")
+
+    monkeypatch.setattr(events, "market_news", market_news)
+    args = (store, Client(), MARKETS["cn"], rows, [], NOW, {})
+    first, _ = context.company_context(*args, order=order, broaden=True)
+    assert len(first) == 72
+    assert set(store.news_attempts("cn")) == set(first)
+    assert all(v["newsIncomplete"] and not v["newsChecked"] for v in first.values())
+    assert not context._recent_articles(store, "cn", NOW, set(rows))
+    context.company_context(*args, order=order, broaden=True)
+    assert set(attempts) == set(rows)
+    assert not store.news_attempts("hk")

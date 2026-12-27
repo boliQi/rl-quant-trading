@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   ArrowUpRight,
   Database,
@@ -15,12 +15,58 @@ import {
   Info,
   X,
 } from '@lucide/vue'
-import { market, active, openGroup, refresh, job } from '../state'
+import { market, active, openGroup, refresh, job, home, change } from '../state'
 import { dt, num, amount, safeLink } from '../format'
 import EmptyMarket from '../components/EmptyMarket.vue'
 import type { Mode, Source } from '../types'
 const pending = ref<Mode>()
+watch(market, () => {
+  pending.value = undefined
+})
+const cadence = computed(() => home.value?.updates)
+const cycle = computed(() => cadence.value?.markets[market.value])
+const syncNames = {
+  pending: '待更新',
+  updated: '本期已更新',
+  failed: '本期失败，可手动重试',
+  settling: '等待收盘资料',
+  cancelled: '本期已取消',
+  attempted: '更新已开始，若中断请重试',
+  empty: '等待首次同步',
+}
+const toggling = ref(false)
+async function switchScope(event: Event) {
+  if (toggling.value || !cadence.value) return
+  const input = event.target as HTMLSelectElement
+  toggling.value = true
+  try {
+    await change(
+      'opening_updates',
+      { enabled: cadence.value.enabled, scope: input.value },
+      '已保存三地日更的新闻范围',
+    )
+  } finally {
+    toggling.value = false
+    input.value = cadence.value?.scope || 'focus'
+  }
+}
+async function checkChange() {
+  if (toggling.value) return
+  toggling.value = true
+  const enabled = !cadence.value?.enabled
+  try {
+    await change('opening_updates', { enabled }, enabled ? '已开启三地每日更新' : '已关闭每日更新')
+  } finally {
+    toggling.value = false
+  }
+}
 const c = computed(() => active.value.coverage)
+const batchLimit = computed(() => (c.value.newsBatchSize || 72) + (c.value.newsExtraSize ?? 24))
+const checkedAll = computed(
+  () =>
+    (c.value.ratedNewsChecked || 0) >= c.value.rated &&
+    (c.value.activeNewsChecked ?? c.value.traded) >= c.value.traded,
+)
 const sourceNames: Record<string, string> = {
   industry: '产业',
   wire: '快讯',
@@ -34,6 +80,8 @@ const sourceNames: Record<string, string> = {
   exchange: '披露',
   macro: '宏观',
   calendar: '日程',
+  activity: '两融与卖空',
+  disclosure: '交易披露',
 }
 const states: Record<string, string> = {
   ok: '可用',
@@ -48,10 +96,13 @@ const slots = computed(() => [
   { label: '交易名录', key: 'all', n: c.value.listings, tip: '公开证券目录，可能含旧代码' },
   { label: '有效成交', key: 'traded', n: c.value.traded, tip: '同日且成交额大于零' },
   {
-    label: '已载入日线',
+    label: '至少两日日线',
     key: '',
-    n: c.value.histories,
-    tip: '历史范围目标 ' + num(c.value.target, 0) + ' 只',
+    n: c.value.historyDepth?.['2'] ?? c.value.histories,
+    tip:
+      c.value.historyDepth?.['2'] != null
+        ? '另有 ' + num(c.value.histories - c.value.historyDepth['2'], 0) + ' 只仅单日'
+        : '历史范围目标 ' + num(c.value.target, 0) + ' 只',
   },
   { label: '进入评分', key: 'rated', n: c.value.rated, tip: '时效、流动性与风险筛选后' },
 ])
@@ -64,11 +115,13 @@ function sourceInfo(s: Source) {
     directory: '只',
     reports: '只',
     bars: '只',
-    index: '日',
+    index: s.name.includes('指数行情') ? '条' : '日',
     issuer: '只',
     exchange: '只',
     macro: '项',
     calendar: '条',
+    activity: '只',
+    disclosure: '只',
   }
   return num(s.count, 0) + ' ' + (unit[s.kind as keyof typeof unit] || '')
 }
@@ -116,6 +169,10 @@ function run() {
           <Download />
           扩充日线
         </button>
+        <button class="btn" @click="pending = 'scan'" :disabled="job?.running || active.stale">
+          <Newspaper />
+          补查全名录新闻
+        </button>
         <button class="btn" @click="refresh(market, 'cached')" :disabled="job?.running">
           <History />
           仅用缓存重算
@@ -126,10 +183,12 @@ function run() {
         <TriangleAlert />
         <div class="grow">
           {{
-            pending === 'expand'
-              ? '仅补充缺少或落后的历史日线，会向多个公开来源发出限速请求。'
-              : '重新下载目标股票的历史记录。已有本机版本可用时，建议先用增量更新。'
-          }}大样本可能耗时数小时。已下载的日线会保留，可以中途停止。
+            pending === 'scan'
+              ? '先查评分股，再查其余名录，含停牌及当日无有效成交的记录。复用 48 小时内的查询，不补做每家公司的公告核查。'
+              : pending === 'expand'
+                ? '为同日有成交的股票补充缺少或落后的日线，包含风控排除项。按来源限制访问频率。'
+                : '重新下载目标股票的历史记录。已有本机版本可用时，建议先用增量更新。'
+          }}大样本可能耗时数小时。可以中途停止并续传，完整结果生成后才替换当前版本。
         </div>
         <button class="btn sm" @click="run">开始</button>
         <button class="icon sm" aria-label="取消" @click="pending = undefined"><X /></button>
@@ -137,6 +196,94 @@ function run() {
       <p>
         日常更新优先接续上一交易日，优先补充持仓、自选和跟踪中的股票。较大缺口可用「扩充日线」补齐。资讯和财报按各自缓存时间复用。
       </p>
+      <div class="cadence between wrap" v-if="cadence && cycle">
+        <div class="grow">
+          <h4>
+            每日更新 · 三地市场
+            <small v-if="cadence.enabled">{{ syncNames[cycle.state] }}</small>
+          </h4>
+          <p>
+            软件在前台使用时，各市场收盘约 45
+            分钟后检查一次。休市日更新资讯和重点公告。关闭软件时不运行，重新打开补最近一期。
+          </p>
+          <small>
+            当前市场上次在线更新 {{ cycle.lastSuccess ? dt(cycle.lastSuccess, true) : '暂无记录' }} · 下期检查
+            {{ dt(cycle.next, true) }} 北京时间
+          </small>
+        </div>
+        <button
+          type="button"
+          class="btn sm"
+          role="switch"
+          :aria-checked="cadence.enabled"
+          aria-label="三地每日更新"
+          :disabled="toggling"
+          @click="checkChange"
+        >
+          <i></i>
+          {{ cadence.enabled ? '已开启' : '开启每日更新' }}
+        </button>
+        <div class="news-scope" v-if="cadence.enabled">
+          <label>
+            逐股新闻
+            <select
+              :value="cadence.scope || 'focus'"
+              :disabled="toggling || job?.running"
+              @change="switchScope"
+            >
+              <option value="focus">重点股票</option>
+              <option value="batch">重点 + 分行业补查</option>
+              <option value="active">全部成交股</option>
+              <option value="directory">全部名录（含无成交）</option>
+            </select>
+          </label>
+          <small v-if="cadence.scope === 'active' || cadence.scope === 'directory'" class="warn">
+            先完成到期市场的行情和重点核查，再逐股补查新闻，复用近 20
+            小时的查询。三地可能需要数小时，可随时停止。
+          </small>
+          <small v-else-if="cadence.scope === 'batch'">
+            更新重点股票后，每个市场再补查最多 {{ batchLimit }} 只，优先查还没查过或最久未查的股票。近 48
+            小时有效查询会复用。
+          </small>
+          <small v-else>优先检查计划候选、持仓、自选和跟踪中的股票。可在上方手动补查。</small>
+        </div>
+      </div>
+      <div class="depth" v-if="c.historyDepth">
+        <strong>当期研究窗口</strong>
+        <span v-for="n in [126, 252, 756, 1260]" :key="n">
+          ≥ {{ num(n, 0) }} 日
+          <b>{{ num(c.historyDepth[String(n)], 0) }} 只</b>
+        </span>
+        <span>
+          日线待补
+          <b>{{ num(c.missingHistories || 0, 0) }} 只</b>
+        </span>
+      </div>
+      <div class="depth archive" v-if="c.chartDepth">
+        <button class="link" @click="openGroup('all', { depth: '' })">
+          全名录图表 · {{ num(c.chartCount, 0) }} 只
+          <ChevronRight />
+        </button>
+        <button
+          v-for="n in [126, 252, 756, 1260, 2520]"
+          :key="n"
+          @click="openGroup('all', { depth: String(n) })"
+        >
+          ≥ {{ num(n, 0) }} 日
+          <b>{{ num(c.chartDepth[String(n)], 0) }} 只</b>
+        </button>
+        <button @click="openGroup('all', { depth: 'empty' })">
+          暂无日线
+          <b>{{ num(c.listings - (c.chartCount || 0), 0) }} 只</b>
+        </button>
+        <small>按个股图表统计，含本期无成交的历史记录。点数字筛选并查看末个交易日。</small>
+        <small v-if="c.gapCheck">
+          截至 {{ c.gapCheck.through }}，用 {{ c.gapCheck.source }} 实际成交核对了
+          {{ num(c.gapCheck.symbols, 0) }} 只股票的
+          {{ num(c.gapCheck.bars, 0) }}
+          条缺失日线。仅补前后价格、成交量和复权口径均吻合的缺口，不填造停牌行情。
+        </small>
+      </div>
     </section>
     <div class="source-grid">
       <article class="card card-pad">
@@ -156,14 +303,18 @@ function run() {
           ，计入已评分范围。
         </p>
         <div class="reasons">
-          <div
+          <button
             class="between"
             v-for="[key, n] in Object.entries(c.excluded).sort((a, b) => b[1] - a[1])"
             :key="key"
+            @click="openGroup('unrated', { exclusion: key })"
           >
             <span>{{ key }}</span>
-            <b>{{ num(n, 0) }}</b>
-          </div>
+            <b class="rows">
+              {{ num(n, 0) }}
+              <ChevronRight />
+            </b>
+          </button>
         </div>
       </article>
       <div class="stack">
@@ -199,6 +350,34 @@ function run() {
             </div>
           </div>
           <div class="news-coverage">
+            <template v-if="c.activeNewsChecked != null">
+              <div class="between wrap">
+                <h4>全名录 · 含无成交记录</h4>
+                <small>
+                  {{ num(c.newsQueries, 0) }} / {{ num(c.listings, 0) }} 只已查 · 匹配
+                  {{ num(c.withNews, 0) }} 只
+                </small>
+              </div>
+              <progress
+                :max="Math.max(1, c.listings)"
+                :value="c.newsQueries"
+                aria-label="全名录新闻查询进度"
+              ></progress>
+            </template>
+            <template v-if="c.activeNewsChecked != null">
+              <div class="between wrap">
+                <h4>全部成交股逐只查新闻</h4>
+                <small>
+                  {{ num(c.activeNewsChecked, 0) }} / {{ num(c.traded, 0) }} 只已查 · 匹配
+                  {{ num(c.activeWithNews || 0, 0) }} 只
+                </small>
+              </div>
+              <progress
+                :max="Math.max(1, c.traded)"
+                :value="c.activeNewsChecked"
+                aria-label="全部成交股新闻查询进度"
+              ></progress>
+            </template>
             <div class="between wrap">
               <div>
                 <h4>评分股逐只查新闻</h4>
@@ -209,12 +388,12 @@ function run() {
               </div>
               <button
                 class="btn sm"
-                :disabled="job?.running || active.stale || (c.ratedNewsChecked || 0) >= c.rated"
+                :disabled="job?.running || active.stale || checkedAll"
                 @click="refresh(market, 'news')"
                 :title="active.stale ? '请先日常更新收盘数据' : '用当前日线扩大逐股新闻查询，按行业轮流选取'"
               >
                 <Newspaper />
-                {{ (c.ratedNewsChecked || 0) >= c.rated ? '已查完本期' : '扩充个股新闻' }}
+                {{ checkedAll ? '已查完本期' : '扩充个股新闻' }}
               </button>
             </div>
             <progress
@@ -223,8 +402,9 @@ function run() {
               aria-label="评分股新闻查询进度"
             ></progress>
             <p>
-              每批最多 {{ c.newsBatchSize || 72 }} 只，按双周期排名交替取样、行业轮换。48
-              小时内复用有效查询，可重复扩充。查过的股票可能没有匹配标题。批量查询使用东方财富或 Yahoo
+              每批从评分股中补查最多 {{ c.newsBatchSize || 72 }} 只，再用其余名额补查其他成交股，总数不超过
+              {{ batchLimit }} 只。 优先查缺失或最久未查的股票，同日的评分股按行业和长短期排名轮换。48
+              小时内复用有效查询。查过的股票可能没有匹配标题。批量查询使用东方财富或 Yahoo
               财经，补查新闻不会放宽模拟限制。
             </p>
             <p v-if="c.ratedNewsIncomplete" class="warn">
@@ -238,7 +418,9 @@ function run() {
           </p>
           <p v-if="c.scheduled">
             已取得 {{ num(c.scheduled, 0) }} 只股票的公司日程，其中
-            {{ num(c.exDates || 0, 0) }} 只涉及除权除息。日程可能调整，需要核对原始公告。
+            {{ num(c.exDates || 0, 0) }} 只涉及除权除息
+            <template v-if="c.unlocks">，{{ num(c.unlocks, 0) }} 只有解禁预告</template>
+            。日程可能调整，需要核对原始公告。
           </p>
           <p v-if="c.marketNotices">
             市场公告索引匹配 {{ num(c.marketNotices, 0) }} 只，评分池中
@@ -246,7 +428,7 @@ function run() {
           </p>
           <p>
             优先核查双周期候选及自选股。近期逐股新闻查询共 {{ num(c.newsQueries, 0) }} 只，含重点名单以外的
-            {{ num(c.expandedNews || 0, 0) }} 只评分股。公司公告另行核查。
+            {{ num(c.expandedNews || 0, 0) }} 只股票。公司公告另行核查。
           </p>
         </article>
         <article class="card card-pad">
@@ -392,6 +574,101 @@ function run() {
   font-size: 26px;
   letter-spacing: -0.7px;
 }
+.cadence {
+  margin-top: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  gap: 12px;
+}
+.cadence .grow {
+  flex-basis: 420px;
+  max-width: 100%;
+}
+.cadence h4 small {
+  font-weight: 500;
+  color: var(--brand);
+  margin-left: 8px;
+}
+.cadence p {
+  margin: 4px 0;
+}
+.news-scope {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.news-scope label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.news-scope select {
+  font-size: 12px;
+  height: 32px;
+}
+.news-scope small {
+  flex: 1 1 300px;
+  font-size: 12px;
+}
+.cadence button i {
+  width: 28px;
+  height: 16px;
+  border-radius: 16px;
+  background: var(--muted);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+}
+.cadence button i:before {
+  content: '';
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: white;
+}
+.cadence button[aria-checked='true'] i {
+  background: var(--brand);
+  justify-content: flex-end;
+}
+.depth {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 22px;
+  padding: 10px 14px;
+  background: var(--soft);
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.depth b {
+  color: var(--ink);
+  margin-left: 3px;
+}
+.depth.archive {
+  margin-top: 6px;
+  align-items: center;
+}
+.depth.archive .link {
+  font-size: inherit;
+}
+.depth.archive small {
+  width: 100%;
+  font-size: 12px;
+}
+.archive button:hover,
+.archive button:hover b,
+.reasons button:hover {
+  color: var(--brand);
+}
+.reasons .lucide {
+  width: 14px;
+  height: 14px;
+}
 .news-coverage {
   margin-top: 16px;
   background: var(--flat);
@@ -443,6 +720,7 @@ p {
   margin-top: 12px;
 }
 .reasons .between {
+  width: 100%;
   font-size: 13px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);

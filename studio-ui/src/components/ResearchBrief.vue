@@ -4,6 +4,7 @@ import { ClipboardCopy, Download, FileText, LockKeyhole } from '@lucide/vue'
 import { brief, questions, type Question } from '../brief'
 import { notify } from '../state'
 import type { Detail, MarketData } from '../types'
+import LocalReview from './LocalReview.vue'
 
 const props = defineProps<{ detail: Detail; data: MarketData }>()
 const mode = ref<Question>('compare'),
@@ -46,7 +47,8 @@ function download() {
         </button>
       </div>
     </header>
-    <p>把行情、报表、产业线索、公告链接和研究问题整理在一起，可供自己复核，或手动交给通用大模型分析。</p>
+    <LocalReview :detail="detail" />
+    <p>下方简报按主题整理行情、报表、产业线索和公告链接，可复制或保存后自行核对。</p>
     <div class="segment compact">
       <button
         v-for="(name, k) in tabs"
@@ -62,7 +64,7 @@ function download() {
     <div class="hint">
       <LockKeyhole />
       <span>
-        在本机生成，应用不会把简报发给模型。文本包含当前股票，不含你的持仓、成本、预算、模拟股数、自选和笔记。分享前请先检查内容。
+        文本由本机整理，不含持仓、成本、预算、模拟股数、自选和笔记。离线复核仅读取当前股票的公开材料，分享前请先检查内容。
       </span>
     </div>
     <textarea :value="content" :key="mode" readonly spellcheck="false" aria-label="研究简报预览" />

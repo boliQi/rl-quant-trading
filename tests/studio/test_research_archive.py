@@ -6,12 +6,13 @@ import pandas as pd
 import pytest
 
 from fixtures_market import NOW, histories, seed
-from rl_quant_trading.studio import report_archive, monthly
+from rl_quant_trading.studio import report_archive, monthly, evidence_archive
+from rl_quant_trading.studio.store import Store
 from rl_quant_trading.studio.constituents import controls
 from rl_quant_trading.studio.factors import factors, panel
 from rl_quant_trading.studio.markets import MARKETS, iso
 from rl_quant_trading.studio.net import Client, FeedError
-from rl_quant_trading.studio.replication import check, START
+from rl_quant_trading.studio.replication import check, START, financial_sources
 from rl_quant_trading.studio.report_check import dated_panel, cross_section, compare
 
 
@@ -156,3 +157,34 @@ def test_monthly_control_keeps_lagged_and_fixed_dates_identical(store):
         assert stat["lagged"]["metrics"]["rule"]["positions"] > 0
         assert "finance" not in stat
     assert store.get("monthly_check", "us") == result
+
+
+def test_monthly_hong_kong_only_uses_dated_independent_history(store):
+    s = "00001.HK"
+    rows = {s: {"listed": "2024-07-10"}}
+    when = date(2026, 8, 24)
+    assert not financial_sources(store, "hk", {s}, rows, when)
+    tape = Store(store.root / "history")
+    current = record("2026-06-30", "2026-08-20")
+    evidence_archive.save(
+        tape,
+        "hk",
+        {s: [record("2024-06-30", "2024-08-05"), current, record("2026-06-30", "2026-08-30")]},
+    )
+    sources = financial_sources(store, "hk", {s}, rows, when)
+    assert sources == [(evidence_archive.SOURCES["hk"][0], [(s, current)])]
+
+
+def test_monthly_sources_are_not_concatenated(store):
+    from rl_quant_trading.studio.engine import calculate
+
+    rows = seed(store, "cn", count=12)
+    s = next(iter(rows))
+    snapshot = calculate(store, Client(), "cn", mode="cached", now=NOW)
+    observations = [record("2026-06-30", d) for d in ("2026-08-20", "2026-08-26")]
+    store.put("dated_reports", "cn", {"data": {s: observations[0]}}, "2026-06-30")
+    evidence_archive.save(Store(store.root / "history"), "cn", {s: [observations[1]]})
+    sources = financial_sources(store, "cn", {s}, snapshot["rows"], NOW.date())
+    assert len(sources) == 2
+    assert sources[0][1] == [(s, observations[0])]
+    assert sources[1][1] == [(s, observations[1])]

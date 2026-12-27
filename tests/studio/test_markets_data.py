@@ -190,3 +190,89 @@ def test_stale_cache_never_hidden_or_substituted_when_expired(store):
     c.stop.set()
     with pytest.raises(Cancelled):
         cached(store, c, "macro", "cn", "policy", "", fail, NOW)
+
+
+def test_derived_bls_values_use_calendar_periods_not_row_offsets():
+    class Source:
+        def json(self, url, **kwargs):
+            points = [
+                {"year": str(y), "period": f"M{m:02d}", "value": v}
+                for y, m, v in [
+                    (2026, 3, 1200),
+                    (2026, 1, 1120),
+                    (2025, 13, 9999),
+                    (2025, 12, 1150),
+                    (2025, 1, 1000),
+                ]
+            ]
+            return {
+                "status": "REQUEST_SUCCEEDED",
+                "Results": {"series": [{"seriesID": url.split("/")[-1], "data": points}]},
+            }
+
+    payroll = macro.bls(Source(), NOW, "CES0000000001")[0]
+    assert payroll["unit"] == "万人"
+    assert payroll["history"] == [["2026-01-01", -3]]
+    assert macro.bls(Source(), NOW, "CES0500000003")[0]["value"] == 12
+    assert macro.bls(Source(), NOW, "LNS11300000")[0]["value"] == 1200
+
+
+def test_monetary_bulletin_handles_annual_summaries_and_mixed_release_dates():
+    class Source:
+        def json(self, url, **kwargs):
+            return {
+                "result": {
+                    "records": [
+                        {"end_of_month": "2026-11", "m2_total": None, "aggr_balance": 54114},
+                        {
+                            "end_of_month": "2026-10",
+                            "m2_total": 1050,
+                            "m2_hkd": 400,
+                            "aggr_balance": 52000,
+                        },
+                        {"end_of_month": "2026-00", "m2_total": 632},
+                        {"end_of_month": "2025-10", "m2_total": 1000, "m2_hkd": 0},
+                        {"end_of_month": None},
+                    ]
+                }
+            }
+
+    metrics = {r["key"]: r for r in macro.hk_monthly(Source(), NOW)}
+    assert metrics["m2_total_yoy"]["history"] == [["2026-10-31", 5]]
+    assert "m2_hkd_yoy" not in metrics
+    assert metrics["hk_balance"]["value"] == 541.14
+    assert metrics["hk_balance"]["day"] == "2026-11-30"
+
+
+def test_domestic_metrics_distinguish_industrial_series_from_ppi():
+    class Source:
+        def json(self, url, params, **kwargs):
+            assert params["reportName"] == "RPT_ECONOMY_INDUS_GROW"
+            return {"result": {"data": [{"REPORT_DATE": "2026-10-01", "BASE_SAME": 5.1}]}}
+
+    series = macro.domestic(
+        Source(), NOW, entry=next(v for v in macro.MAINLAND if v[2] == "INDUS_GROW")
+    )
+    assert series[0]["key"] == "INDUS_GROW_BASE_SAME"
+    assert series[0]["history"] == [["2026-10-01", 5.1]]
+
+
+def test_temporary_counters_and_other_securities_stay_out_of_equity_panels():
+    for q in ("xx 封闭基金", "Bank Dep Shs Non Cum PFD Ser A", "XX 8% Prf Bonds"):
+        assert universe.non_equity("us", dict(name=q))
+    assert universe.non_equity("us", dict(name="XX", english="XX ADS (ADW)"))
+    assert universe.non_equity("us", dict(name="xx", english="Credit Income Trust"))
+    assert not universe.non_equity(
+        "us", dict(name="丰业银行", english="Bank Pfd 3 Ordinary Shares", securityType="美股")
+    )
+    assert not universe.non_equity("us", dict(name="Preferred Bank"))
+    bars = np.array([[20221201, 1], [20240101, 2], [20240102, 3]])
+    rows = {
+        "a": dict(name="新股", listed="2024-01-01"),
+        "b": dict(name="新股(旧)"),
+        "c": dict(name="新股股权"),
+    }
+    inputs = universe.research_histories("hk", rows, dict.fromkeys(rows, bars))
+    assert list(inputs) == ["a"]
+    assert inputs["a"][:, 1].tolist() == [2, 3]
+    assert len(bars) == 3

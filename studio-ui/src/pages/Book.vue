@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import {
   ArrowUpRight,
   CalendarClock,
@@ -9,14 +9,16 @@ import {
   Download,
   Info,
   Printer,
+  Smartphone,
   SlidersHorizontal,
   TriangleAlert,
 } from '@lucide/vue'
-import { go, home, openStock, saved, savedPlan, horizon } from '../state'
+import { go, home, openStock, saved, savedPlan, horizon, inspectJoint } from '../state'
 import { dt, horizonName, labels, markets, num, pct, price, shortDate } from '../format'
 import ExistingPositions from '../components/ExistingPositions.vue'
 import OpeningCheck from '../components/OpeningCheck.vue'
 import ReadingList from '../components/ReadingList.vue'
+import MethodCheck from '../components/MethodCheck.vue'
 import { csv } from '../data'
 import type { Horizon, Market, MarketData, Plan, Portfolio } from '../types'
 
@@ -24,6 +26,8 @@ const data = computed(() => home.value!)
 const shock = ref(5)
 const advanced = ref(false)
 const reading = ref(false)
+const pocket = ref(false)
+const PocketDesk = defineAsyncComponent(() => import('../components/PocketDesk.vue'))
 const positionsOpen = ref(false)
 const held = computed(() => books.value.flatMap((d) => d.holdings.items))
 const warnings = computed(() =>
@@ -166,11 +170,16 @@ const printPage = () => window.print()
 </script>
 
 <template>
-  <div class="book-page stack" :class="{ reading }">
+  <PocketDesk v-if="pocket" @close="pocket = false" />
+  <div v-else class="book-page stack" :class="{ reading }">
     <header class="between wrap book-top" :class="{ 'no-print': reading }">
       <div class="segment no-print" v-if="books.length" role="group" aria-label="计划视图">
         <button :class="{ on: !reading }" :aria-pressed="!reading" @click="reading = false">资金计划</button>
         <button :class="{ on: reading }" :aria-pressed="reading" @click="reading = true">核查依据</button>
+        <button @click="pocket = true">
+          <Smartphone />
+          随身简报
+        </button>
       </div>
       <div v-if="reading" class="reading-caption">
         按计划并排核对财务、公告、新闻与行业线索。点击标题查看原文。
@@ -432,6 +441,10 @@ const printPage = () => window.print()
             <span class="rows sub">
               <CalendarClock />
               {{ d.timezone }} · {{ d.stale ? '行情滞后' : d.clock.state }}
+              <button class="link no-print" @click="inspectJoint(d.market)">
+                双周期检验
+                <ArrowUpRight />
+              </button>
             </span>
           </header>
           <article v-for="g in d.groups" :key="g.h" class="group">
@@ -504,6 +517,7 @@ const printPage = () => window.print()
               <Info />
               当前范围暂无符合条件的计划，本周期保留现金。
             </div>
+            <MethodCheck :market="d.market" :h="g.h" compact />
           </article>
           <section class="print-only print-notes">
             <p v-for="g in d.groups" :key="g.h">

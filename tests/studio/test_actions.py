@@ -39,6 +39,38 @@ def test_implementation_only_and_no_future_notice(monkeypatch):
     assert events[0]["day"] == "2026-12-28" and events[0]["kind"] == "exDate"
 
 
+def test_unlock_is_an_estimate_and_amounts_require_confirmation(monkeypatch):
+    row = {
+        "SECUCODE": "600000.SH",
+        "FREE_DATE": "2026-12-30",
+        "FREE_SHARES_TYPE": "首发限售",
+        "CURRENT_FREE_SHARES": 1000,
+        "TOTAL_RATIO": 0.1,
+        "EUTIME": "2026-12-20 10:00:00",
+    }
+    monkeypatch.setattr(
+        actions,
+        "rows",
+        lambda *a, **kw: [
+            row,
+            row.copy(),
+            dict(row, EUTIME="2026-12-29 10:00:00", FREE_DATE="2026-12-31"),
+            dict(row, FREE_DATE="2026-12-22"),
+            dict(row, FREE_DATE="2027-01-02"),
+            dict(row, SECUCODE="600000.HK"),
+            dict(row, FREE_DATE="2030-01-01"),
+        ],
+    )
+    trade, holiday = actions.cn_unlocks(None, NOW)
+    assert trade["kind"] == "unlock" and trade["estimated"]
+    assert "非交易日" in holiday["title"]
+    checked = actions.confirm_unlock(trade, {"quote": {"price": 10, "cap": 1e9}})
+    assert checked["shares"] == 10000000 and "10.00%" in checked["title"]
+    for cap in (1e6, 0, None):
+        unchecked = actions.confirm_unlock(trade, {"quote": {"price": 10, "cap": cap}})
+        assert not {"shares", "fraction"} & unchecked.keys() and "%" not in unchecked["title"]
+
+
 def test_hk_short_year_anchored_to_record_date():
     html = """Dividends &amp; Other Entitlements Date : 23/12/2026 Ex-Date
     <table><tr><td></td><td>TEST<br/>(388)<td></td><td>CASH DIVIDEND</td>
@@ -109,6 +141,9 @@ def test_ex_date_blocks_only_first_open_without_false_earnings_warning():
     assert "临近披露" not in " ".join(later["warnings"])
     report = make("earnings", "2026-12-29")
     assert not report["blockers"] and report["scale"] == 0.5
+    unlock = make("unlock", "2026-12-28")
+    assert not unlock["blockers"] and unlock["scale"] == 1
+    assert "解禁" in " ".join(unlock["warnings"]) and "临近披露" not in " ".join(unlock["warnings"])
 
 
 def test_known_distribution_renews_history_despite_unchanged_reference(store, monkeypatch):

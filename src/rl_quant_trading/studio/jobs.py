@@ -10,6 +10,7 @@ from datetime import datetime
 import logging
 import threading
 
+from . import freshness
 from .markets import MARKETS, stamp
 from .net import Cancelled, Client, FeedError
 
@@ -45,7 +46,17 @@ class Jobs:
         with self.lock:
             return deepcopy(self.current)
 
-    def start(self, market: str, mode: str, focus: str = ""):
+    def check_open(self, now=None):
+        with self.lock:
+            if self.current["running"]:
+                return self.status()
+            policy = freshness.summary(self.workspace, now)
+            due = {m: v for m, v in policy["markets"].items() if v["state"] == "pending"}
+            if not policy["enabled"] or not due:
+                return self.status()
+            return self.start("all", "daily", due=due, scope=policy["scope"])
+
+    def start(self, market: str, mode: str, focus: str = "", *, due=None, scope="focus"):
         if market not in (*MARKETS, "all") or mode not in (
             "daily",
             "expand",
@@ -55,6 +66,7 @@ class Jobs:
             "replicate",
             "research",
             "news",
+            "scan",
         ):
             raise ValueError("更新参数无效")
         if mode == "inspect":
@@ -65,7 +77,7 @@ class Jobs:
         with self.lock:
             if self.current["running"]:
                 raise ValueError("已有更新在运行")
-            selected = list(MARKETS) if market == "all" else [market]
+            selected = list(due) if due else (list(MARKETS) if market == "all" else [market])
             self.stop = threading.Event()
             self.history.clear()
             self.current = {
@@ -76,6 +88,9 @@ class Jobs:
                 "targets": selected,
                 "stage": "准备更新",
                 "mode": mode,
+                "automatic": bool(due),
+                "scope": scope,
+                "supplement": False,
                 "errors": {},
                 "done": [],
                 "started": stamp(),
@@ -86,7 +101,10 @@ class Jobs:
                 "total": 0,
             }
             self.thread = threading.Thread(
-                target=self._run, args=(selected, mode, focus), daemon=True, name="local-refresh"
+                target=self._run,
+                args=(selected, mode, focus, due),
+                daemon=True,
+                name="local-refresh",
             )
             self.thread.start()
             return self.status()
@@ -103,15 +121,34 @@ class Jobs:
             if self.stop.is_set():
                 return
             start, portion, name = STAGES[stage]
+            if self.current.get("mode") == "scan":
+                if stage == "evidence":
+                    start, portion = 7, 91
+                    name = (
+                        "补查全部成交股新闻"
+                        if self.current.get("scope") == "active"
+                        else "补查全名录新闻"
+                    )
+                elif stage != "compose":
+                    start, portion = start * 0.075, portion * 0.075
             targets = self.current["targets"]
             progress = start + portion * completed / max(1, total)
             whole = min(99, int((targets.index(m) * 100 + progress) / len(targets)))
+            if self.current.get("automatic") and self.current.get("scope") in (
+                "batch",
+                "active",
+                "directory",
+            ):
+                share = 0.65 if self.current["scope"] == "batch" else 0.2
+                if self.current["supplement"]:
+                    whole = min(99, int(100 * share + whole * (1 - share)))
+                else:
+                    whole = int(whole * share)
             remaining = None
             if (
-                stage == "bars"
-                and self.current["mode"] in ("expand", "rebuild")
-                and total > completed
-            ):
+                (stage == "bars" and self.current["mode"] in ("expand", "rebuild"))
+                or (stage == "evidence" and self.current["mode"] == "scan")
+            ) and total > completed:
                 tick = monotonic()
                 self.history.append((tick, completed))
                 elapsed, count = tick - self.history[0][0], completed - self.history[0][1]
@@ -129,7 +166,7 @@ class Jobs:
                 progress=max(whole, self.current["progress"]),
             )
 
-    def _run(self, selected, mode, focus):
+    def _run(self, selected, mode, focus, due=None):
         client = Client(self.stop, self._report)
         try:
             from .engine import calculate
@@ -137,6 +174,9 @@ class Jobs:
             for m in selected:
                 client.check()
                 try:
+                    if due:
+                        mode = due[m]["mode"]
+                        freshness.mark(self.workspace.db, m, due[m]["cycle"], "attempted")
                     if mode == "replicate":
                         from .replication import check
                         from .report_archive import capture
@@ -165,6 +205,36 @@ class Jobs:
                         self.current["errors"][m] = (
                             "本次未能生成完整研究，已保留上一份结果。详见本地日志。"
                         )
+            # Publish all due market closes before optional, slow issuer scans.
+            # A stopped second pass cannot invalidate the just-published analysis.
+            if due and self.current.get("scope") in ("batch", "active", "directory"):
+                mode = "news" if self.current["scope"] == "batch" else "scan"
+                with self.lock:
+                    self.current.update(supplement=True, mode=mode)
+                    done = list(self.current["done"])
+                for entry in done:
+                    client.check()
+                    m = entry["market"]
+                    try:
+                        state = calculate(
+                            self.workspace.db,
+                            client,
+                            m,
+                            mode=mode,
+                            daily_scan=mode == "scan",
+                            scan_directory=self.current["scope"] == "directory",
+                        )
+                        with self.lock:
+                            entry["id"] = state["id"]
+                        del state
+                    except Cancelled:
+                        raise
+                    except Exception:
+                        log.exception("Supplemental issuer refresh in %s", m)
+                        with self.lock:
+                            self.current["errors"][m] = (
+                                "本期行情已更新，逐股新闻补查未完成，可在数据中心续查。"
+                            )
         except Cancelled:
             pass
         except Exception:
@@ -172,6 +242,19 @@ class Jobs:
             with self.lock:
                 self.current["errors"]["all"] = "更新组件未能启动，请检查本机环境"
         finally:
+            if due:
+                for m, entry in due.items():
+                    status = (
+                        "updated"
+                        if any(d["market"] == m for d in self.current["done"])
+                        else ("cancelled" if self.stop.is_set() else "failed")
+                    )
+                    try:
+                        freshness.mark(self.workspace.db, m, entry["cycle"], status)
+                    except Exception:
+                        log.exception("Could not record refresh state")
+                with self.workspace.lock:
+                    self.workspace.revision += 1
             with self.lock:
                 stage = (
                     "已取消"

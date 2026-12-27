@@ -37,6 +37,36 @@ def test_issuer_sources_expose_partial_cache_and_total_failure(store, monkeypatc
     assert not items["XYZ"]["filingsChecked"] and not items["XYZ"]["newsChecked"]
 
 
+def test_a_single_issuer_cannot_hide_other_filings_on_full_page(store, monkeypatch):
+    calls = []
+    earlier = (NOW - timedelta(hours=8)).isoformat()
+    store.put(
+        "filings", "us", {"fetched": earlier, "data": [{"symbol": "DDD", "title": "旧版"}]}, "DDD"
+    )
+
+    def fetch(client, market, group, now):
+        calls.append(group)
+        if len(group) > 1:
+            return [{"symbol": "AAA", "title": str(i)} for i in range(100)]
+        if group == ["BBB"]:
+            return [{"symbol": "BBB", "title": "补查"}]
+        if group == ["CCC"]:
+            return []
+        raise FeedError("temporarily unavailable")
+
+    monkeypatch.setattr(events, "announcements", fetch)
+    monkeypatch.delenv("SEC_USER_AGENT", raising=False)
+    codes = ["AAA", "BBB", "CCC", "DDD"]
+    result, meta, _ = context._disclosures(
+        store, Client(), MARKETS["us"], {}, codes, NOW, False, set(codes)
+    )
+    assert calls == [codes, ["BBB"], ["CCC"], ["DDD"]]
+    assert result["BBB"][0]["title"] == "补查" and meta["BBB"]["state"] == "ok"
+    assert not result["CCC"] and meta["CCC"]["state"] == "ok"
+    assert result["DDD"][0]["title"] == "旧版" and meta["DDD"]["state"] == "fallback"
+    assert store.get("filings", "us", "DDD")["fetched"] == earlier
+
+
 def test_risk_category_survives_mirror_dedup():
     a = events.evidence(
         "关于公司收到通知的公告",

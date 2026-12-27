@@ -8,10 +8,11 @@ import {
   Columns3,
   Download,
   LoaderCircle,
+  PanelsTopLeft,
   Search,
   X,
 } from '@lucide/vue'
-import { active, market, version, openStock, notify } from '../state'
+import { active, market, version, openStock, notify, compareWall } from '../state'
 import { choices, changePath, selectGroup } from '../compare'
 import { api } from '../api'
 import { csv, resource } from '../data'
@@ -19,8 +20,10 @@ import { amount, num, pct, price, shortDate, tone } from '../format'
 import { axis, colors, themeChart } from '../charts'
 import type { Detail, Horizon, Stock } from '../types'
 import ChartFrame from '../components/ChartFrame.vue'
+import CandleWall from '../components/CandleWall.vue'
 
-const pick = ref<'mine' | Horizon>('mine')
+const pick = ref<'mine' | 'watch' | Horizon>('mine')
+const planHorizon = computed(() => (pick.value === '5' || pick.value === '63' ? pick.value : undefined))
 const span = ref(63)
 const query = ref('')
 const cursor = ref(0)
@@ -37,7 +40,9 @@ const source = computed(() => new Map((book.value?.items || []).map((s) => [s.sy
 const codes = computed(() =>
   pick.value === 'mine'
     ? choices[market.value]
-    : active.value.plans[pick.value].items.slice(0, 4).map((x) => x.symbol),
+    : pick.value === 'watch'
+      ? active.value.watch.slice(0, 4).map((x) => x.symbol)
+      : active.value.plans[pick.value].items.slice(0, 4).map((x) => x.symbol),
 )
 const calc = computed(() => active.value.index.series.slice(-span.value - 1))
 const base = computed(() =>
@@ -59,6 +64,9 @@ const stocks = computed(() =>
   }),
 )
 type Column = (typeof stocks.value)[number]
+const wallItems = computed(() =>
+  stocks.value.map((s) => ({ name: s.name, color: s.color, symbol: s.symbol, bars: s.detail?.chart || [] })),
+)
 const plotted = computed(() => stocks.value.filter((x) => x.gain != null))
 const omitted = computed(() => stocks.value.filter((x) => x.gain == null).map((x) => x.name))
 watch(
@@ -270,7 +278,7 @@ function download() {
 }
 </script>
 <template>
-  <section class="card compare-top">
+  <section class="card compare-top" :class="{ minimal: compareWall }">
     <div class="between wrap">
       <div class="segment groups">
         <button @click="pick = 'mine'" :class="{ on: pick === 'mine' }">
@@ -278,6 +286,13 @@ function download() {
         </button>
         <button @click="pick = '5'" :class="{ on: pick === '5' }">短期候选</button>
         <button @click="pick = '63'" :class="{ on: pick === '63' }">长期候选</button>
+        <button
+          v-if="active.watch.length || pick === 'watch'"
+          @click="pick = 'watch'"
+          :class="{ on: pick === 'watch' }"
+        >
+          自选
+        </button>
       </div>
       <div class="rows search-row wrap">
         <div class="chooser">
@@ -329,18 +344,30 @@ function download() {
       {{ failures.join('、') }} 资料不可用或研究已更新，请确认代码。
       <button class="link" @click="attempts++">重新加载</button>
     </div>
-    <p class="caption" v-if="pick !== 'mine'">
+    <p class="caption" v-if="pick === 'watch'">按本市场自选列表展示前 4 只，添加股票时将切回我的对比。</p>
+    <p class="caption" v-else-if="pick !== 'mine'">
       显示本市场{{ pick === '5' ? '短期' : '长期' }}计划的前 4
       只候选，含零股观察项。点选名称查看研究，添加股票时将切回我的对比。
     </p>
     <p class="caption" v-else>同一市场最多选 4 只，名单保存在当前浏览器。也可在股票筛选页勾选。</p>
-    <div class="tiles" v-if="stocks.length">
+    <div v-if="compareWall && pick === 'mine' && stocks.length" class="rows wrap slim-choices">
+      <button
+        v-for="s in stocks"
+        :key="s.symbol"
+        :aria-label="'移出对比 ' + s.symbol"
+        @click="remove(s.symbol)"
+      >
+        {{ s.name }}
+        <X />
+      </button>
+    </div>
+    <div class="tiles" v-if="stocks.length && !compareWall">
       <div class="tile" v-for="s in stocks" :key="s.symbol" :style="{ '--indicator': s.color }">
         <div class="between">
           <button
             class="ticker left"
             :disabled="!s.stock"
-            @click="openStock(market, s.symbol, 'plan', pick === 'mine' ? undefined : pick)"
+            @click="openStock(market, s.symbol, 'plan', planHorizon)"
           >
             <b class="ellipsis">{{ s.name }}</b>
             <ArrowUpRight />
@@ -371,16 +398,29 @@ function download() {
   </section>
   <div v-if="!stocks.length" class="card empty">
     <Columns3 />
-    <h3>{{ pick === 'mine' ? '选择想要研究的股票' : '本期没有候选' }}</h3>
+    <h3>
+      {{ pick === 'mine' ? '选择想要研究的股票' : pick === 'watch' ? '该市场还没有自选股' : '本期没有候选' }}
+    </h3>
     <p>输入代码、名称或拼音，或切换到短期和长期候选。</p>
   </div>
   <template v-else>
-    <section class="card chart-panel">
+    <section class="card chart-panel" :class="{ minimal: compareWall }">
       <header class="between wrap">
-        <h2 class="title-icon">
-          <ChartNoAxesCombined />
-          同区间涨跌
-        </h2>
+        <div class="segment chart-kind" role="group" aria-label="对比图表">
+          <button :class="{ on: !compareWall }" @click="compareWall = false" :aria-pressed="!compareWall">
+            <ChartNoAxesCombined />
+            同区间涨跌
+          </button>
+          <button
+            :class="{ on: compareWall }"
+            @click="compareWall = true"
+            :aria-pressed="compareWall"
+            title="同时查看四只股票的日线 (F8)"
+          >
+            <PanelsTopLeft />
+            多股同屏
+          </button>
+        </div>
         <div class="segment windows">
           <button
             v-for="n in [5, 20, 63, 126, 252]"
@@ -397,6 +437,13 @@ function download() {
         <LoaderCircle class="spin" />
         正在对齐交易日
       </div>
+      <CandleWall
+        v-else-if="compareWall"
+        :market="market"
+        :items="wallItems"
+        :sessions="calc"
+        :benchmark="active.index.name"
+      />
       <template v-else>
         <div v-if="plotted.length" class="rows wrap plot-keys">
           <div v-for="s in plotted" :key="s.symbol" class="rows">
@@ -440,7 +487,7 @@ function download() {
               <th>指标</th>
               <th v-for="s in stocks" :key="s.symbol">
                 <button
-                  @click="openStock(market, s.symbol, 'plan', pick === 'mine' ? undefined : pick)"
+                  @click="openStock(market, s.symbol, 'plan', planHorizon)"
                   :disabled="!s.stock"
                   class="col-head"
                   :title="s.name"
@@ -486,6 +533,41 @@ function download() {
   position: relative;
   z-index: 2;
   overflow: visible;
+}
+.minimal {
+  padding: 12px 16px;
+}
+.minimal .caption {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.chart-kind button,
+.slim-choices button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.chart-kind svg,
+.slim-choices svg {
+  width: 15px;
+  height: 15px;
+}
+.slim-choices {
+  gap: 6px;
+  margin-top: 7px;
+}
+.slim-choices button {
+  background: var(--soft);
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.slim-choices button:hover {
+  color: var(--red);
+}
+.chart-panel header {
+  gap: 8px;
 }
 .chooser {
   position: relative;
@@ -715,6 +797,23 @@ th:first-child {
   }
 }
 @media (max-width: 600px) {
+  .chart-kind {
+    width: 100%;
+  }
+  .chart-kind button {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 3px;
+  }
+  .minimal {
+    padding: 10px;
+  }
+  .groups {
+    flex-wrap: wrap;
+  }
+  .groups button {
+    min-width: max-content;
+  }
   .compare-top,
   .chart-panel {
     padding: 14px;

@@ -10,9 +10,9 @@ from time import perf_counter
 
 import numpy as np
 
-from . import hk_results, wires
+from . import actions, activity, depth, disclosures, freshness, hk_results, indices, wires
 from .bulletins import collect
-from .context import NEWS_BATCH, company_context, environment
+from .context import NEWS_BATCH, NEWS_OUTSIDE, company_context, environment
 from .events import classify
 from .factors import panel, factors, LatestFactors
 from .forward import freeze
@@ -31,6 +31,7 @@ from .ranking import (
 )
 from .store import Store, dump
 from .sync import request_codes, supply
+from .universe import research_histories
 from .validation import Study, study
 
 log = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ def calculate(
     publish=True,
     now: datetime | None = None,
     force=False,
+    daily_scan=False,
+    scan_directory=False,
 ):
     start = perf_counter()
     market = MARKETS[m]
@@ -101,6 +104,9 @@ def calculate(
     day = market.completed(now)
     prior = db.latest(m) if publish else None
     previous_count = prior["coverage"]["histories"] if prior else 0
+    refreshed_at = (prior or {}).get("refreshedAt")
+    if not refreshed_at and (prior or {}).get("mode") in freshness.ONLINE:
+        refreshed_at = prior["created"]
     # A prior dividend notice can require adjusted history even if the reference close
     # did not change. Include affected symbols first in the daily network budget.
     renew = [
@@ -117,19 +123,35 @@ def calculate(
     client.check()
     client.report(m, "matrix", 0, 1)
     prices = db.read_market(m, set(meta) | {market.benchmark})
-    p = panel(market, prices[market.benchmark], prices)
+    windows = depth.screen(db, m, day, rows, prices, meta, client.check)
+    from . import gapfill
+
+    coverage["gapCheck"] = gapfill.summary(db, m)
+    coverage["chartCount"] = len(windows)
+    coverage["chartBars"] = sum(x["historyDays"] for x in windows.values())
+    coverage["chartDepth"] = {
+        str(n): sum(x["historyDays"] >= n for x in windows.values())
+        for n in (126, 252, 756, 1260, 2520)
+    }
+    p = panel(market, prices[market.benchmark], research_histories(m, rows, prices))
     del prices
     client.report(m, "matrix", 1, 1)
     f, studies, reused = _studies(db, client, p, force=force)
+    from . import patterns, rotation
+
     index = benchmark(p)
+    windows_by_day = rotation.prepare(p)
+    patterns_today = patterns.snapshot(p)
+    coverage["shortSession"] = market.shortened(day)
     breadth = daily_universe(rows, day)
     stats, reasons, ratings, order = analyse(p, f, studies, rows, day)
     del p, f
     client.check()
     client.report(m, "macro", 0, 1)
     observed = now if supplied_clock else datetime.now(UTC)
+    reuse_sources = mode in {"cached", "news", "scan"}
     ctx, exchange = environment(
-        db, client, market, observed, offline=mode in {"cached", "news"}, refresh=mode == "research"
+        db, client, market, observed, offline=reuse_sources, refresh=mode == "research"
     )
     if m in ("cn", "us") or not exchange:
         exchange, notice_feed = collect(
@@ -138,7 +160,7 @@ def calculate(
             m,
             rows,
             observed,
-            offline=mode in {"cached", "news"},
+            offline=reuse_sources,
             refresh=mode == "research",
         )
         sources.append(notice_feed)
@@ -154,7 +176,8 @@ def calculate(
             rows,
             list(dict.fromkeys([*([focus] if focus else []), *candidates, *monitored]))[:60],
             observed,
-            offline=mode in {"cached", "news"},
+            offline=reuse_sources,
+            include_cached=True,
         )
         if notice_dates:
             sources.append(notice_dates)
@@ -162,14 +185,40 @@ def calculate(
     schedule = {}
     for entry in ctx["agenda"]:
         if entry["symbol"] and entry["symbol"] in rows:
-            schedule.setdefault(entry["symbol"], []).append(entry)
+            schedule.setdefault(entry["symbol"], []).append(
+                actions.confirm_unlock(entry, rows[entry["symbol"]])
+            )
     ctx["agenda"] = [record for record in ctx["agenda"] if not record["symbol"]]
     sources += ctx.pop("sources")
     leads, wire_sources = wires.collect(
-        db, client, rows, observed, offline=mode in {"cached", "news"}, refresh=mode == "research"
+        db, client, rows, observed, offline=reuse_sources, refresh=mode == "research"
     )
     sources += wire_sources
+    sheets, activity_source = activity.collect(
+        db, client, m, rows, day, observed, offline=reuse_sources, refresh=mode == "research"
+    )
+    if activity_source:
+        sources.append(activity_source)
+    sources.extend(indices.collect(db, client, m, day, offline=mode not in freshness.ONLINE))
+    reports, supplement = disclosures.collect(
+        db,
+        client,
+        m,
+        day,
+        observed,
+        offline=mode not in freshness.ONLINE,
+        refresh=mode == "research",
+    )
+    if supplement:
+        sources.append(supplement)
     client.report(m, "macro", 1, 1)
+    active = {
+        code
+        for code, row in rows.items()
+        if row["quote"].get("date") == str(day)
+        and row["quote"].get("amount", 0) > 0
+        and row["quote"].get("change") is not None
+    }
     comp, issuer_feeds = company_context(
         db,
         client,
@@ -182,14 +231,17 @@ def calculate(
         refresh=mode == "research",
         focus=focus,
         order=order,
-        broaden=mode == "news",
+        broaden=mode in {"news", "scan"},
+        full=mode == "scan",
+        daily_scan=daily_scan,
+        active=set(rows) if mode == "scan" and (not daily_scan or scan_directory) else active,
     )
     sources += issuer_feeds
     # Exchange-wide coverage is useful even if this issuer was not shortlisted.
-    for code, disclosures in exchange.items():
-        if disclosures and code in rows and code not in comp:
+    for code, published in exchange.items():
+        if published and code in rows and code not in comp:
             comp[code] = {
-                "items": disclosures,
+                "items": published,
                 "filingsChecked": False,
                 "newsChecked": False,
                 "indexOnly": True,
@@ -213,9 +265,17 @@ def calculate(
                 bool(r.get("alert", {}).get("level") == "hold") for r in ratings[5].values()
             ),
             "newsQueries": sum(r["newsChecked"] for r in comp.values()),
+            "activeNewsChecked": sum(bool(comp.get(s, {}).get("newsChecked")) for s in active),
+            "activeWithNews": sum(
+                any(r["kind"] == "news" for r in comp.get(s, {}).get("items", ())) for s in active
+            ),
+            "activeNewsIncomplete": sum(
+                bool(comp.get(s, {}).get("newsIncomplete")) for s in active
+            ),
             "ratedNewsChecked": sum(bool(comp.get(s, {}).get("newsChecked")) for s in order[5]),
             "expandedNews": sum(bool(r.get("expandedNews")) for r in comp.values()),
             "newsBatchSize": NEWS_BATCH,
+            "newsExtraSize": NEWS_OUTSIDE,
             "ratedNewsIncomplete": sum(
                 bool(comp.get(s, {}).get("newsIncomplete")) for s in order[5]
             ),
@@ -236,6 +296,12 @@ def calculate(
             "shortlist": len(candidates),
             "studyReused": reused,
             "scheduled": len(schedule),
+            "activityDays": len(sheets),
+            "activityStocks": activity_source["count"] if activity_source else 0,
+            "activityAsOf": activity_source["date"] if activity_source else "",
+            "unlocks": sum(
+                any(e.get("kind") == "unlock" for e in items) for items in schedule.values()
+            ),
             "exDates": sum(
                 any(e.get("kind") == "exDate" for e in items) for items in schedule.values()
             ),
@@ -254,6 +320,8 @@ def calculate(
         "revision": MODEL_REVISION,
         "mode": mode,
         "index": index,
+        "rotation": windows_by_day,
+        "technicals": patterns_today,
         "breadth": breadth,
         "risk": risk,
         "context": ctx,
@@ -261,6 +329,7 @@ def calculate(
         "evidence": comp,
         "coverage": coverage,
         "bars": meta,
+        "windows": windows,
         "weights": {str(k): v for k, v in WEIGHTS.items()},
         "studies": summaries,
         "diagnostics": diags,
@@ -268,6 +337,8 @@ def calculate(
         "rows": rows,
         "reasons": reasons,
         "schedule": schedule,
+        "activity": sheets,
+        "disclosures": reports,
         "stats": stats,
         "ratings": {str(h): ratings[h] for h in HORIZONS},
         "constraints": {
@@ -281,6 +352,9 @@ def calculate(
         checked = [s for s in order[h] if s in candidates and not ratings[h][s]["blockers"]]
         data["candidates"][str(h)] = [make_plan(data, s, h) for s in checked]
     data["elapsed"] = round(perf_counter() - start, 2)
+    data["refreshedAt"] = (
+        observed.isoformat(timespec="seconds") if mode in freshness.ONLINE else refreshed_at
+    )
     client.check()
     if publish:
         if market.completed(datetime.now(UTC)) > day:

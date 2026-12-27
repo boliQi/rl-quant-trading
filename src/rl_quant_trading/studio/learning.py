@@ -12,7 +12,18 @@ RIDGE = 1.0
 LOOKBACK = 756
 
 
-def rolling_scores(p: Panel, f: Factors, target, end, horizon, evaluation):
+def rolling_scores(
+    p: Panel,
+    f: Factors,
+    target,
+    end,
+    horizon,
+    evaluation,
+    *,
+    since=20210101,
+    anchor=None,
+    trained=None,
+):
     """Predict daily from weighted second moments of past cross-sections.
 
     A training sample must have exited before the signal close. Sufficient statistics
@@ -21,8 +32,8 @@ def rolling_scores(p: Panel, f: Factors, target, end, horizon, evaluation):
     half = HALF_LIFE[horizon]
     frame = f.days[evaluation]
     dims = len(f.names)
-    eligible = training_dates(p, f.days)
-    in_sample = (end < len(p.dates)) & eligible & (p.dates[f.days] >= 20210101)
+    eligible = training_dates(p, f.days, anchor=anchor)
+    in_sample = (end < len(p.dates)) & eligible & (p.dates[f.days] >= since)
     valid_dates = np.flatnonzero(in_sample)
     fallback = ranks(f.rule[horizon][evaluation], f.valid[evaluation])
     if not len(valid_dates) or not len(evaluation):
@@ -77,6 +88,8 @@ def rolling_scores(p: Panel, f: Factors, target, end, horizon, evaluation):
         last_beta = beta
     if assigned:
         fallback[assigned] = ranks(prediction[assigned], f.valid[evaluation[assigned]])
+        if trained is not None:
+            trained[assigned] = True
     return fallback, {
         "ready": bool(assigned and assigned[-1] == len(frame) - 1),
         "matured": dates_used,

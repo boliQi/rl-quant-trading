@@ -10,14 +10,14 @@ from urllib.parse import quote
 
 import numpy as np
 
-from . import holdings
+from . import depth, freshness, holdings, watch_rules, watchlists
 from .industry import links as industry_links
 from .events import dedup, tags
 from .journal import follow_up, review
 from .markets import HORIZONS, MARKETS, UTC, VERSION, iso
 from .plans import allocate, defaults, expired, make_plan, preferences, size
 from .portfolio import overview
-from .prices import SOURCES, yahoo_symbol
+from .prices import IDLE_REF, SOURCES, archive_matches, yahoo_symbol
 from .preopen import checklist
 from .ranking import rounded
 from .store import Store
@@ -55,17 +55,11 @@ def event_fields(snapshot, symbol):
     if upcoming:
         fields["appointment"] = upcoming
         fields["daysAhead"] = (date.fromisoformat(upcoming) - local).days
-    for field, is_ex in (("exDate", True), ("reportDate", False)):
-        first = min(
-            (
-                x["day"]
-                for x in agenda
-                if x["day"] >= today and (x.get("kind") == "exDate") == is_ex
-            ),
-            default=None,
-        )
-        if first:
-            fields[field] = {"day": first, "days": (date.fromisoformat(first) - local).days}
+    for x in agenda:
+        field = {"exDate": "exDate", "unlock": "unlockDate"}.get(x.get("kind"), "reportDate")
+        day = x["day"]
+        if day >= today and (field not in fields or fields[field]["day"] > day):
+            fields[field] = {"day": day, "days": (date.fromisoformat(day) - local).days}
     return fields
 
 
@@ -95,6 +89,9 @@ def compact(snapshot, symbol):
         "profitYoY": rpt.get("profitYoY"),
         "salesYoY": rpt.get("salesYoY"),
         "period": rpt.get("period"),
+        "amount20": stat.get("amount20"),
+        **snapshot.get("windows", {}).get(symbol, {}),
+        **snapshot.get("technicals", {}).get(symbol, {}),
         "r5": stat.get("r5"),
         "r63": stat.get("r63"),
         "vol": stat.get("vol20"),
@@ -202,24 +199,93 @@ def plan_references(snapshot, symbol):
     }
 
 
-def chart(db: Store, data, symbol):
+def with_history(db: Store, market: str, symbol: str, bars: np.ndarray, source: str):
+    return depth.join_earlier(bars, source, *db.archive_series(market, symbol))
+
+
+def _earlier_benchmark(db, market, current, through):
+    """Extend only the left edge after checking the overlap in index points."""
+    _, old = db.archive_series("bench_" + market, MARKETS[market].benchmark)
+    if old is None or not len(old) or not len(current) or old[0, 0] >= current[0, 0]:
+        return current
+    end = min(through, old[-1, 0], current[-1, 0])
+    days, i, j = np.intersect1d(current[:, 0], old[:, 0], return_indices=True)
+    mask = days <= end
+    if (
+        mask.sum() < 20
+        or days[0] != current[0, 0]
+        or np.any(np.diff(old[:, 0]) <= 0)
+        or not np.isfinite(old[:, 4]).all()
+        or np.any(old[:, 4] <= 0)
+        or not np.allclose(current[i[mask], 4], old[j[mask], 4], rtol=0.00001, atol=0.01)
+    ):
+        return current
+    return np.vstack([old[old[:, 0] < current[0, 0]], current])
+
+
+def chart_bundle(db: Store, data, symbol, *, full=False):
+    """Choose a verified chart without admitting a stale close into research."""
     m = data["market"]
-    bars = db.series(m, symbol)
+    row = data.get("rows", {}).get(symbol, {})
+    meta = data["bars"].get(symbol)
+    q = row.get("quote") or {}
+    archive_only = (
+        not meta and q.get("price") and (not q.get("amount") or q.get("date") != data["asOf"])
+    )
+    if not meta and not archive_only:
+        return [], None
+    source = meta["source"] if meta else None
+    bars = None if archive_only else db.series(m, symbol)
     index = db.series(m, MARKETS[m].benchmark)
-    if bars is None or index is None or symbol not in data["bars"]:
-        return []
+    if (bars is None and not archive_only) or index is None:
+        return [], None
     through = int(data["asOf"].replace("-", ""))
-    bars = bars[bars[:, 0] <= through][-760:]
+    origin, old, reference = None, None, None
+    if archive_only:
+        origin, old = db.archive_series("idle_" + m, symbol)
+        if m == "hk" and not archive_matches(old, q):
+            reference = db.archive_items(m, symbol, [IDLE_REF]).get((IDLE_REF, symbol))
+    elif full:
+        origin, old = db.archive_series(m, symbol)
+    bars, source = depth.select(
+        bars, source, origin, old, q, through, row.get("listed"), reference=reference
+    )
+    if bars is None:
+        return [], None
+    if not full:
+        bars = bars[-760:]
     if not len(bars):
-        return []
+        return [], None
+    if len(index) and bars[0, 0] < index[0, 0]:
+        index = _earlier_benchmark(db, m, index, through)
     # Rebase adjusted bars to the last displayed close. Timestamp joins never forward-fill.
     idx = dict(zip(index[:, 0].tolist(), index[:, 4].tolist()))
     scale = bars[:, 6] / bars[:, 4] * (bars[-1, 4] / bars[-1, 6])
-    values = np.round(bars[:, 1:5] * scale[:, None], 4)
-    return [
+    values = np.round(bars[:, 1:5] * scale[:, None], 8 if full else 4)
+    result = [
         [iso(d), *ohlc, int(vol), rounded(idx.get(d), 3)]
         for d, ohlc, vol in zip(bars[:, 0], values.tolist(), bars[:, 5])
     ]
+    return result, SOURCES.get(source.split("+")[0], "日线")
+
+
+def chart(db: Store, data, symbol, *, full=False):
+    return chart_bundle(db, data, symbol, full=full)[0]
+
+
+def calendar_for(snapshot):
+    """Return all currently known items, independent of personal holdings or watch lists."""
+    items = list(snapshot["context"].get("agenda", []))
+    for symbol, entries in snapshot.get("schedule", {}).items():
+        row = snapshot["rows"].get(symbol)
+        if not row:
+            continue
+        items.extend(
+            {**entry, "name": row["name"], "sector": row["sector"]}
+            for entry in entries
+            if entry["symbol"] == symbol
+        )
+    return sorted(items, key=lambda x: (x["day"], x.get("symbol") or "", x["title"], x["source"]))
 
 
 def events_for(snapshot, limit=None):
@@ -249,6 +315,7 @@ class Workspace:
         self.lists = {}
         self.search_keys = {}
         self.issuers = {}
+        self.news_names = {}
         self.revision = 0
 
     def state(self, m, *, required=True):
@@ -265,6 +332,7 @@ class Workspace:
                 self.lists.pop(m, None)
                 self.search_keys.pop(m, None)
                 self.issuers.pop(m, None)
+                self.news_names.pop(m, None)
             return self.cache[m]
 
     def related(self, snapshot, symbol):
@@ -340,6 +408,7 @@ class Workspace:
         now = now or datetime.now(UTC)
         markets = {}
         prefs = self.prefs()
+        watching, groups = watchlists.summary(self.db)
         for m, market in MARKETS.items():
             data = self.state(m, required=False)
             view = {
@@ -376,6 +445,12 @@ class Workspace:
                 positions = holdings.evaluate(data, prefs, self.db.holdings(m))
                 view["holdings"] = positions
                 view["plans"] = allocate(data, prefs, now, inventory=positions)
+                history = self.db.get("long_highlights", m, default={})
+                for h, basket in view["plans"].items():
+                    method = data["studies"][h]["selected"]
+                    check = history.get(h, {}).get(method)
+                    if check and check["asOf"] <= data["asOf"]:
+                        basket["history"] = check
                 view["portfolio"] = overview(
                     self.db, data, view["plans"], prefs, inventory=positions
                 )
@@ -383,7 +458,8 @@ class Workspace:
                     item["symbol"] for basket in view["plans"].values() for item in basket["items"]
                 }
                 view["references"] = {s: plan_references(data, s) for s in sorted(followed)}
-                followed.update(item["symbol"] for item in self.db.watches(m))
+                local = [item for item in watching if item["market"] == m]
+                followed.update(item["symbol"] for item in local)
                 followed.update(item["symbol"] for item in positions["items"])
                 agenda = [
                     {**event, "name": data["rows"][sym]["name"]}
@@ -397,10 +473,9 @@ class Workspace:
                     ),
                 }
                 view["stale"] = data["asOf"] < view["clock"]["expected"]
+                view.update(watch_rules.items(self.db, data, view["stale"]))
                 view["watch"] = [
-                    compact(data, row["symbol"])
-                    for row in self.db.watches(m)
-                    if row["symbol"] in data["rows"]
+                    compact(data, row["symbol"]) for row in local if row["symbol"] in data["rows"]
                 ]
                 view["preopen"] = checklist(self.db, data, view, now)
                 view["sectors"] = sorted(set(r["sector"] for r in data["rows"].values()))
@@ -408,21 +483,31 @@ class Workspace:
         return {
             "markets": markets,
             "prefs": prefs,
-            "watching": self.db.watches(),
+            "updates": freshness.summary(self, now),
+            "watching": watching,
+            "watchGroups": groups,
             "version": VERSION,
             "now": now.isoformat(timespec="seconds"),
             "revision": self.revision,
         }
 
     def detail(self, m, code, now=None):
+        from .context import IssuerNames, older_news
+        from .financial_history import chart_releases
+        from .notice_history import chart_links
+
         now = now or datetime.now(UTC)
         data = self.state(m)
         if code not in data["rows"]:
             raise ValueError("找不到证券")
         row = data["rows"][code]
         evidence = data["evidence"].get(code, {})
+        with self.lock:
+            if m not in self.news_names:
+                self.news_names[m] = IssuerNames.local(self.db, m, data["rows"])
+            names = self.news_names[m]
         bar = data["bars"].get(code)
-        source = SOURCES.get(bar["source"].split("+")[0]) if bar else None
+        prices, source = chart_bundle(self.db, data, code)
         topics = tags(row["sector"])
         plans = {}
         prefs = self.prefs()
@@ -447,9 +532,13 @@ class Workspace:
             "stat": data["stats"].get(code),
             "source": source,
             "history": bar,
-            "chart": chart(self.db, data, code),
+            "chart": prices,
+            "releases": chart_releases(self.db, m, row, now.astimezone(MARKETS[m].tz).date()),
+            "filingMarks": chart_links(self.db, m, row, now),
+            "inactiveHistory": bool(prices and not bar),
             "plans": plans,
             "evidence": evidence,
+            "newsArchive": older_news(self.db, m, row, evidence.get("items", []), now, names=names),
             "topics": topics,
             "policy": [
                 v for v in data["context"]["policy"] if set(v["topics"]).intersection(topics)
@@ -492,6 +581,12 @@ class Workspace:
             if enabled and symbol not in self.state(m)["rows"]:
                 raise ValueError("证券不在当前市场")
             self.db.watch(m, symbol, enabled, note)
+        elif action == "watch_group":
+            watchlists.change(self, payload)
+        elif action in ("watch_close", "filter_preset"):
+            if not isinstance(m, str) or m not in MARKETS:
+                raise ValueError("请选择有效市场")
+            watch_rules.change(self.db, self.state(m), action, payload)
         elif action == "save":
             data = self.state(m)
             h = str(payload.get("horizon"))
@@ -510,6 +605,14 @@ class Workspace:
             holdings.save(self.db, self.state(m), payload)
         elif action == "settings":
             self.db.put("settings", "all", preferences(payload))
+        elif action == "opening_updates":
+            if type(payload.get("enabled")) is not bool or (
+                "scope" in payload and payload["scope"] not in freshness.SCOPES
+            ):
+                raise ValueError("更新设置无效")
+            if "scope" in payload:
+                self.db.put(freshness.SCOPE_KEY, "all", payload["scope"])
+            self.db.put(freshness.USER_KEY, "all", payload["enabled"])
         else:
             raise ValueError("未知操作")
         self.revision += 1
