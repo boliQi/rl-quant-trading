@@ -83,6 +83,7 @@ const views = {
   industry: defineAsyncComponent(() => import('./pages/Industry.vue')),
   events: defineAsyncComponent(() => import('./pages/Events.vue')),
   validation: defineAsyncComponent(() => import('./pages/Validation.vue')),
+  replay: defineAsyncComponent(() => import('./pages/Replay.vue')),
   sources: defineAsyncComponent(() => import('./pages/Sources.vue')),
   settings: defineAsyncComponent(() => import('./pages/Settings.vue')),
 }
@@ -105,6 +106,7 @@ const groups = [
       { id: 'industry', icon: ChartNoAxesColumn },
       { id: 'events', icon: Newspaper },
       { id: 'validation', icon: ChartNoAxesCombined },
+      { id: 'replay', icon: History },
       { id: 'sources', icon: Database },
     ],
   },

@@ -14,6 +14,7 @@ const props = defineProps<{
   name: string
   symbol?: string
   indexOnly?: boolean
+  basis?: string
 }>()
 const modal = ref<HTMLDialogElement>()
 const start = ref(''),
@@ -138,7 +139,7 @@ function download() {
       dip * 100,
       props.indexOnly ? null : bar[6],
       props.indexOnly || comp == null ? null : comp * 100,
-      props.indexOnly ? '指数点位' : '复权日线',
+      props.indexOnly ? '指数点位' : props.basis || '复权日线',
     ]),
   )
 }
@@ -293,7 +294,7 @@ function download() {
         <p>
           <span v-if="mode === 'previous' && !span?.from" class="warn">缺起日前收，改用首日收盘。</span>
           基准为 {{ result.basis[0] }} 收盘。{{
-            indexOnly ? '采用指数点位' : '采用复权价，与指数按相同日期对照'
+            indexOnly ? '采用指数点位' : '采用' + (basis || '复权') + '价，与指数按相同日期对照'
           }}。回撤按收盘价计算，涨跌天数仅计有前收的记录。
         </p>
       </template>

@@ -20,6 +20,7 @@ import {
   go,
   horizon,
   inspectHistory,
+  openReplay,
   inspectJoint,
   filingRequest,
   rateRequest,
@@ -226,6 +227,7 @@ async function run() {
         </button>
       </div>
       <small>{{ labels[market] }} · 行情 {{ view?.asOf || '核对中' }}</small>
+      <button class="link" @click="openReplay(market)">历史回放</button>
       <button
         class="icon sm"
         :disabled="loading"

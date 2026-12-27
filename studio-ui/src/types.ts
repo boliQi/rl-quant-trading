@@ -11,6 +11,7 @@ export type Page =
   | 'industry'
   | 'compare'
   | 'validation'
+  | 'replay'
   | 'sources'
   | 'settings'
 export type Mode =

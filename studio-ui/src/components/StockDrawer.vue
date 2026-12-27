@@ -45,6 +45,7 @@ import {
   watches,
   openStock,
   viewQuote,
+  openReplay,
 } from '../state'
 import { dt, labels, labelKey, num, price, pct, tone, amount, safeLink, currencies } from '../format'
 import type { Detail, Horizon } from '../types'
@@ -318,6 +319,13 @@ const facts = computed(() => {
             </div>
           </template>
           <template v-if="tab === 'chart'">
+            <div class="between wrap replay-link">
+              <small>按观察日期查看当时的 K 线和后续表现</small>
+              <button class="link" @click="openReplay(m, detail.row.symbol)">
+                历史回放
+                <ChevronRight />
+              </button>
+            </div>
             <div v-if="detail.inactiveHistory" class="hint caution">
               <CircleHelp />
               截至 {{ detail.chart.at(-1)?.[0] }} 的历史成交 ·
@@ -574,6 +582,18 @@ const facts = computed(() => {
   background: var(--brand-faint);
   font-size: 12px;
   margin: 13px 0 2px;
+}
+.replay-link {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 6px;
+  margin-block: 9px 12px;
+}
+.replay-link small {
+  font-size: 12px;
+}
+.replay-link button {
+  font-size: 12px;
 }
 .sibling .link {
   font-size: 12px;

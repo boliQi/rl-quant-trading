@@ -25,6 +25,8 @@ const props = defineProps<{
   symbol?: string
   listing?: Stock[]
   indexOnly?: boolean
+  basis?: string
+  limitHistory?: boolean
   notes?: TapeNote[]
   highlight?: string
   source?: string
@@ -354,10 +356,10 @@ const options = computed(() => {
           v-if="!indexOnly"
           class="history link"
           :aria-pressed="full"
-          :disabled="loading"
+          :disabled="loading || limitHistory"
           @click="$emit('history')"
         >
-          {{ loading ? '读取中…' : full ? '近三年' : '更多历史' }}
+          {{ loading ? '读取中…' : full ? (basis ? '最近 760 根' : '近三年') : '更多历史' }}
         </button>
         <div class="buttons" :class="{ push: indexOnly }">
           <button aria-label="放大近期 K 线" @click="zoom(0.6)"><ZoomIn /></button>
@@ -389,7 +391,8 @@ const options = computed(() => {
           {{ curve.name }} {{ price(curve.points[index], market) }}
         </span>
         <span class="k-source" :title="source">
-          {{ source || '日线' }} · {{ indexOnly ? '指数点位' : '复权' }} · {{ num(bars.length, 0) }} 根
+          {{ source || '日线' }} · {{ indexOnly ? '指数点位' : basis || '复权' }} ·
+          {{ num(bars.length, 0) }} 根
         </span>
       </div>
       <div class="k-frame">
@@ -420,6 +423,7 @@ const options = computed(() => {
           :name="name"
           :symbol="symbol"
           :index-only="indexOnly"
+          :basis="basis"
         />
         <div v-if="panel !== 'draw'" class="k-sub">
           <b>{{ label }}</b>

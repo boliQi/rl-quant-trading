@@ -67,6 +67,14 @@ class Service(ThreadingHTTPServer):
             from .library import inventory
 
             return inventory(view.db, view.state(m))
+        if route == "replay_catalog":
+            from .replay_archive import catalog
+
+            return catalog(view.db, view.state(m))
+        if route == "replay":
+            from .replay import read
+
+            return read(view.db, view.state(m), data)
         if route == "pocket":
             return {
                 "report": pocket.snapshot(view),

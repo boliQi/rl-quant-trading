@@ -28,6 +28,7 @@ def main():
         notice_history,
         notice_study,
         rate_archive,
+        replay_archive,
     )
     from rl_quant_trading.studio.factors import panel
     from rl_quant_trading.studio import activity, close_archive
@@ -112,6 +113,15 @@ def main():
         for market in MARKETS:
             seed(db, market, count=24, sessions=600)
             bench_daily = db.series(market, MARKETS[market].benchmark)
+            if market == "cn":
+                # Same ticker, separate listing. The archive must not inherit the live name.
+                tape.write_bars("retired_cn", "600000.SH", "baostock", bench_daily[:-150])
+                tape.write_bars("retired_cn", "600999.SH", "baostock", bench_daily[:60])
+            if market == "us":
+                old = bench_daily[:180].copy()
+                old[:, 0] = [date_id(date(1998, 1, 2) + timedelta(days=i)) for i in range(180)]
+                tape.write_bars("wiki_us", "OLD", "wiki", old)
+            replay_archive.prepare(tape, market)
             for sample in indices.BOOK[market][:4]:
                 index_bars = bench_daily
                 if market == "cn" and sample.key == "000001.SH":

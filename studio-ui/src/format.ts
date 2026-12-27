@@ -17,6 +17,7 @@ export const pages: Record<Page, string> = {
   industry: '行业观察',
   events: '信息追踪',
   validation: '历史验证',
+  replay: '历史回放',
   sources: '数据中心',
   settings: '偏好设置',
 }

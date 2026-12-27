@@ -47,6 +47,11 @@ export const terminalMode = ref<'quote' | 'pulse' | 'activity' | 'index' | 'disc
 export const compareWall = ref(false)
 export const filingRequest = ref<false | 'list' | 'study'>(false)
 export const rateRequest = ref(false)
+export const replayRequest = shallowRef<{ m: Market; symbol: string }>()
+export function openReplay(m: Market, symbol = '') {
+  replayRequest.value = { m, symbol }
+  go('replay', m)
+}
 export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders'>('recent')
 export function inspectJoint(m: Market) {
   go('validation', m)

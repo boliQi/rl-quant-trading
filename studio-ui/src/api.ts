@@ -191,6 +191,10 @@ export const api = {
     request<Job>('refresh', { market, mode, symbol }),
   inventory: (m: Market, signal: AbortSignal) =>
     request<InventoryReport>('library?m=' + m, undefined, signal),
+  replayCatalog: (m: Market, signal: AbortSignal) =>
+    request<import('./replay').Catalog>('replay_catalog?m=' + m, undefined, signal),
+  replay: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./replay').Playback>('replay?' + new URLSearchParams(query), undefined, signal),
   maintain: (market: Market, action: LibraryAction, span: number, version: number) =>
     request<Job>('maintain', { market, action, span, version }),
   cancel: () => request<Job>('cancel', {}),
