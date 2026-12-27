@@ -122,7 +122,7 @@ def _missing(market: Market, row: dict, day: date, has_prices=False):
         return "风险警示或退市标签"
     if market.code == "hk" and not row.get("lotConfirmed"):
         return "每手股数待核对"
-    if q.get("price", 0) < {"cn": 2, "hk": 1, "us": 5}[market.code]:
+    if q.get("price", 0) < market.min_price:
         return "低价证券风控"
     if q.get("cap", 0) < market.research_cap:
         return "低于市值门槛或市值缺失"

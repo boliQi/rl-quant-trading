@@ -512,6 +512,8 @@ class Workspace:
                         )
                     }
                 )
+                # Older snapshots used the same price floors, without serialising them.
+                view["constraints"] = {"minPrice": market.min_price, **data["constraints"]}
                 positions = holdings.evaluate(data, prefs, self.db.holdings(m))
                 view["holdings"] = positions
                 view["plans"] = allocate(data, prefs, now, inventory=positions)

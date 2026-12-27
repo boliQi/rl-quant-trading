@@ -319,7 +319,13 @@ export interface MarketData {
   breadth: Breadth & { sectors: (Breadth & { name: string })[] }
   coverage: Coverage
   risk: { state: string; factor: number; reasons: string[] }
-  constraints: { minCap: number; researchCap?: number; minTurnover: number; costBps: number }
+  constraints: {
+    minPrice?: number
+    minCap: number
+    researchCap?: number
+    minTurnover: number
+    costBps: number
+  }
   weights: Record<Horizon, KeyMap<number>>
   sources: Source[]
   industry?: Record<string, { question: string; keys: string[] }>

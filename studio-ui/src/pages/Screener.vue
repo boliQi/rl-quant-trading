@@ -20,6 +20,8 @@ import { choices, compareStock } from '../compare'
 import { Columns3, Star } from '@lucide/vue'
 import WatchImport from '../components/WatchImport.vue'
 import PatternFilter from '../components/PatternFilter.vue'
+import EligibilityPanel from '../components/EligibilityPanel.vue'
+import { gateMetric } from '../eligibility'
 import { applyPatterns, describePatterns } from '../patterns'
 import { api } from '../api'
 import { csv, paginate, resource, sortValue } from '../data'
@@ -97,6 +99,15 @@ const depthOptions = [
   ['empty', '暂无可核对日线'],
 ]
 const showReasons = computed(() => ['unrated', 'traded', 'all'].includes(scope.value))
+const gate = computed(() => gateMetric(exclusion.value, active.value))
+function chooseReason(value: string) {
+  exclusion.value = value
+  const metric = gate.value?.field
+  if (!metric) return
+  showView('历史覆盖')
+  sort.value = metric
+  direction.value = true
+}
 function inWindow(row: Stock) {
   const n = row.historyDays || 0
   if (depth.value === 'empty') return !n
@@ -243,12 +254,30 @@ async function persist(remove = false) {
 }
 const fields = computed<Field[]>(() => {
   if (technical.value) return ['price', 'change', 'volRatio', 'streak', 'amplitude', 'gap5', 'gap20', 'gap60']
-  if (historical.value)
-    return ['historyStart', 'historyEnd', 'historyDays', 'r1y', 'r3y', 'r5y', 'dd1y', 'amount20']
+  if (historical.value) {
+    const measure = gate.value?.field
+    const section: Field[] = [
+      'historyStart',
+      'historyEnd',
+      'historyDays',
+      'r1y',
+      'r3y',
+      'r5y',
+      'dd1y',
+      'amount20',
+    ]
+    return measure ? [measure, ...section.filter((k) => k !== measure).slice(0, 7)] : section
+  }
   const main: Field[] = ['price', 'change', 'short', 'long']
   if (view.value === '基本面') return [...main, 'pe', 'roe', 'profitYoY', 'salesYoY', 'cap']
   if (view.value === '趋势风险') return [...main, 'r5', 'r20', 'r63', 'vol', 'dd']
   return [...main, 'r5', 'r63', 'amount', 'cap']
+})
+watch(fields, (available) => {
+  if (historical.value && !available.includes(sort.value)) {
+    sort.value = 'historyDays'
+    direction.value = true
+  }
 })
 const scopes = computed(() => [
   { id: 'rated', t: '已评分', n: active.value.coverage.rated },
@@ -278,13 +307,12 @@ const criteria = computed(
     ].filter(Boolean).length,
 )
 const clean = (s: string) => s.toLowerCase().replace(/[\s.\-_]/g, '')
-const pool = computed(() => {
+const scopeRows = computed(() => {
   const key = clean(query.value)
   const day = active.value.asOf
   const list = (book.value?.items || []).filter((row) => {
     if (scope.value === 'rated' && row.short == null) return false
     if (scope.value === 'unrated' && row.short != null) return false
-    if (exclusion.value && row.reason !== exclusion.value) return false
     if (depth.value && !inWindow(row)) return false
     if (scope.value === 'core' && (row.short == null || row.extended)) return false
     if (scope.value === 'extended' && !row.extended) return false
@@ -314,6 +342,12 @@ const pool = computed(() => {
   })
   return list
 })
+const pool = computed(() =>
+  exclusion.value ? scopeRows.value.filter((r) => r.reason === exclusion.value) : scopeRows.value,
+)
+const reasonRows = computed(() =>
+  applyPatterns(scopeRows.value, chartRules.value.split(',').filter(Boolean), anyPattern.value),
+)
 const filtered = computed(() => {
   const list = applyPatterns(pool.value, chartRules.value.split(',').filter(Boolean), anyPattern.value)
   return [...list].sort(
@@ -414,6 +448,9 @@ function download() {
       '命中技术条件',
       ...all.map((k) => fieldNames[k]),
       '状态',
+      '对照指标',
+      '评分门槛',
+      '距离门槛',
       '近14日公告类型',
       '最近公告日',
       '个股新闻查询',
@@ -461,6 +498,9 @@ function download() {
           : r[k],
       ),
       note(r),
+      gate.value?.name || '',
+      gate.value?.base ?? '',
+      gate.value?.distance(r) || '',
       r.filingTopics?.join('、') || '',
       r.lastNotice || '',
       newsState(r),
@@ -708,7 +748,12 @@ function download() {
           <option value="">全部历史长度</option>
           <option v-for="[v, t] in depthOptions" :key="v" :value="v">{{ t }}</option>
         </select>
-        <select v-if="showReasons" v-model="exclusion" aria-label="首个未评分原因">
+        <select
+          v-if="showReasons"
+          :value="exclusion"
+          aria-label="首个未评分原因"
+          @change="chooseReason(($event.target as HTMLSelectElement).value)"
+        >
           <option value="">不限未评分原因</option>
           <option v-if="exclusion && !active.coverage.excluded[exclusion]" :value="exclusion">
             {{ exclusion }} · 暂无
@@ -727,6 +772,13 @@ function download() {
           只 · 共 {{ num(active.coverage.chartBars, 0) }} 条
         </small>
       </div>
+      <EligibilityPanel
+        v-if="showReasons && !loading"
+        :rows="reasonRows"
+        :data="active"
+        :reason="exclusion"
+        @select="chooseReason"
+      />
       <details v-if="historical">
         <summary>以各股末个有效交易日为准 · 口径与缺失说明</summary>
         <p>
@@ -833,6 +885,7 @@ function download() {
                 {{ shortDate(r.date) }}
               </small>
               <small v-if="k === 'historyDays'">{{ r.historyFeed }}</small>
+              <small class="warn" v-if="gate && k === gate.field">{{ gate.distance(r) }}</small>
               <small v-if="k === 'streak' && Math.abs(r.streak || 0) === 63">≥ 63 日</small>
             </td>
             <td>

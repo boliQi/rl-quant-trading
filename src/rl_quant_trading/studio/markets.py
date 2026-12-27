@@ -69,6 +69,10 @@ class Market:
     def research_cap(self) -> int:
         return {"cn": 2_000_000_000, "hk": 1_000_000_000, "us": 500_000_000}[self.code]
 
+    @property
+    def min_price(self) -> int:
+        return {"cn": 2, "hk": 1, "us": 5}[self.code]
+
     def session(self, day: date) -> bool:
         return day.weekday() < 5 and day not in _HOLIDAYS[self.code]
 

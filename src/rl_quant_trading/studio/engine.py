@@ -342,6 +342,7 @@ def calculate(
         "stats": stats,
         "ratings": {str(h): ratings[h] for h in HORIZONS},
         "constraints": {
+            "minPrice": market.min_price,
             "minCap": market.min_cap,
             "researchCap": market.research_cap,
             "minTurnover": market.min_turnover,
