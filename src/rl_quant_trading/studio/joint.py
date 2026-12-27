@@ -163,7 +163,7 @@ def schedule(signals, paired, style):
     return int(common[0]), usable
 
 
-def simulate(p, signals, paired, style):
+def simulate(p, signals, paired, style, *, check=None):
     setup = schedule(signals, paired, style)
     if not setup:
         return None
@@ -185,6 +185,8 @@ def simulate(p, signals, paired, style):
     books = Accounts(p.market.cost_bps / 10000)
     path = np.ones((len(dates), len(OFFSETS), 2), dtype=float)
     for t in range(first, n - 1):
+        if check and t % 128 == 0:
+            check()
         for k in (1, 0):
             h = H[k]
             if t + h >= n:
@@ -286,10 +288,10 @@ def scenario(dates, path, books, benchmark, *, ratios=WEIGHTS):
     }
 
 
-def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles=BAND):
+def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles=BAND, check=None):
     arms = {}
     for key in styles:
-        outcome = simulate(p, signals, paired, key)
+        outcome = simulate(p, signals, paired, key, check=check)
         if outcome is None:
             report(p.market.code, key, "有效样本不足")
             continue
@@ -333,15 +335,22 @@ def publish(db, result):
     db.put(KEY, m, result)
 
 
-def build(db, tape, m):
+def build(db, tape, m, *, report=None, check=None):
     from .history import progress, train_universe
 
     version = db.latest(m, version_only=True)
-    result = evaluate(*train_universe(db, tape, m, "members"), report=progress)
+    notify = report or progress
+    result = evaluate(
+        *train_universe(db, tape, m, "members", report=notify), report=notify, check=check
+    )
     if m == "us" and tape.get("sp_ohlcv_v1", "us"):
-        result["expanded"] = evaluate(*train_universe(db, tape, m, "usplus"), report=progress)
+        result["expanded"] = evaluate(
+            *train_universe(db, tape, m, "usplus", report=notify), report=notify, check=check
+        )
     if db.latest(m, version_only=True) != version:
         raise FeedError("工作区已更新，请重试")
+    if check:
+        check()
     publish(db, result)
     return result
 

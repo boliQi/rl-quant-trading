@@ -56,8 +56,21 @@ class Jobs:
                 return self.status()
             return self.start("all", "daily", due=due, scope=policy["scope"])
 
-    def start(self, market: str, mode: str, focus: str = "", *, due=None, scope="focus"):
+    def maintain(self, market, action, span, version):
+        from .library import validate
+
+        validate(market, action, span)
+        if type(version) is not int or version != self.workspace.state(market)["id"]:
+            raise ValueError("行情版本已变化，请刷新后重试")
+        return self.start(market, "library", library=(action, span, version))
+
+    def start(
+        self, market: str, mode: str, focus: str = "", *, due=None, scope="focus", library=None
+    ):
+        if (mode == "library") != (library is not None) or library and (due or market == "all"):
+            raise ValueError("资料任务参数无效")
         if market not in (*MARKETS, "all") or mode not in (
+            "library",
             "daily",
             "expand",
             "cached",
@@ -88,6 +101,7 @@ class Jobs:
                 "targets": selected,
                 "stage": "准备更新",
                 "mode": mode,
+                "action": library[0] if library else None,
                 "automatic": bool(due),
                 "scope": scope,
                 "supplement": False,
@@ -102,7 +116,7 @@ class Jobs:
             }
             self.thread = threading.Thread(
                 target=self._run,
-                args=(selected, mode, focus, due),
+                args=(selected, mode, focus, due, library),
                 daemon=True,
                 name="local-refresh",
             )
@@ -166,7 +180,34 @@ class Jobs:
                 progress=max(whole, self.current["progress"]),
             )
 
-    def _run(self, selected, mode, focus, due=None):
+    def _maintain(self, m, client, options):
+        from .library import run
+
+        action, span, version = options
+        state = self.workspace.state(m)
+        if state["id"] != version:
+            raise FeedError("行情版本已变化，请刷新后重试")
+
+        def tick(label, completed, total, percent):
+            with self.lock:
+                client.check()
+                self.current.update(
+                    stage=label,
+                    completed=completed,
+                    total=total,
+                    progress=max(self.current["progress"], min(99, int(percent))),
+                )
+
+        try:
+            run(self.workspace.db, state, action, span, client, tick)
+        finally:
+            # Partial transfers are resumable. Readers can re-open completed
+            # partitions even if a later step failed or the user stopped.
+            with self.workspace.lock:
+                self.workspace.revision += 1
+        return state
+
+    def _run(self, selected, mode, focus, due=None, library=None):
         client = Client(self.stop, self._report)
         try:
             from .engine import calculate
@@ -177,7 +218,9 @@ class Jobs:
                     if due:
                         mode = due[m]["mode"]
                         freshness.mark(self.workspace.db, m, due[m]["cycle"], "attempted")
-                    if mode == "replicate":
+                    if mode == "library":
+                        state = self._maintain(m, client, library)
+                    elif mode == "replicate":
                         from .replication import check
                         from .report_archive import capture
 

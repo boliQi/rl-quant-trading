@@ -628,7 +628,7 @@ def run_phase(
     return result
 
 
-def entry_comparison(p, signals, h, start, bands, phases):
+def entry_comparison(p, signals, h, start, bands, phases, *, check=None):
     """Pair each opening-window scenario with its own unfiltered timing group.
 
     This asks how often a watch condition held, with hypothetical fills at the
@@ -637,6 +637,8 @@ def entry_comparison(p, signals, h, start, bands, phases):
     """
     paired = {k: [] for k in METHODS}
     for offset, reference in enumerate(phases):
+        if check:
+            check()
         trial = run_phase(
             p, signals, h, start + offset, None, bands, arms=METHODS, conditional=True
         )
@@ -684,7 +686,9 @@ def entry_comparison(p, signals, h, start, bands, phases):
     return {"low": OPEN_WINDOWS[h][0], "high": OPEN_WINDOWS[h][1], "arms": out} if out else None
 
 
-def evaluate(p, signals, h, member=None, expected=None, *, path_out=None):
+def evaluate(p, signals, h, member=None, expected=None, *, path_out=None, check=None):
+    if check:
+        check()
     starts = np.flatnonzero(signals.ready)
     if not len(starts):
         return None
@@ -693,11 +697,13 @@ def evaluate(p, signals, h, member=None, expected=None, *, path_out=None):
     base = run_phase(p, signals, h, starts[0], scales, bands, detail=True, path_out=path_out)
     phases = [base]
     for offset in range(1, h):
+        if check:
+            check()
         study = run_phase(p, signals, h, starts[0] + offset, scales, bands)
         if study:
             phases.append(study)
     if signals.atr is not None:
-        base["entry"] = entry_comparison(p, signals, h, starts[0], bands, phases)
+        base["entry"] = entry_comparison(p, signals, h, starts[0], bands, phases, check=check)
     eligible = signals.count[starts]
     base.update(
         {

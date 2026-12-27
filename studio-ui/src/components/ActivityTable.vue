@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   ChartNoAxesCombined,
+  ChevronLeft,
+  ChevronRight,
   Download,
   LoaderCircle,
   Search,
@@ -20,7 +22,8 @@ import { axis, colors, themeChart } from '../charts'
 import Pager from './Pager.vue'
 import WatchButton from './WatchButton.vue'
 const Frame = defineAsyncComponent(() => import('./ChartFrame.vue'))
-const props = defineProps<{ detail?: Detail; asOf?: string }>()
+const props = defineProps<{ detail?: Detail; asOf?: string; frozen?: boolean }>()
+const pinned = ref(!!props.frozen)
 const m = computed(() => props.detail?.market || market.value)
 const ticker = computed(() => props.detail?.facts.symbol || '')
 const id = computed(() => props.detail?.id || version.value)
@@ -29,6 +32,22 @@ const day = ref(props.asOf || ''),
   error = ref(''),
   loading = ref(false)
 const book = shallowRef<Activity>()
+const years = computed(() => [...new Set(book.value?.sheets.map((s) => s.day.slice(0, 4)) || [])])
+const anchor = computed(() => book.value?.day.slice(0, 4))
+const annual = computed(() => book.value?.sheets.filter((s) => s.day.startsWith(anchor.value || '')) || [])
+const at = computed(() => book.value?.sheets.findIndex((s) => s.day === book.value?.day) ?? -1)
+function year(value: string) {
+  const first = book.value?.sheets.find((s) => s.day.startsWith(value))
+  if (first) day.value = first.day
+}
+function shift(n: number) {
+  const target = book.value?.sheets[at.value + n]
+  if (target) day.value = target.day
+}
+function toggleVersion() {
+  pinned.value = !pinned.value
+  day.value = ''
+}
 const columns = computed(() => fields[m.value])
 const sort = ref<ActivityKey>(fields[m.value][0].key),
   descending = ref(true)
@@ -42,7 +61,7 @@ const span = ref(60)
 const scroll = ref<HTMLElement>()
 watch(id, () => (day.value = ''))
 watch(
-  [m, id, day, ticker, retry],
+  [m, id, day, ticker, retry, pinned],
   async ([area, ver, date, symbol], _, onCleanup) => {
     const ac = new AbortController()
     onCleanup(() => ac.abort())
@@ -50,7 +69,7 @@ watch(
     error.value = ''
     focus.value = undefined
     try {
-      const result = await api.activity(area, date, symbol, ac.signal)
+      const result = await api.activity(area, date, symbol, ac.signal, !pinned.value)
       if (ac.signal.aborted) return
       if (result.id !== ver || result.market !== area || (date && result.day !== date))
         throw new Error('数据版本已变化，请重新读取')
@@ -157,6 +176,7 @@ function reset() {
 function save() {
   if (!book.value) return
   const links = new Map(book.value.sheets.map((x) => [x.day, x.url]))
+  const captured = new Map(book.value.sheets.map((x) => [x.day, x.fetched]))
   csv(
     (ticker.value || m.value) +
       '-' +
@@ -170,6 +190,8 @@ function save() {
       '行业',
       ...columns.value.map((c) => c.title + '（' + c.unit + '）'),
       '对比日期',
+      '资料版本',
+      '采集时间',
       '来源',
       '来源链接',
     ],
@@ -180,6 +202,8 @@ function save() {
       o.sector,
       ...columns.value.map((c) => o[c.key]),
       o.previous,
+      book.value!.archive ? '本机归档' : '快照',
+      captured.get(o.day),
       book.value!.source,
       safeLink(links.get(o.day)),
     ]),
@@ -194,17 +218,38 @@ function save() {
           <ChartNoAxesCombined />
           {{ titles[m] }}
         </h2>
-        <select
-          v-if="!ticker && book?.sheets.length"
-          aria-label="选择统计日"
-          :disabled="loading"
-          :value="book.day"
-          @change="day = ($event.target as HTMLSelectElement).value"
-        >
-          <option v-for="r in book.sheets" :key="r.day" :value="r.day">
-            {{ r.day }} {{ !r.complete ? '· 仅' + parts(r.venues) : '' }}
-          </option>
-        </select>
+        <div class="date-steps" v-if="!ticker && book?.sheets.length">
+          <select
+            v-if="years.length > 1"
+            aria-label="选择统计年份"
+            :value="anchor"
+            :disabled="loading"
+            @change="year(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="y in years" :key="y" :value="y">{{ y }} 年</option>
+          </select>
+          <button
+            class="icon sm"
+            :disabled="loading || at < 0 || at + 1 >= book.sheets.length"
+            @click="shift(1)"
+            aria-label="上一统计期"
+          >
+            <ChevronLeft />
+          </button>
+          <select
+            aria-label="选择统计日"
+            :disabled="loading"
+            :value="book.day"
+            @change="day = ($event.target as HTMLSelectElement).value"
+          >
+            <option v-for="r in annual" :key="r.day" :value="r.day">
+              {{ r.day }} {{ !r.complete ? '· 仅' + parts(r.venues) : '' }}
+            </option>
+          </select>
+          <button class="icon sm" :disabled="loading || at <= 0" @click="shift(-1)" aria-label="下一统计期">
+            <ChevronRight />
+          </button>
+        </div>
         <small v-if="book && !ticker">{{ book.sheets.length }} 期可查</small>
       </div>
       <button class="btn sm" @click="save" :disabled="loading || !!error || !listed.length">
@@ -238,7 +283,20 @@ function save() {
           </a>
           <span v-if="head && !ticker">采集于 {{ dt(head.fetched, true) }}（北京）</span>
         </span>
-        <p>{{ notes[m] }} 仅供查阅，未纳入评分。</p>
+        <p>{{ notes[m] }} 仅供查阅，未纳入评分。历史数据按当前名录匹配，可能缺少旧代码。</p>
+        <p v-if="book.breaks" class="warn">
+          本机有 {{ book.breaks }} 处统计期间不连续。日期选择仅列已收录期次。
+        </p>
+        <p v-if="book.different || pinned">
+          {{ pinned ? '已切换至行情快照所用版本。' : '本机归档包含快照生成后补查或更正的记录。' }}
+          <button class="link" @click="toggleVersion">{{ pinned ? '查看最新归档' : '切回快照' }}</button>
+        </p>
+        <p
+          v-if="m === 'hk' && (book.sheets.at(-1)?.day || '') < '2017-03-15' && book.sheets.length"
+          class="warn"
+        >
+          2017 年 3 月 15 日起申报范围扩大，前后统计不宜直接比较。
+        </p>
         <p class="warn" v-if="!ticker && pending && !pending.complete">
           最新的 {{ pending.day }} 仅有{{ parts(pending.venues) }}市数据。{{
             head?.complete
@@ -267,8 +325,13 @@ function save() {
               </option>
             </select>
             <div class="segment compact" v-if="book.sheets.length > 20">
-              <button v-for="n in [20, 60, 260]" :key="n" @click="span = n" :class="{ on: span === n }">
-                {{ n === 260 ? '全部' : n + ' 期' }}
+              <button
+                v-for="n in book.sheets.length > 260 ? [20, 60, 260, 750] : [20, 60, 750]"
+                :key="n"
+                @click="span = n"
+                :class="{ on: span === n }"
+              >
+                {{ n === 750 ? '全部' : n + ' 期' }}
               </button>
             </div>
           </div>
@@ -357,7 +420,7 @@ function save() {
                 v-for="o in subset"
                 :key="o.symbol + o.day"
                 :class="{ clickable: !ticker }"
-                @click="!ticker && openStock(m, o.symbol, 'activity', undefined, book?.day)"
+                @click="!ticker && openStock(m, o.symbol, 'activity', undefined, book?.day, pinned)"
               >
                 <td v-if="ticker">
                   <a
@@ -412,6 +475,22 @@ function save() {
   </section>
 </template>
 <style scoped>
+.date-steps {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.date-steps select {
+  max-width: 100%;
+  font-size: 12px;
+  min-width: 0;
+  padding: 6px;
+}
+.date-steps .icon {
+  background: var(--flat);
+  border: 1px solid var(--edge);
+}
 .finance {
   min-width: 0;
   overflow: hidden;

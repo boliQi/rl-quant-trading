@@ -28,6 +28,7 @@ export const drawer = shallowRef<{
   tab?: string
   h: Horizon
   activityDay?: string
+  frozenActivity?: boolean
 }>()
 export const industryFocus = ref('')
 export const sectorView = ref<'sectors' | 'rotation' | 'materials'>('sectors')
@@ -44,6 +45,7 @@ export const quoteFiling = shallowRef<{
 }>()
 export const terminalMode = ref<'quote' | 'pulse' | 'activity' | 'index' | 'disclosure'>('quote')
 export const compareWall = ref(false)
+export const filingRequest = ref(false)
 export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders'>('recent')
 export function inspectJoint(m: Market) {
   go('validation', m)
@@ -122,10 +124,17 @@ function fromHash() {
   drawer.value = undefined
   document.getElementById('workspace')?.scrollTo(0, 0)
 }
-export function openStock(m: Market, symbol: string, tab?: string, h = horizon.value, activityDay?: string) {
+export function openStock(
+  m: Market,
+  symbol: string,
+  tab?: string,
+  h = horizon.value,
+  activityDay?: string,
+  frozenActivity = false,
+) {
   showSearch.value = false
   refreshMenu.value = false
-  drawer.value = { m, symbol, tab, h, activityDay }
+  drawer.value = { m, symbol, tab, h, activityDay, frozenActivity }
 }
 export function openSector(sector: string) {
   sectorLink.value = sector
@@ -158,7 +167,9 @@ async function poll() {
   if (disposed || pollActive) return
   pollActive = true
   try {
+    const previous = job.value
     const status = await api.status()
+    if (job.value !== previous) return
     const old = job.value
     job.value = status.job
     const updated =
@@ -170,7 +181,13 @@ async function poll() {
       if (Object.keys(status.job.errors).length) expandedJob.value = true
       else {
         expandedJob.value = false
-        notify(status.job.cancelled ? '更新已取消，已保留完整结果' : '研究数据已更新')
+        notify(
+          status.job.cancelled
+            ? '更新已取消，已保留完整结果'
+            : status.job.mode === 'library'
+              ? '历史库任务已完成'
+              : '研究数据已更新',
+        )
       }
     }
     const updates = home.value?.updates
@@ -197,13 +214,16 @@ async function poll() {
   }
 }
 export async function refresh(m: Market | 'all', mode: Mode = 'daily', symbol?: string) {
+  return startTask(() => api.refresh(m, mode, symbol))
+}
+export async function startTask(start: () => Promise<Job>) {
   refreshMenu.value = false
   if (job.value?.running) {
     expandedJob.value = true
     return
   }
   try {
-    job.value = await api.refresh(m, mode, symbol)
+    job.value = await start()
     expandedJob.value = true
     window.clearTimeout(pollTimer)
     pollTimer = window.setTimeout(poll, 650)

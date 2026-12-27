@@ -247,7 +247,7 @@ def table(raw, tally):
     }
 
 
-def compute(db, tape, m, report=print):
+def compute(db, tape, m, report=print, *, check=None, notify=None):
     snapshot = db.latest(m)
     if not snapshot:
         raise FeedError("请先更新本机工作区")
@@ -285,6 +285,11 @@ def compute(db, tape, m, report=print):
     linked = 0
     retired_count = 0
     for s, prices in series(db, tape, snapshot, codes, former):
+        if linked % 64 == 0:
+            if check:
+                check()
+            if notify:
+                notify(linked, len(codes))
         measure(groups.pop(s), prices)
         linked += 1
         retired_count += int(s in former)
@@ -321,6 +326,8 @@ def compute(db, tape, m, report=print):
     }
     if db.latest(m, version_only=True) != snapshot["id"]:
         raise FeedError("行情已变更，请按更新后的日期核对")
+    if check:
+        check()
     db.put(KEY, m, value)
     return value
 

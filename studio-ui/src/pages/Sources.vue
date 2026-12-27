@@ -18,6 +18,7 @@ import {
 import { market, active, openGroup, refresh, job, home, change } from '../state'
 import { dt, num, amount, safeLink } from '../format'
 import EmptyMarket from '../components/EmptyMarket.vue'
+import LibraryPanel from '../components/LibraryPanel.vue'
 import type { Mode, Source } from '../types'
 const pending = ref<Mode>()
 watch(market, () => {
@@ -285,6 +286,7 @@ function run() {
         </small>
       </div>
     </section>
+    <LibraryPanel />
     <div class="source-grid">
       <article class="card card-pad">
         <h3 class="title-icon">

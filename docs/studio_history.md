@@ -87,8 +87,8 @@ python -m rl_quant_trading.studio.report_archive --market us --since 2003-01-01 
 python -m rl_quant_trading.studio.financial_history --market all --fetch --since 1999
 python -m rl_quant_trading.studio.financial_history --market hk --link-all-hk --since 2023
 python -m rl_quant_trading.studio.archive_import --sources cn hk us form4 --fetch
-python -m rl_quant_trading.studio.notice_history --market all --days 180 --fetch
-python -m rl_quant_trading.studio.activity --periods 260
+python -m rl_quant_trading.studio.notice_history --market all --days 365 --retry-partial --fetch
+python -m rl_quant_trading.studio.activity --periods 750
 python -m rl_quant_trading.studio.disclosures --market cn --since 2004-06-25
 python -m rl_quant_trading.studio.disclosures --market hk --since 2024-12-27
 python -m rl_quant_trading.studio.disclosures --market us

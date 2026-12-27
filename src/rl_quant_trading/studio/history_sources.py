@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from .markets import MARKETS, date_id, iso
+from .depth import covers
 from .net import Client, FeedError
 from .prices import _agrees, _yahoo, clean_bars
 from .store import Store
@@ -135,11 +136,26 @@ def read_china_index(rows, through):
     return bars
 
 
-def indexes(tape: Store, client: Client, m: str, through: date):
+def indexes(tape: Store, client: Client, m: str, through: date, *, incremental=False):
     market = MARKETS[m]
+    namespace = "bench_" + m
+    old = tape.bar_info(namespace) if incremental else {}
+
+    def current(code):
+        return old.get(code, {}).get("last_day") == date_id(through)
+
+    def save(code, source, bars):
+        if code in old:
+            if not covers(tape.series(namespace, code), bars):
+                raise FeedError("新基准缺少旧日期，已保留原档案")
+        client.check()
+        tape.write_bars(namespace, code, source, bars)
+
     if m == "cn":
         extra = (("000905", 2006), ("000852", 2013)) if tape.get(cn_archive.MEMBERS, "cn") else ()
         for code, start in (("000001", 1990), ("000300", 2004), *extra):
+            if current(code + ".SH"):
+                continue
             data = []
             key = "sh" + code
             for y in range(start, through.year + 1, 2):
@@ -149,14 +165,16 @@ def indexes(tape: Store, client: Client, m: str, through: date):
                 ][key]
                 data += result.get("day") or result["qfqday"]
             bars = read_china_index(data, through)
-            tape.write_bars("bench_cn", code + ".SH", "tencent", bars)
+            save(code + ".SH", "tencent", bars)
     else:
+        if current(market.benchmark):
+            return
         index = _yahoo(
             client, market, market.benchmark, {}, through, since=ARCHIVE_START[m], index=True
         )
         if index[-1, 0] != date_id(through):
             raise FeedError("指数数据尚不完整")
-        tape.write_bars("bench_" + m, market.benchmark, "yahoo", index)
+        save(market.benchmark, "yahoo", index)
 
 
 def archive_stock(client, market, code, quote, day):

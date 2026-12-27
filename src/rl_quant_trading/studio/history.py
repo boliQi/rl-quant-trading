@@ -10,7 +10,6 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 import re
-import time
 
 import numpy as np
 
@@ -28,6 +27,7 @@ from .history_sources import (
 from .long_range import METHODS, VERSION, evaluate, forecast, index_background
 from .long_reports import PairedReports, eligible_records
 from . import cn_archive, evidence_archive
+from .depth import covers
 from .markets import MARKETS, HORIZONS, date_id, iso, stamp
 from .net import Client, FeedError
 from .prices import BSE_OPEN, IDLE_REF, LIMIT, _agrees, _tencent, archive_matches
@@ -173,14 +173,17 @@ def deepen(workspace, tape, client, m, limit=None, report=progress):
     return dict(stats)
 
 
-def fetch_stocks(workspace, tape, client, m, limit=None):
+def fetch_stocks(workspace, tape, client, m, limit=None, *, notify=None, protect=False):
     from .gapfill import on_refresh
 
     jobs = stock_jobs(workspace, tape, m)[:limit]
+    previous = tape.bar_info(m) if protect else {}
     mk = MARKETS[m]
     counts = Counter()
     for i, (s, q, day) in enumerate(jobs, 1):
         client.check()
+        if notify:
+            notify(i - 1, len(jobs))
         if "query1.finance.yahoo.com" in client.blocked:
             break
         src = "yahoo"
@@ -201,12 +204,21 @@ def fetch_stocks(workspace, tape, client, m, limit=None):
             except (ValueError, TypeError, IndexError, KeyError, FeedError, OverflowError):
                 counts["failed"] += 1
                 continue
-        tape.write_bars(m, s, src, on_refresh(tape, m, s, src, bars, full=True))
+        series = on_refresh(tape, m, s, src, bars, full=True)
+        if s in previous and not covers(tape.series(m, s), series):
+            counts["shorter"] += 1
+            continue
+        client.check()
+        tape.write_bars(m, s, src, series)
         counts[src] += 1
         if i % 48 == 0:
-            progress(m, i, len(jobs), dict(counts))
-            time.sleep(2)
-    progress(m, "本轮历史", dict(counts), "剩余", len(stock_jobs(workspace, tape, m)))
+            if not notify:
+                progress(m, i, len(jobs), dict(counts))
+            client.stop.wait(2)
+    remaining = len(stock_jobs(workspace, tape, m))
+    if not notify:
+        progress(m, "本轮历史", dict(counts), "剩余", remaining)
+    return remaining
 
 
 def supplement(workspace, tape, client, m, limit=None):
@@ -315,8 +327,8 @@ def copy_missing(workspace, tape, m):
     return dict(counts)
 
 
-def fetch_members(workspace, tape, client, m):
-    if m in MEMBERS:
+def fetch_members(workspace, tape, client, m, *, incremental=False):
+    if m in MEMBERS and (not incremental or not tape.get("intervals", m)):
         raw = client.get(MEMBERS[m][0], timeout=30)
         tape.put("intervals", m, parse_members(m, raw))
     if m in ("cn", "hk"):
@@ -326,6 +338,8 @@ def fetch_members(workspace, tape, client, m):
         tuple(capture(workspace, client, m, start, date.fromisoformat(workspace.latest(m)["asOf"])))
     tag = {"hk": "hsi", "cn": "csi300", "us": "sp500"}[m]
     names = tape.bar_info("former_" + m)
+    if incremental and tape.get("member_fetch", m) == PIT_BASE and names:
+        return
     rows = point_map(client.get(PIT_BASE + "/stock_company_map.csv", timeout=40))
     current = {s for s, r in workspace.latest(m)["rows"].items() if r["quote"].get("amount", 0) > 0}
     total = 0
@@ -345,7 +359,9 @@ def fetch_members(workspace, tape, client, m):
         )
         import_point(tape, m, row, data)
         total += 1
-    progress(m, "补充历史成分报价", total)
+    tape.put("member_fetch", m, PIT_BASE)
+    if not incremental:
+        progress(m, "补充历史成分报价", total)
 
 
 def background(tape, m, *, paths=None):
@@ -393,14 +409,14 @@ def train_universe(workspace, tape, m, mode, report=progress, block=2):
     return p, member, expected, meta, signals, paired
 
 
-def evaluate_one(workspace, tape, m, mode, report=progress, block=2, *, paths=None):
+def evaluate_one(workspace, tape, m, mode, report=progress, block=2, *, paths=None, check=None):
     p, member, expected, meta, signals, paired = train_universe(
         workspace, tape, m, mode, report, block
     )
     results = {}
     for h in HORIZONS:
         daily = {} if paths is not None else None
-        data = evaluate(p, signals[h], h, member, expected, path_out=daily)
+        data = evaluate(p, signals[h], h, member, expected, path_out=daily, check=check)
         if not data:
             raise FeedError(f"{m} {h} 日没有足够的训练样本")
         report(m, mode, h, data["start"], data["end"], data["samples"])
@@ -484,7 +500,24 @@ def publish(workspace, data, *, paths=None):
         con.executemany("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", rows)
 
 
-def build_report(workspace, tape, m, modes, report=progress):
+def cohorts(tape, m):
+    from . import hk_early
+
+    modes = ["broad", "members"]
+    if m == "hk" and tape.get(hk_early.BOOK, m):
+        modes.extend(hk_early.MODES)
+    if m == "us" and tape.bar_info("wiki_us"):
+        modes.append("vintage")
+    if m == "us" and tape.get("sp_ohlcv_v1", "us"):
+        modes.append("usplus")
+    if m == "cn" and tape.get(cn_archive.MEMBERS, m):
+        modes.extend(cn_archive.SUBSETS)
+    if m == "cn" and tape.get("retired_catalog_v1", m):
+        modes.append("exits")
+    return modes
+
+
+def build_report(workspace, tape, m, modes, report=progress, *, check=None):
     from . import close_archive
 
     version = workspace.latest(m, version_only=True)
@@ -503,10 +536,16 @@ def build_report(workspace, tape, m, modes, report=progress):
         if closes and closes["through"] <= data["asOf"]:
             data["closes"] = closes
     for mode in modes:
-        data["cohorts"][mode] = evaluate_one(workspace, tape, m, mode, report, paths=paths)
+        if check:
+            check()
+        data["cohorts"][mode] = evaluate_one(
+            workspace, tape, m, mode, report, paths=paths, check=check
+        )
     if version != workspace.latest(m, version_only=True):
         raise FeedError("工作区已更新，请重新核对历史基准")
     data["created"] = stamp()
+    if check:
+        check()
     publish(workspace, data, paths=paths)
     return data
 
@@ -553,20 +592,7 @@ def main():
         if args.promote:
             progress(m, "已补入近期日线", copy_missing(workspace, tape, m))
         if args.evaluate:
-            from . import hk_early
-
-            modes = ["broad", "members"]
-            if m == "hk" and tape.get(hk_early.BOOK, m):
-                modes.extend(hk_early.MODES)
-            if m == "us" and tape.bar_info("wiki_us"):
-                modes.append("vintage")
-            if m == "us" and tape.get("sp_ohlcv_v1", "us"):
-                modes.append("usplus")
-            if m == "cn" and tape.get(cn_archive.MEMBERS, m):
-                modes.extend(cn_archive.SUBSETS)
-            if m == "cn" and tape.get("retired_catalog_v1", m):
-                modes.append("exits")
-            build_report(workspace, tape, m, modes)
+            build_report(workspace, tape, m, cohorts(tape, m))
 
 
 if __name__ == "__main__":

@@ -45,6 +45,12 @@ python -m rl_quant_trading.studio
 - 「涨跌幅」用各自复权收盘或指数点位计算。「相对大盘」为两者累计涨跌幅之差，单位是百分点。「回撤」按各自区间内的历史收盘峰值计算。可导出所选区间的三组指标。
 - 5 日用 6 个收盘价，半年、1 年、3 年分别按 126、250、750 个交易日估计。「年初」以上年末收盘为起点。各条线共用首尾有价日，中间缺价留空。新股可能缩短整个对比区间，需核对图上标出的实际日期和共同交易日数。
 
+F4 的年份和日期选择器按已收录期次排列，左右键按钮可跨年。可补到 750 期，实际受各来源可用日期限制。A 股和美股按日，港股按周。表内历史按最新名录及已知上市日匹配，有旧代码遗漏和同码异股风险。默认显示本机归档，补录或更正后可点「切回快照」检查行情生成时的版本。导出会同时记录数据版本和采集时间。
+
+- A 股查[融资融券明细](https://data.eastmoney.com/rzrq/detail/all.html)。分市场报送时先显示最近一个完整交易日，允许另选尚有缺项的日期。
+- 港股查[香港证监会申报淡仓](https://www.sfc.hk/en/Regulatory-functions/Market/Short-position-reporting/Aggregated-reportable-short-positions-of-specified-shares)。[2017 年 3 月 15 日扩大申报范围](https://apps.sfc.hk/edistributionWeb/api/news/list-content?lang=EN&refNo=16PR97)，跨分界不计算环比。
+- 美股查 [FINRA 每日卖空成交量](https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data/daily-short-sale-volume-files)。分母只取对应文件的场外成交量，无法用这个指标估计空头持仓。
+
 ## 一个交易日怎么用
 
 1. 打开「研究概览」，核对市场状态、最近完整收盘日和风险提示。首次打开默认 **63 日长期**，可随时切换到 **5 日短期**。浏览器记住上次选择。先读操作前提、失效条件与反证，再看分数。按 Ctrl+K 搜索代码或公司名称。
@@ -112,6 +118,14 @@ python -m rl_quant_trading.studio.llm_runtime --device cpu
 
 相同价格数据会复用量价模型结果。行情更正、交易成本假设变化或算法修订会触发重新计算。计算根据证券逐列读取滚动窗口，在有效股票中处理并列排名，并分批完成预测。这一过程不减少纳入研究的股票。新安装或升级后请按安装步骤更新 Python 依赖，包含 Bottleneck 和 orjson。桌面在日常浏览时延迟加载行情下载与模型计算依赖。大份研究快照优先使用 orjson 读取，缺少加速组件的旧环境会继续使用标准 JSON 读取。
 
+### 在软件里补历史与重新检验
+
+打开「数据中心 → 历史库管理」，切换到要处理的市场。点名称查看对应页面，点右侧「更新」或「重算」展开说明和时间范围。只有再点「开始更新」或「开始回测」才执行。该入口按市场单独启动，和日常更新共用进度与停止按钮。
+
+1. 「资料更新」可选个股长历史、历史公告、指数行情、交易统计。长历史会核对基准和过往成分名单，优先使用同来源且成交日、复权比例吻合的本机记录，剩余部分再请求数据源。更新归档时保留旧日期，无法补齐的项目继续显示缺口。行情快照本身不会被这一步改写。
+2. 公告按北京时间可选近 30、90、180 或 365 天，复用已经核对的日期，优先复查不完整的页面。日期连续表示每个自然日都已核查，无法保证每家公司的全部材料都已收录。
+3. 「本机回测」可重跑跨年代量价、双周期组合和披露后表现。每份报告旁显示采用的行情日期，实际样本区间另见报告。跨年代比较会使用本机已有的历史样本，扩展档案的首次导入见[构建说明](studio_history.md)。研究结果通过行情版本核对后才替换对应报告。任务停止后，已下载的分段可以复用，未完成的模型计算需要重新开始。
+
 命令行与桌面共用数据库。建议只启动一个更新任务，避免同时使用多个进程写同一工作区。
 
 ```powershell
@@ -169,6 +183,8 @@ python -m rl_quant_trading.studio.replication --market us --offline
 - 收盘报价主要取自[腾讯证券](https://stock.qq.com/)，历史序列来自 [Yahoo Finance](https://finance.yahoo.com/)、[东方财富](https://quote.eastmoney.com/)或腾讯。全量加载检查证券代码、末日及收盘价一致性，同一供应商的两个端点并非独立证据。已知除权除息日尝试重新取历史，仍可能遗漏公司行动或遇到数据更正。财报口径、币种和可比性请以发行人披露为准。
 - 外部环境涵盖[国家统计局](https://www.stats.gov.cn/sj/zxfbhjd/)、[世界银行大宗商品](https://www.worldbank.org/en/research/commodity-markets)、[纽约联储全球供应链压力指数](https://www.newyorkfed.org/research/policy/gscpi)、[美国财政部](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed)、[美联储议息日历](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)、[美国劳工统计局](https://www.bls.gov/schedule/news_release/cpi.htm)和[美国经济分析局](https://www.bea.gov/news/schedule/next-year)等。重点核查每个周期最多 24 家公司，另查最多 60 只指定、持仓、自选或跟踪证券。市场级公告匹配和逐公司核对是两种不同覆盖。每次更新的实际范围以数据中心为准。
 - 交易日历核对范围为 2026 至 2027 年。参考[上交所 2026](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)、[上交所 2027](https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml)、[港交所 2026](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf)、[港交所 2027](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf)及[纽交所](https://www.nyse.com/trade/hours-calendars)。软件处理美东夏令时间和预定半日市。临时休市、特殊交易安排及个股停复牌应以最新公告为准。
+
+为核对过往两融和卖空统计的相邻日期，A 股和美股还补入[上交所 2024 年](https://www.sse.com.cn/disclosure/announcement/general/c/c_20231226_5733939.shtml)、[上交所 2025 年](https://www.sse.com.cn/disclosure/announcement/general/c/c_20241223_10767108.shtml)、[纽交所 2024 及 2025 年](https://ir.theice.com/press/news-details/2023/NYSE-Group-Announces-2024-2025-and-2026-Holiday-and-Early-Closings-Calendar/default.aspx)日历，以及[美股 2025 年 1 月 9 日临时休市](https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx)。
 
 ### 港股的名录、公告和日程
 

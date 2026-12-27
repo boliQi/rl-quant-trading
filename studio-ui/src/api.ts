@@ -8,6 +8,8 @@ import type {
   SessionCount,
   Home,
   Job,
+  InventoryReport,
+  LibraryAction,
   Market,
   Mode,
   News,
@@ -70,9 +72,9 @@ export const api = {
       undefined,
       signal,
     ),
-  activity: (m: Market, day: string, symbol: string, signal: AbortSignal) =>
+  activity: (m: Market, day: string, symbol: string, signal: AbortSignal, archived = true) =>
     request<Activity>(
-      'activity?m=' + m + '&day=' + encodeURIComponent(day) + '&symbol=' + encodeURIComponent(symbol),
+      'activity?' + new URLSearchParams({ m, day, symbol, archive: archived ? '1' : '0' }),
       undefined,
       signal,
     ),
@@ -172,6 +174,10 @@ export const api = {
     request<Forward>('forward?m=' + m + '&h=' + h, undefined, signal),
   refresh: (market: Market | 'all', mode: Mode, symbol?: string) =>
     request<Job>('refresh', { market, mode, symbol }),
+  inventory: (m: Market, signal: AbortSignal) =>
+    request<InventoryReport>('library?m=' + m, undefined, signal),
+  maintain: (market: Market, action: LibraryAction, span: number, version: number) =>
+    request<Job>('maintain', { market, action, span, version }),
   cancel: () => request<Job>('cancel', {}),
   update: (
     action:

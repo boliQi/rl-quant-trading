@@ -63,6 +63,10 @@ class Service(ThreadingHTTPServer):
             }
         if route == "home":
             return view.home()
+        if route == "library":
+            from .library import inventory
+
+            return inventory(view.db, view.state(m))
         if route == "pocket":
             return {
                 "report": pocket.snapshot(view),
@@ -180,7 +184,11 @@ class Service(ThreadingHTTPServer):
             from .activity import read
 
             return read(
-                view.db, view.state(m), symbol=data.get("symbol", ""), day=data.get("day", "")
+                view.db,
+                view.state(m),
+                symbol=data.get("symbol", ""),
+                day=data.get("day", ""),
+                archived=data.get("archive") == "1",
             )
         raise ValueError("读取请求无效")
 
@@ -212,6 +220,10 @@ class Service(ThreadingHTTPServer):
             )
         if route == "check_open":
             return self.jobs.check_open()
+        if route == "maintain":
+            return self.jobs.maintain(
+                data.get("market"), data.get("action"), data.get("span"), data.get("version")
+            )
         if route == "refresh":
             return self.jobs.start(data.get("market"), data.get("mode"), data.get("symbol", ""))
         if route == "cancel":

@@ -32,6 +32,27 @@ export type Freshness = {
 }
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
+export type LibraryStudy = 'study' | 'joint' | 'events'
+export type LibraryAction = 'notices' | 'archive' | 'indices' | 'activity' | LibraryStudy
+export interface InventoryReport {
+  id: number
+  market: Market
+  asOf: string
+  filings: {
+    from: string
+    to: string
+    days: number
+    partial: number
+    missing: number
+    fetched: string
+  } | null
+  indexed: number
+  activity: { count: number; partial: number; through: string | null; from: string | null; breaks: number }
+  indices: { count: number; total: number }
+  archive: { total: number; current: number; bars: number; through: string | null; aligned: boolean }
+  reports: Record<LibraryStudy, { asOf: string | null; created: string | null }>
+  free: number
+}
 
 export interface Job {
   automatic?: boolean
@@ -43,7 +64,8 @@ export interface Job {
   stage?: string
   focus?: string
   targets?: string[]
-  mode?: Mode
+  mode?: Mode | 'library'
+  action?: LibraryAction
   errors: KeyMap<string>
   market?: Market
   completed?: number
@@ -415,6 +437,9 @@ export type ActivityRow = {
   previous?: string
 } & Partial<Record<ActivityKey, Num>>
 export interface Activity {
+  breaks?: number
+  archive?: boolean
+  different?: boolean
   id: number
   market: Market
   day: string

@@ -124,3 +124,68 @@ def test_stock_series_requires_adjacent_dates_and_never_crosses_markets(store):
     assert len(data["items"]) == 2 and data["items"][0]["volumeRatio"] == 31
     assert a.adjacent("hk", "2026-12-24", "2026-12-18")
     assert not a.adjacent("hk", "2026-12-24", "2026-12-11")
+
+
+def test_published_cross_section_and_live_archive_are_labeled_and_separate(store):
+    shares = {"00001.HK": STOCK}
+
+    def put(day, n):
+        a.save(store, "hk", day, URL, {"00001.HK": [n, 500]})
+
+    put(DAY, 10)
+    frozen = a.catalog(store, "hk", DAY)
+    ss = {"market": "hk", "id": 9, "rows": shares, "asOf": str(DAY), "activity": frozen}
+    put(DAY, 12)
+    put(DAY - timedelta(days=7), 8)
+    put(DAY + timedelta(days=7), 111)
+    snap = a.read(store, ss)
+    current = a.read(store, ss, archived=True)
+    assert not snap["archive"] and not snap["different"]
+    assert snap["items"][0]["shortShares"] == 10
+    assert current["archive"] and current["different"] and current["breaks"] == 0
+    assert current["items"][0]["shortShares"] == 12
+    assert current["items"][0]["delta"] == 4
+    assert len(current["sheets"]) == 2 and current["day"] == ss["asOf"]
+    assert a.catalog(store, "hk", DAY)[0]["id"] != frozen[0]["id"]
+
+
+def test_three_year_calendar_and_hong_kong_reporting_scope():
+    assert a.wanted("us", date(2025, 1, 10), 2)[1] == date(2025, 1, 8)
+    assert a.wanted("cn", date(2024, 2, 19), 2)[1] == date(2024, 2, 8)
+    assert a.wanted("cn", date(2025, 2, 5), 2)[1] == date(2025, 1, 27)
+    assert a.wanted("cn", date(2026, 12, 25), 750)[-1] == date(2023, 11, 23)
+    assert a.wanted("us", date(2026, 12, 24), 750)[-1] == date(2023, 12, 29)
+    assert not a.adjacent("hk", "2017-03-17", "2017-03-10")
+    assert a.adjacent("hk", "2017-03-24", "2017-03-17")
+    assert not a.gaps("hk", [{"day": "2017-03-17"}, {"day": "2017-03-10"}])
+    assert a.gaps("us", [{"day": "2025-01-10"}, {"day": "2025-01-07"}]) == 1
+
+
+def test_period_import_keeps_committed_files_after_cancel(store, monkeypatch):
+    from rl_quant_trading.studio.net import Cancelled
+
+    client = Client()
+    seen = []
+
+    def fetch(_, m, stocks, d, links):
+        seen.append(d)
+        if len(seen) == 2:
+            client.stop.set()
+        return {"A": [31, 5, 100, 31]}, URL
+
+    monkeypatch.setattr(a, "load_day", fetch)
+    with pytest.raises(Cancelled):
+        a.refresh_files(store, client, "us", {"A": STOCK}, DAY, count=5)
+    assert len(a.catalog(store, "us", DAY)) == 1
+    assert a.refresh_files(store, Client(), "us", {"A": STOCK}, DAY, count=5) == (4, [])
+    assert len(a.catalog(store, "us", DAY)) == 5 and seen.count(DAY) == 1
+
+
+def test_extended_series_retains_the_early_hk_scope_and_suppresses_zeroes(store, monkeypatch):
+    links = {date(2012, 8, 31): URL, date(2017, 3, 17): URL}
+    stocks = {str(i): STOCK for i in range(2200)}
+    monkeypatch.setattr(Client, "get", lambda *args, **kw: b"ok")
+    monkeypatch.setattr(a, "parse_hk", lambda *_: {str(i): [5, 10] for i in range(86)})
+    assert len(a.load_day(Client(), "hk", stocks, date(2012, 8, 31), links)[0]) == 86
+    with pytest.raises(FeedError):
+        a.load_day(Client(), "hk", stocks, date(2017, 3, 17), links)

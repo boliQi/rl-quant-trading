@@ -279,6 +279,9 @@ def main():
                 }
                 activity.save(db, market, observed, "https://example.com/volume", numbers)
             data["activity"] = activity.catalog(db, market, target)
+            if market == "us":
+                # Added after publication. Only the separate archive view should see it.
+                activity.save(db, market, date(2025, 12, 31), "https://example.com/volume", numbers)
             reports = {}
             for i in range(3):
                 filed = mk.shift(target, -i)

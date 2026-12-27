@@ -411,6 +411,7 @@ const facts = computed(() => {
           </template>
           <ActivityTable
             :as-of="options.activityDay"
+            :frozen="options.frozenActivity"
             v-if="tab === 'activity'"
             :detail="detail"
             :key="detail.market + detail.facts.symbol + (options.activityDay || '')"

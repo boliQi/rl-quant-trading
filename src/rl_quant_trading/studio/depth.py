@@ -19,6 +19,15 @@ CACHE = "chart_windows_v1"
 log = logging.getLogger(__name__)
 
 
+def covers(old, new):
+    """A replacement may extend history or revise prices but never drop a dated observation."""
+    if old is None or not len(old):
+        return True
+    if len(new) < len(old) or old[0, 0] < new[0, 0] or old[-1, 0] > new[-1, 0]:
+        return False
+    return np.array_equal(old[:, 0], new[np.searchsorted(new[:, 0], old[:, 0]), 0])
+
+
 def join_earlier(bars, source, origin, old):
     """Extend only across a matching source and overlapping adjusted prices.
 

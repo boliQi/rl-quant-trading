@@ -14,7 +14,7 @@ import {
 import { api } from '../api'
 import { resource, paginate } from '../data'
 import { safeLink, shortDate, num } from '../format'
-import { active, isWatched, market, openStock } from '../state'
+import { active, isWatched, market, openStock, filingRequest } from '../state'
 import NewsList from '../components/NewsList.vue'
 import Pager from '../components/Pager.vue'
 import MarketCalendar from '../components/MarketCalendar.vue'
@@ -22,7 +22,8 @@ import Sparkline from '../components/Sparkline.vue'
 import type { Macro } from '../types'
 const { value: feed, loading, error, retry } = resource(api.feed)
 const calendarOpen = ref(false)
-const filingsOpen = ref(false)
+const filingsOpen = ref(filingRequest.value)
+filingRequest.value = false
 const FilingSearch = defineAsyncComponent(() => import('../components/FilingSearch.vue'))
 function showFilings(value: boolean) {
   filingsOpen.value = value

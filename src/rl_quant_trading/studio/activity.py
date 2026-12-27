@@ -41,7 +41,9 @@ SFC_HEADER = [
     "Aggregated Reportable Short Positions (HK$)",
 ]
 FINRA_HEADER = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market"
-MAX_PERIODS = 260
+MAX_PERIODS = 750
+# The initial list was much narrower than the set of designated securities.
+HK_EXPANSION = date(2017, 3, 15)
 
 
 def clean(x):
@@ -199,7 +201,8 @@ def load_day(client, m, stocks, day, links=None):
     else:
         link = FILES + day.strftime("%Y%m%d") + ".txt"
         data = parse_us(client.get(link, gap=1.2), stocks, day)
-    if not data or len(data) < min(len(stocks) * 0.08, {"cn": 300, "hk": 180, "us": 1200}[m]):
+    floor = {"cn": 300, "hk": 60 if day < HK_EXPANSION else 180, "us": 1200}[m]
+    if not data or len(data) < min(len(stocks) * 0.08, floor):
         raise FeedError("有效证券数量不足，维持上一期")
     return data, link
 
@@ -261,7 +264,12 @@ def wanted(m, latest, count, links=None):
     if m == "hk":
         return sorted(links, reverse=True)[:count]
     mk = MARKETS[m]
-    return [mk.shift(latest, -n) for n in range(count)]
+    dates = []
+    day = latest
+    for _ in range(count):
+        dates.append(day)
+        day = mk.shift(day, -1)
+    return dates
 
 
 def default_day(m, sheets):
@@ -276,26 +284,38 @@ def refresh_files(db, client, m, stocks, latest, *, count=2, force=False, progre
     misses = []
     dates = wanted(m, latest, count, links)
     checked = 0
-    for i, day in enumerate(dates):
-        client.check()
-        prev = old.get(str(day))
-        if prev and complete(m, prev) and not (force and i == 0):
-            continue
-        try:
-            data, link = load_day(client, m, stocks, day, links)
-            save(db, m, day, link, data)
-            checked += 1
-            if progress:
-                progress(day, i + 1, len(dates), len(data))
-        except Cancelled:
-            raise
-        except Exception as exc:
-            log.info("%s %s activity: %s", m, day, type(exc).__name__)
-            misses.append((str(day), str(exc)[:100]))
-            if progress:
-                progress(day, i + 1, len(dates), 0)
-            if len(misses) >= 4 and not checked:
-                break
+    consecutive = 0
+    # Keep one handle for the whole batch so the last-handle checkpoint
+    # doesn't run after every file. Never hold a transaction during a request.
+    with db.db() as con:
+        con.execute("PRAGMA cache_size=-16384")
+        if len(dates) > 10:
+            con.execute("PRAGMA wal_autocheckpoint=8192")
+        for i, day in enumerate(dates):
+            client.check()
+            prev = old.get(str(day))
+            if prev and complete(m, prev) and not (force and i == 0):
+                continue
+            try:
+                data, link = load_day(client, m, stocks, day, links)
+                client.check()
+                with con:
+                    con.execute("BEGIN IMMEDIATE")
+                    save_sheet(con, m, day, link, data)
+                checked += 1
+                consecutive = 0
+                if progress:
+                    progress(day, i + 1, len(dates), len(data))
+            except Cancelled:
+                raise
+            except Exception as exc:
+                log.info("%s %s activity: %s", m, day, type(exc).__name__)
+                misses.append((str(day), str(exc)[:100]))
+                consecutive += 1
+                if progress:
+                    progress(day, i + 1, len(dates), 0)
+                if consecutive >= 4 or client.blocked:
+                    break
     return checked, misses
 
 
@@ -352,17 +372,31 @@ def adjacent(m, current, previous):
     day = date.fromisoformat(current)
     before = date.fromisoformat(previous)
     if m == "hk":
-        return 3 <= (day - before).days <= 10
+        return not before < HK_EXPANSION <= day and 3 <= (day - before).days <= 10
     return MARKETS[m].shift(day, -1) == before
 
 
-def read(db, snapshot, *, symbol="", day=""):
-    """Read one dated cross section or one stock's history, pinned to the published snapshot."""
+def gaps(m, sheets):
+    """Count breaks between reports, not missing stocks or a definition change."""
+    total = 0
+    for current, prior in zip(sheets, sheets[1:]):
+        now, before = current["day"], prior["day"]
+        if m == "hk":
+            total += int((date.fromisoformat(now) - date.fromisoformat(before)).days > 10)
+        else:
+            total += int(not adjacent(m, now, before))
+    return total
+
+
+def read(db, snapshot, *, symbol="", day="", archived=False):
+    """Use frozen sheets by default. A separate, labeled view can include later backfills."""
     m = snapshot["market"]
     stocks = snapshot["rows"]
     if symbol and symbol not in stocks:
         raise ValueError("找不到证券")
-    sheets = snapshot.get("activity", [])
+    frozen = snapshot.get("activity", [])
+    sheets = (catalog(db, m, snapshot["asOf"]) or frozen) if archived else frozen
+    changed = [r["id"] for r in sheets] != [r["id"] for r in frozen]
     dates = {s["day"]: s for s in sheets}
     if day and day not in dates:
         raise ValueError("日期未收录")
@@ -374,6 +408,9 @@ def read(db, snapshot, *, symbol="", day=""):
         "market": m,
         "day": choice,
         "source": NAMES[m],
+        "archive": archived,
+        "different": changed,
+        "breaks": gaps(m, sheets),
         "url": LINKS[m],
         "sheets": [
             {**{k: v for k, v in s.items() if k != "id"}, "complete": complete(m, s)}
