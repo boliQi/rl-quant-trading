@@ -145,3 +145,70 @@ test('sample sensitivity uses shared closes and disables stale downloads', async
   await page.getByRole('button', { name: '现有成交股回看' }).click()
   await expect(section).toHaveCount(0)
 })
+
+test('a delayed merger credit remains isolated to the augmented sample and exports its sources', async ({
+  page,
+}) => {
+  await page.route('**/api/joint?m=us', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const base = data.report.expanded.orders.budget['5']
+    base.residual = [
+      {
+        security: 'OLD',
+        last: '2024-04-12',
+        full: { phases: 2, weight: 0.02 },
+        net: { phases: 1, weight: 0.01 },
+      },
+    ]
+    const scenario = {
+      full: { ...base.full, unreleased: 0 },
+      net: { ...base.net, unreleased: 0.01 },
+      phases: base.phases,
+      residual: base.residual,
+      deals: [
+        {
+          security: 'TEST',
+          company: '示例发行人',
+          last: '2024-04-12',
+          raw: 20,
+          amount: 20.5,
+          completed: '2024-04-15',
+          available: '2024-04-22',
+          link: 'https://www.sec.gov/Archives/example',
+          status: 'matched',
+        },
+      ],
+      credits: { TEST: { net: 1, full: 2 } },
+    }
+    base.settlements = {
+      '5': scenario,
+      '20': { ...scenario, deals: [{ ...scenario.deals[0], available: '2024-05-13' }] },
+    }
+    await route.fulfill({ response, json: data })
+  })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.goto('/#/validation/us')
+  await button('换手检验').click()
+  await page.getByLabel('换手样本档案').selectOption({ label: '标普增强档案' })
+  const panel = page.getByRole('region', { name: '期末未售核查' })
+  await expect(panel).toContainText('现金收购结算对照')
+  await panel.locator('summary').first().click()
+  await expect(panel).toContainText('2024-04-22')
+  await panel.getByLabel('收购到账间隔').selectOption('20')
+  await expect(panel).toContainText('2024-05-13')
+  await panel.getByRole('button', { name: '全部重建' }).click()
+  await expect(panel.getByRole('table', { name: '普通股现金收购依据' })).toContainText('2 / 5')
+  const downloading = page.waitForEvent('download')
+  await panel.getByRole('button', { name: '导出依据' }).click()
+  const exported = await readFile(await (await downloading).path(), 'utf8')
+  expect(exported).toContain('https://www.sec.gov/Archives/example')
+  expect(exported).toContain('2024-05-13')
+  await panel.locator('summary').last().click()
+  for (const width of [1480, 1110, 690, 390, 320]) {
+    await page.setViewportSize({ width, height: 850 })
+    expect(await panel.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThan(2)
+  }
+  await page.getByLabel('换手样本档案').selectOption({ label: '历史成分' })
+  await expect(page.getByText('现金收购结算对照', { exact: false })).toHaveCount(0)
+})

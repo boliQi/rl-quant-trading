@@ -62,7 +62,36 @@ export interface ExecutionSummary {
   delayed: number
   unreleased: number
 }
+export type ExecutionMode = 'full' | 'net'
+export interface Unreleased {
+  security: string
+  last: string | null
+  full: { phases: number; weight: number }
+  net: { phases: number; weight: number }
+}
+export interface CashDeal {
+  security: string
+  company: string
+  last: string
+  completed: string
+  amount: number
+  raw: number | null
+  available: string | null
+  link: string
+  extra: string | null
+  status: 'matched' | 'pending' | 'unmatched' | 'conflict'
+}
+export interface SettlementStudy {
+  full: ExecutionSummary
+  net: ExecutionSummary
+  phases: number[][]
+  credits: Record<string, Record<ExecutionMode, number>>
+  deals: CashDeal[]
+  residual: Unreleased[]
+}
 export interface ExecutionCheck {
+  residual?: Unreleased[]
+  settlements?: Record<string, SettlementStudy>
   start: string
   end: string
   full: ExecutionSummary

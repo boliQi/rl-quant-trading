@@ -9,6 +9,8 @@ This is a liquidity and turnover diagnostic, not the close-exit backtest.
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
+
 import numpy as np
 
 from .long_range import PICKS, TradingBands, calendar_days, risk_budget
@@ -17,7 +19,7 @@ from .timing import STRESS
 
 
 class Auction:
-    def __init__(self, round_trip, stress=STRESS):
+    def __init__(self, round_trip, stress=STRESS, *, receipts=None):
         self.half = np.array([round_trip, round_trip + stress] * 2) * 0.5
         self.nav = np.ones(4)
         self.cash = self.nav.copy()
@@ -28,6 +30,31 @@ class Auction:
         self.blocked = np.zeros(4, dtype=int)
         self.repeats = self.signals = 0
         self.last = None
+        self.receipts = receipts
+        self.credited = {"full": set(), "net": set()}
+
+    def _credit(self, day, stop, cols, held, prices, values):
+        """A fixed cash payment replaces the mark, never an opening sale.
+
+        The schedule has no tradable prices following the final close through
+        the credit. Cash is only reusable at a later rebalance. Keep the cash
+        leg free of trading fees and out of reported trading volume.
+        """
+        for slot, col in enumerate(cols):
+            r = self.receipts.get(int(col))
+            if r is None or not day <= r.day < stop:
+                continue
+            if r.column != col or not np.isfinite(r.adjusted) or r.adjusted <= 0:
+                raise ValueError("收购现金金额或证券不一致")
+            i = r.day - day
+            if held[slot, 0] > 0:
+                self.credited["full"].add(int(col))
+            if held[slot, 2] > 0:
+                self.credited["net"].add(int(col))
+            amount = r.adjusted * held[slot]
+            values[i:] += amount - prices[i:, slot, None] * held[slot]
+            self.cash += amount
+            held[slot] = 0
 
     def cycle(self, p, bands, day, stop, selected, weight):
         """Mark closes on [day,stop). Release delayed exits only on a tradable open."""
@@ -126,12 +153,15 @@ class Auction:
                     start = i
                     released = p.opens[d, cols[sold_ids]].astype(float) @ pending[sold_ids]
                     self.cash += released * (1 - self.half)
-                    turnover[i] = released / values[i - 1]
+                    turnover[i] = released
                     held[sold_ids] -= pending[sold_ids]
                     ix = ix[~allowed]
                     if not len(ix):
                         break
         values[start:] = self.cash + prices[start:] @ held
+        if self.receipts:
+            self._credit(day, stop, cols, held, prices, values)
+        turnover[1:] /= values[:-1]
         active = np.any(held > 0, axis=1)
         self.cols = cols[active]
         self.units = held[active]
@@ -201,7 +231,7 @@ def summarize(dates, paths, flow, hold, end_cash, halts, blocked, fee):
     }
 
 
-def compare(p, signal, horizon, *, budget):
+def compare(p, signal, horizon, *, budget, receipts=None, check=None):
     """Run every start offset over the same dates. Idle reserves earn no interest."""
     n = len(p.dates)
     good = np.flatnonzero(signal.ready)
@@ -219,9 +249,15 @@ def compare(p, signal, horizon, *, budget):
     halts = np.zeros_like(cash)
     blocked = np.zeros_like(cash)
     ratios = []
+    residual = defaultdict(list)
+    hits = {"net": Counter(), "full": Counter()}
     for offset in range(horizon):
-        book = Auction(fee)
+        if check:
+            check()
+        book = Auction(fee, receipts=receipts)
         for day in range(first + 1 + offset, n, horizon):
+            if check and (day - first - 1 - offset) // horizon % 128 == 0:
+                check()
             stop = min(day + horizon, n)
             t = day - 1
             slots = signal.top["blend"][t] if day + horizon < n and signal.ready[t] else None
@@ -235,6 +271,10 @@ def compare(p, signal, horizon, *, budget):
         blocked[offset] = book.blocked
         if book.signals:
             ratios.append(book.repeats / book.signals)
+        for k in hits:
+            hits[k].update(book.credited[k])
+        for j, units, mark in zip(book.cols, book.units, book.mark):
+            residual[int(j)].append((units * mark / book.nav)[[0, 2]])
     hold = np.r_[1.0, p.index[first + 1 :, 4] / p.index[first + 1, 1]]
     if not np.all(np.isfinite(hold) & (hold > 0)):
         raise ValueError("指数开收盘缺失")
@@ -242,16 +282,55 @@ def compare(p, signal, horizon, *, budget):
     if all_days is None:
         return None
     all_days["shared"] = _med(ratios) if ratios else None
+    all_days["residual"] = []
+    for col, weights in residual.items():
+        prices = np.flatnonzero(np.isfinite(p.closes[:, col]))
+        values = np.asarray(weights)
+        all_days["residual"].append(
+            {
+                "security": p.symbols[col],
+                "last": iso(p.dates[prices[-1]]) if len(prices) else None,
+                **{
+                    key: {
+                        "phases": int(np.count_nonzero(values[:, i] > 0)),
+                        "weight": round(float(values[:, i].sum() / horizon), 10),
+                    }
+                    for i, key in enumerate(("full", "net"))
+                },
+            }
+        )
+    if receipts:
+        all_days["credits"] = {p.symbols[col]: {k: hits[k][col] for k in hits} for col in receipts}
     return all_days
 
 
-def study(p, signals, report=print):
+def study(p, signals, report=print, *, cash_members=None, check=None):
     result = {}
+    settlements = {}
+    if cash_members is not None:
+        from . import cash_exits
+
+        settlements = {lag: cash_exits.schedule(p, cash_members, lag) for lag in cash_exits.LAGS}
     for k in ("budget", "blend"):
         groups = {}
         for h in (5, 63):
-            row = compare(p, signals[h], h, budget=k == "budget")
+            row = compare(p, signals[h], h, budget=k == "budget", check=check)
             if row:
+                if settlements:
+                    row["settlements"] = {}
+                    for lag, (receipts, details) in settlements.items():
+                        if not receipts:
+                            continue
+                        alternative = compare(
+                            p, signals[h], h, budget=k == "budget", receipts=receipts, check=check
+                        )
+                        if not alternative or any(
+                            row[field] != alternative[field]
+                            for field in ("start", "end", "baseline")
+                        ):
+                            raise ValueError("收购对照与原换仓区间不一致")
+                        alternative["deals"] = details
+                        row["settlements"][str(lag)] = alternative
                 report(
                     p.market.code, k, h, "netting", row["start"], row["net"]["annual"], row["delta"]
                 )

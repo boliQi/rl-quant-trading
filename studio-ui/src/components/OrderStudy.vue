@@ -6,6 +6,7 @@ import { resource, csv } from '../data'
 import { active } from '../state'
 import { methods, type ExecutionCheck } from '../joint'
 import { tone, pct, num } from '../format'
+import ExitDiagnostics from './ExitDiagnostics.vue'
 const { value, loading, error, retry } = resource(api.jointStudy)
 const source = computed(() => value.value?.report)
 const expanded = ref(false)
@@ -229,6 +230,12 @@ function download() {
         </div>
       </details>
     </section>
+    <ExitDiagnostics
+      v-if="focus.residual && (focus.residual.length || focus.settlements)"
+      :key="dataset + mode + horizon"
+      :sample="focus"
+      :name="report.name + ' · ' + dataset + ' · ' + methods[mode]"
+    />
   </template>
   <style scoped>
     .turnover {

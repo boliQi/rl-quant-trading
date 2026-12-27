@@ -324,7 +324,13 @@ def evaluate(p, member, expected, meta, signals, paired, report=print, *, styles
         "required": REQUIRED,
         "financial": paired.source if paired is not None else None,
         "styles": arms,
-        "orders": netting.study(p, signals, report),
+        "orders": netting.study(
+            p,
+            signals,
+            report,
+            cash_members=member if meta.get("mode") == "usplus" else None,
+            check=check,
+        ),
     }
 
 
