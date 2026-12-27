@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import re
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -161,12 +162,23 @@ def normalize(m, day, event, when):
     )
 
 
+@dataclass
+class _Day:
+    day: str
+    fetched: str
+    total: int
+    loaded: int
+    partial: bool
+    headers: list[tuple]
+
+
 def save_day(db, m, day, piece):
+    item = _prepare(m, day, piece)
     with db.db() as con:
-        return _save_day(con, m, day, piece)
+        return bool(_commit(con, m, [item]))
 
 
-def _save_day(con, m, day, piece):
+def _prepare(m, day, piece):
     if m not in MARKETS or str(date.fromisoformat(day)) != day:
         raise ValueError("市场或公告日期无效")
     when = datetime.fromisoformat(piece["fetched"])
@@ -176,39 +188,54 @@ def _save_day(con, m, day, piece):
     partial = bool(
         piece["truncated"] or len(headers) != len(piece["data"]) or piece["raw"] < piece["total"]
     )
-    with con:
-        con.execute("BEGIN IMMEDIATE")
-        last = con.execute(
-            "SELECT fetched,loaded FROM filing_sheet WHERE market=? AND notice_day=?", (m, day)
-        ).fetchone()
-        if last and (
-            datetime.fromisoformat(last["fetched"]) > when
-            or partial
-            and last["loaded"] > piece["raw"]
-        ):
-            return False
-        if not partial:
-            con.execute("DELETE FROM filing_header WHERE market=? AND notice_day=?", (m, day))
-        con.executemany(
-            """INSERT INTO filing_header VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-             ON CONFLICT(market,symbol,number) DO UPDATE SET
-                notice_day=excluded.notice_day,displayed=excluded.displayed,
-                title=excluded.title,category=excluded.category,
-                issuer=excluded.issuer,remote_id=excluded.remote_id,
-                level=excluded.level,subject=excluded.subject,link=excluded.link,
-                observed=excluded.observed
-             WHERE excluded.observed>=filing_header.observed""",
-            headers,
-        )
-        con.execute(
-            "INSERT OR REPLACE INTO filing_sheet VALUES (?,?,?,?,?,?)",
-            (m, day, piece["fetched"], piece["total"], piece["raw"], int(partial)),
-        )
+    return _Day(day, piece["fetched"], piece["total"], piece["raw"], partial, headers)
+
+
+def _replace(con, m, item):
+    day = item.day
+    when = datetime.fromisoformat(item.fetched)
+    last = con.execute(
+        "SELECT fetched,loaded FROM filing_sheet WHERE market=? AND notice_day=?", (m, day)
+    ).fetchone()
+    if last and (
+        datetime.fromisoformat(last["fetched"]) > when
+        or item.partial
+        and last["loaded"] > item.loaded
+    ):
+        return False
+    if not item.partial:
+        con.execute("DELETE FROM filing_header WHERE market=? AND notice_day=?", (m, day))
+    con.executemany(
+        """INSERT INTO filing_header VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(market,symbol,number) DO UPDATE SET
+            notice_day=excluded.notice_day,displayed=excluded.displayed,
+            title=excluded.title,category=excluded.category,
+            issuer=excluded.issuer,remote_id=excluded.remote_id,
+            level=excluded.level,subject=excluded.subject,link=excluded.link,
+            observed=excluded.observed
+         WHERE excluded.observed>=filing_header.observed""",
+        item.headers,
+    )
+    con.execute(
+        "INSERT OR REPLACE INTO filing_sheet VALUES (?,?,?,?,?,?)",
+        (m, day, item.fetched, item.total, item.loaded, int(item.partial)),
+    )
     return True
 
 
+def _commit(con, m, pending):
+    if not pending:
+        return 0
+    changed = 0
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        for item in pending:
+            changed += int(_replace(con, m, item))
+    return changed
+
+
 def sync_index(db, m, *, since="1900-01-01", force=False, check=None):
-    """Keep the index pages warm but commit each day separately for resumable imports."""
+    """Index bounded groups. Never hold the writer lock during parsing or a progress callback."""
     if m not in MARKETS:
         raise ValueError("市场无效")
     changed = 0
@@ -224,20 +251,34 @@ def sync_index(db, m, *, since="1900-01-01", force=False, check=None):
             # WAL checkpoint per partition on a large existing database.
             con.execute("PRAGMA cache_size=-65536")
             con.execute("PRAGMA wal_autocheckpoint=16384")
-        for day, fetched, updated in rows:
-            if not force and fetched and updated <= fetched:
-                continue
-            if check:
-                check()
-            row = con.execute(
-                "SELECT payload FROM records WHERE kind=? AND market=? AND item=?",
-                (KIND, m, day),
-            ).fetchone()
-            if not row:
-                continue
-            piece = unpack(row[0])
-            if piece and (force or piece["fetched"] != fetched):
-                changed += int(_save_day(con, m, day, piece))
+        pending = []
+        count = 0
+        try:
+            for day, fetched, updated in rows:
+                if not force and fetched and updated <= fetched:
+                    continue
+                if check:
+                    check()
+                row = con.execute(
+                    "SELECT payload FROM records WHERE kind=? AND market=? AND item=?",
+                    (KIND, m, day),
+                ).fetchone()
+                if not row:
+                    continue
+                piece = unpack(row[0])
+                if not piece or (not force and piece["fetched"] == fetched):
+                    continue
+                item = _prepare(m, day, piece)
+                del piece
+                if pending and (count + len(item.headers) > 12000 or len(pending) >= 12):
+                    ready, pending, count = pending, [], 0
+                    changed += _commit(con, m, ready)
+                    del ready
+                pending.append(item)
+                count += len(item.headers)
+        finally:
+            # Flush verified days if a later parse or cancellation stops this run.
+            changed += _commit(con, m, pending)
     return changed
 
 

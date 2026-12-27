@@ -230,3 +230,48 @@ def test_recover_partial_even_when_recently_cached(tmp_path, monkeypatch):
     assert result["raw"] == 2 and result["partial"] == 0
     assert nh.sync_index(db, "cn") == 1
     assert db.get(nh.KIND, "cn", str(day))["raw"] == 2
+
+
+def test_completed_days_flushed_on_malformed_input_and_recheck_is_idempotent(tmp_path):
+    db = Store(tmp_path)
+    for i in range(1, 5):
+        day = f"2023-05-0{i}"
+        packet = part(day=day)
+        if i == 2:
+            packet["fetched"] = "2023-07-07T09:00:00"
+        db.put(nh.KIND, "cn", packet, day)
+    with pytest.raises(ValueError, match="时区"):
+        nh.sync_index(db, "cn")
+    assert nh.status(db, "cn")["days"] == 2
+    db.put(nh.KIND, "cn", part(day="2023-05-02"), "2023-05-02")
+    assert nh.sync_index(db, "cn") == 2
+    assert nh.status(db, "cn")["days"] == 4
+    assert nh.sync_index(db, "cn") == 0
+
+
+def test_bounded_commits_and_concurrent_newer_capture_wins(tmp_path, monkeypatch):
+    db = Store(tmp_path)
+    for i in range(1, 29):
+        day = f"2023-05-{i:02d}"
+        db.put(nh.KIND, "cn", part(0, day=day), day)
+    updates = []
+    original = nh._commit
+
+    def record(con, m, pending):
+        if pending:
+            updates.append(len(pending))
+        return original(con, m, pending)
+
+    def publish():
+        if not updates:
+            nh.save_day(
+                db, "cn", "2023-05-28", part(1, day="2023-05-28", when=NOW + timedelta(seconds=1))
+            )
+            updates.clear()
+            updates.append(0)
+
+    monkeypatch.setattr(nh, "_commit", record)
+    assert nh.sync_index(db, "cn", check=publish) == 27
+    assert updates == [0, 12, 12, 4]
+    assert nh.status(db, "cn")["days"] == 28
+    assert check(db, now=NOW + timedelta(seconds=2))["total"] == 1
