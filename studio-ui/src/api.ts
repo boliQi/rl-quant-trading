@@ -159,6 +159,8 @@ export const api = {
     ),
   stocks: (m: Market, signal?: AbortSignal) =>
     request<{ id: number; market: Market; items: Stock[] }>('stocks?m=' + m, undefined, signal),
+  windows: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./windows').Windows>('windows?' + new URLSearchParams(query), undefined, signal),
   overlay: (m: Market, symbols: string[], signal: AbortSignal) =>
     request<import('./overlay').OverlayReport>(
       'overlay?' + new URLSearchParams({ m, symbols: symbols.join(',') }),

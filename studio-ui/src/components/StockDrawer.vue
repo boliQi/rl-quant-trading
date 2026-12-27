@@ -51,6 +51,7 @@ import type { Detail, Horizon } from '../types'
 import NewsList from './NewsList.vue'
 import PlanDetail from './PlanDetail.vue'
 import PriceChart from './PriceChart.vue'
+import HoldingWindows from './HoldingWindows.vue'
 import WatchButton from './WatchButton.vue'
 import CloseBell from './CloseBell.vue'
 
@@ -318,6 +319,14 @@ const facts = computed(() => {
               没有足够的同日日线
               <button class="btn" @click="inspect" :disabled="job?.running">载入历史</button>
             </div>
+            <HoldingWindows
+              v-if="detail.chart.length > 1"
+              :key="m + detail.row.symbol"
+              :market="m"
+              :symbol="detail.row.symbol"
+              :id="detail.id"
+              :horizon="Number(h)"
+            />
             <div class="figures">
               <div v-for="[t, v] in statCards" :key="t">
                 <small>{{ t }}</small>

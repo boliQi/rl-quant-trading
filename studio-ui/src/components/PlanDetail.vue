@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import IndustryNotes from './IndustryNotes.vue'
 import MethodCheck from './MethodCheck.vue'
+import HoldingWindows from './HoldingWindows.vue'
 import {
   CalendarRange,
   ShieldAlert,
@@ -215,6 +216,14 @@ const detailText = computed(() => {
       </div>
     </section>
     <MethodCheck v-if="!historical" :market="m" :h="String(plan.horizon) as Horizon" />
+    <HoldingWindows
+      v-if="!historical"
+      :key="m + plan.symbol"
+      :market="m"
+      :symbol="plan.symbol"
+      :id="data.id"
+      :horizon="plan.horizon"
+    />
     <IndustryNotes
       v-if="plan.industry?.question"
       :market="m"

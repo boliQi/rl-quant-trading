@@ -93,6 +93,24 @@ class Service(ThreadingHTTPServer):
             return view.search(data.get("q", ""), m)
         if route == "stock":
             return view.detail(m, data.get("symbol", ""))
+        if route == "windows":
+            from .holding_windows import read
+            from .net import FeedError
+
+            if any(data.get(flag, "0") not in ("0", "1") for flag in ("band", "similar")):
+                raise ValueError("请核对历史对照选项")
+            try:
+                return read(
+                    view.db,
+                    view.state(m),
+                    data.get("symbol", ""),
+                    int(data.get("h", "0")),
+                    int(data.get("years", "0")),
+                    data.get("band") == "1",
+                    data.get("similar") == "1",
+                )
+            except FeedError as exc:
+                raise ValueError(str(exc)) from exc
         if route == "overlay":
             from .views import overlay
 
@@ -247,6 +265,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass  # Keep typed stock names and notes out of local logs.
+
+    def handle_one_request(self):
+        # The desktop can close an idle keep-alive before an HTTP method is read.
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
 
     def _send(self, status, body=b"", mime="application/json; charset=utf-8", *, compressed=False):
         self.send_response(status)
