@@ -10,17 +10,20 @@ from datetime import date, datetime, time, timedelta
 import math
 import re
 import threading
+from time import monotonic
 
 import numpy as np
 
 from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, cn_limit, date_id
-from .net import Client
+from .net import Client, FeedError
 from .prices import opening_price
 from .universe import quotes
 
 LATEST = "before_open"
 RECENT = 8
 COOLDOWN = timedelta(minutes=3)
+VERIFY_AFTER = timedelta(minutes=15)
+VERIFY_COOLDOWN = timedelta(minutes=10)
 CODE = {
     "cn": re.compile(r"[0-9]{6}\.(SH|SZ|BJ)"),
     "hk": re.compile(r"[0-9]{5}\.HK"),
@@ -133,9 +136,124 @@ def position(plan, market, opening, issue):
     return {**plan, "result": badge, "open": opening, "gap": gap, "inside": inside}
 
 
+def _second_open(client, market, symbol, entry):
+    """Read an independent daily row without repairing it from the quote snapshot."""
+    from .prices import parse_chart, yahoo_chart
+
+    signal = market.shift(entry, -1)
+    since = signal - timedelta(days=7)
+    raw = yahoo_chart(client, market, symbol, entry, since=since)
+    bars = parse_chart(raw, market, symbol, {}, entry, since=since)
+    j = np.searchsorted(bars[:, 0], date_id(signal))
+    prev = float(bars[j, 4]) if j < len(bars) and bars[j, 0] == date_id(signal) else None
+    opening, issue = from_daily(bars, date_id(signal), date_id(entry), prev)
+    return {"open": opening, "prev": prev if opening is not None else None, "issue": issue}
+
+
+def _merge_check(old, new):
+    if old and old["issue"] in ("conflict", "adjusted"):
+        return old
+    if old and old["open"] and new["issue"] != "adjusted":
+        if not new["open"]:
+            return old
+        if any(not math.isclose(old[k], new[k], rel_tol=1e-6) for k in ("open", "prev")):
+            return {"open": None, "prev": None, "issue": "conflict"}
+    return new
+
+
+def _match(stored, ref):
+    if not stored:
+        return None, "absent"
+    if stored["issue"]:
+        return None, stored["issue"]
+    if not _positive(ref, stored["prev"]) or abs(stored["prev"] / ref - 1) > 0.003:
+        return None, "adjusted"
+    return stored["open"], None
+
+
+def _checked(plan, code, quote, daily, *, settled=False):
+    """Do not reinterpret an invalid official daily observation as a valid fill."""
+    q, qi = quote
+    d, di = daily
+    if "conflict" in (qi, di):
+        value, issue = None, "conflict"
+    elif "adjusted" in (qi, di):
+        value, issue = None, "adjusted"
+    elif q is not None and d is not None and not math.isclose(q, d, rel_tol=1e-6):
+        value, issue = None, "conflict"
+    elif settled or (q is None and (d is not None or qi == "absent")):
+        value, issue = daily
+    else:
+        value, issue = quote
+    row = position(plan, code, value, issue)
+    row["evidence"] = {
+        "quote": opening_price(q, code) if q is not None else None,
+        "daily": opening_price(d, code) if d is not None else None,
+        "quoteIssue": qi,
+        "dailyIssue": di,
+    }
+    return row
+
+
+class Verification:
+    """Session-only second reads, limited to the frozen list already checked by the user."""
+
+    def __init__(self):
+        self.client = Client()
+        self.cache = {}
+        self.blocked_until = None
+
+    def get(self, market, entry, codes, now, request, busy, lock):
+        key = market.code, str(entry), tuple(sorted(codes))
+        cached = self.cache.get(key)
+        if not request or (cached and now < cached[0] + VERIFY_COOLDOWN):
+            return cached
+        if busy or not lock.acquire(blocking=False):
+            raise ValueError("正在读取行情，请稍后重试")
+        try:
+            cached = self.cache.get(key)
+            if cached and now < cached[0] + VERIFY_COOLDOWN:
+                return cached
+            if self.blocked_until:
+                if now < self.blocked_until:
+                    raise ValueError("日线来源暂不可用，请稍后再试")
+                self.client = Client()
+                self.blocked_until = None
+            saved = dict(cached[1]) if cached else {}
+            limit = monotonic() + 30
+            stopped = None
+            for symbol in key[-1]:
+                if monotonic() >= limit:
+                    stopped = "time"
+                    break
+                try:
+                    check = _second_open(self.client, market, symbol, entry)
+                except (
+                    FeedError,
+                    OSError,
+                    ValueError,
+                    IndexError,
+                    TypeError,
+                    KeyError,
+                    OverflowError,
+                ):
+                    check = {"open": None, "prev": None, "issue": "absent"}
+                saved[symbol] = _merge_check(saved.get(symbol), check)
+                if self.client.blocked:
+                    self.blocked_until = now + timedelta(hours=1)
+                    stopped = "provider"
+                    break
+            self.cache = {k: v for k, v in self.cache.items() if v[0] + timedelta(days=2) > now}
+            self.cache[key] = (now, saved, stopped)
+            return self.cache[key]
+        finally:
+            lock.release()
+
+
 class Reader:
     def __init__(self, view):
         self.view = view
+        self.verification = Verification()
         self.client = Client()
         self.cache = {}
         self.lock = threading.Lock()
@@ -189,7 +307,7 @@ class Reader:
         finally:
             self.lock.release()
 
-    def read(self, code, h, version, day="", *, refresh=False, busy=False, now=None):
+    def read(self, code, h, version, day="", *, refresh=False, verify=False, busy=False, now=None):
         if (
             not isinstance(code, str)
             or code not in MARKETS
@@ -210,7 +328,7 @@ class Reader:
             for r in reversed(db.editions(code, h, limit=RECENT))
             if r["day"] <= state["asOf"] and _valid(market, r, now)
         ]
-        if not records and not refresh:
+        if not records and not refresh and not verify:
             return {"id": version, "dates": []}
         record = (
             next((r for r in records if r["day"] == day), None)
@@ -232,9 +350,18 @@ class Reader:
             or (state["asOf"] == str(entry) and not state["coverage"].get("provisional"))
         )
         available = opened and not settled and now.astimezone(market.tz).date() == entry
-        if refresh and not available:
+        if (refresh or verify) and not available:
             raise ValueError("只能在首次开盘当天、收盘数据入库前手动读取")
+        starts = datetime.fromisoformat(record["opening"]) + VERIFY_AFTER
+        if verify and (refresh or not codes or now < starts):
+            raise ValueError("开盘至少十五分钟后可单独复核日线")
         cache = self._prices(market, entry, codes, refresh, busy, now) if opened else None
+        if cache is not None and not settled:
+            verified = self.verification.get(market, entry, codes, now, verify, busy, self.lock)
+        else:
+            verified = None
+        if verify and verified is None:
+            raise ValueError("请先查询开盘快照，再核对日线")
         through = date_id(entry)
         signal = date_id(date.fromisoformat(record["day"]))
         bars = db.read_market(code, codes) if settled else {}
@@ -243,22 +370,16 @@ class Reader:
             symbol = plan["symbol"]
             ref = plan["price"]
             if settled:
-                value, issue = from_daily(bars.get(symbol), signal, through, ref)
+                daily = from_daily(bars.get(symbol), signal, through, ref)
                 q = state.get("rows", {}).get(symbol, {}).get("quote", {})
-                if value and q.get("date") == str(entry):
-                    other, problem = from_quote(q, str(entry), ref)
-                    if other and not math.isclose(value, other, rel_tol=1e-6):
-                        return position(plan, code, None, "conflict")
-                    if problem == "adjusted":
-                        return position(plan, code, None, problem)
-                return position(plan, code, value, issue)
+                if q.get("date") == str(entry):
+                    return _checked(plan, code, from_quote(q, str(entry), ref), daily, settled=True)
+                return position(plan, code, *daily)
             if cache:
-                stored = cache[1][symbol]
-                if stored["issue"]:
-                    return position(plan, code, None, stored["issue"])
-                if not _positive(ref) or abs(stored["prev"] / ref - 1) > 0.003:
-                    return position(plan, code, None, "adjusted")
-                return position(plan, code, stored["open"], None)
+                primary = _match(cache[1][symbol], ref)
+                if verified:
+                    return _checked(plan, code, primary, _match(verified[1].get(symbol), ref))
+                return position(plan, code, *primary)
             return position(
                 plan, code, None, "waiting" if not opened else "unread" if available else "absent"
             )
@@ -273,6 +394,8 @@ class Reader:
             "dates": [r["day"] for r in records],
             "source": "daily"
             if settled
+            else "checked"
+            if verified
             else "quote"
             if cache
             else "pending"
@@ -283,6 +406,14 @@ class Reader:
             if cache and available
             else None,
             "online": bool(available and codes),
+            "checkFrom": starts.isoformat(timespec="seconds") if available and cache else None,
+            "checkedAt": verified[0].isoformat(timespec="seconds") if verified else None,
+            "checkStopped": verified[2] if verified else None,
+            "checkAgain": max(
+                verified[0] + VERIFY_COOLDOWN, self.verification.blocked_until or verified[0]
+            ).isoformat(timespec="seconds")
+            if verified and available
+            else None,
             "lists": {
                 k: {**g, "items": [inspect(p) for p in g["items"]]} for k, g in lists.items()
             },

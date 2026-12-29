@@ -283,13 +283,14 @@ class Service(ThreadingHTTPServer):
         raise ValueError("读取请求无效")
 
     def dispatch_post(self, route, data):
-        if route == "opening_quote":
+        if route in ("opening_quote", "opening_verify"):
             return self.openings.read(
                 data.get("market"),
                 data.get("h"),
                 data.get("version"),
                 data.get("day", ""),
-                refresh=True,
+                refresh=route == "opening_quote",
+                verify=route == "opening_verify",
                 busy=self.jobs.status()["running"],
             )
         if route == "watch_preview":

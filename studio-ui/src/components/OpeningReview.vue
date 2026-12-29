@@ -19,6 +19,7 @@ import {
   editions,
   sources,
   counts,
+  evidenceLabel,
   exportRows,
   marker,
   type Review,
@@ -33,11 +34,30 @@ const loading = ref(false)
 const error = ref('')
 const requested = ref('')
 const result = ref<Review>()
+const comparing = ref(false)
+const sourcesOpen = ref(false)
 const tab = ref<EditionKey>('first')
 const list = computed(() => result.value?.lists[tab.value])
 const items = computed(() => list.value?.items || [])
 const count = computed(() => counts(items.value))
 const waiting = computed(() => result.value?.source === 'pending')
+const showSources = computed(() => items.value.some((p) => !!p.evidence))
+const reviewing = computed(() => sourcesOpen.value && showSources.value)
+const cross = computed(() => {
+  const rows = items.value.filter((p) => !!p.evidence)
+  return {
+    confirmed: rows.filter((p) => p.open != null && p.evidence?.quote != null && p.evidence?.daily != null)
+      .length,
+    conflicts: rows.filter((p) => p.result === 'conflict').length,
+  }
+})
+const checkAt = computed(() => result.value?.checkAgain || result.value?.checkFrom)
+const checkPaused = computed(() => !!checkAt.value && Date.parse(checkAt.value) > time.value.getTime())
+function openingPrice(x: number | null) {
+  return market.value === 'us' && x != null && Math.abs(x * 100 - Math.round(x * 100)) > 1e-6
+    ? num(x, 4)
+    : price(x, market.value)
+}
 const cooldown = computed(
   () => !!result.value?.retryAt && Date.parse(result.value.retryAt) > time.value.getTime(),
 )
@@ -61,14 +81,16 @@ const detail = computed(() => {
   return parts.join('，') + '。区间内也不能保证成交。'
 })
 let pending: AbortController | undefined
-async function load(day = '', live = false) {
+async function load(day = '', live: boolean | 'verify' = false) {
   pending?.abort()
   const req = new AbortController()
   pending = req
   requested.value = day
   error.value = ''
   loading.value = true
+  comparing.value = live === 'verify'
   if (!live) {
+    sourcesOpen.value = false
     result.value = undefined
     tab.value = 'first'
   }
@@ -78,12 +100,16 @@ async function load(day = '', live = false) {
     if (response.id !== version.value) throw Error('数据已变更，请重新打开')
     if ('lists' in response) {
       result.value = response
+      if (live === 'verify') sourcesOpen.value = true
       if (!response.lists[tab.value]) tab.value = 'first'
     } else result.value = undefined
   } catch (e) {
     if (!req.signal.aborted) error.value = e instanceof Error ? e.message : '开盘核对暂不可用'
   } finally {
-    if (pending === req) loading.value = false
+    if (pending === req) {
+      loading.value = false
+      comparing.value = false
+    }
   }
 }
 async function show() {
@@ -135,6 +161,12 @@ function save() {
       '核对结果',
       '来源',
       '最近查询时间',
+      '复核状态',
+      '快照开盘价',
+      '快照异常',
+      '日线开盘价',
+      '日线异常',
+      '日线复核时间',
     ],
     exportRows(r, market.value, horizon.value),
   )
@@ -218,6 +250,56 @@ onBeforeUnmount(clear)
             <span>{{ dt(list.created) }} 记录</span>
             <span v-if="change">{{ change }}</span>
           </div>
+          <div v-if="result.online" class="banner action">
+            <div>
+              <b>
+                {{ result.readAt ? '查询快照 ' + dt(result.readAt) : '可按需核对今日开盘价' }}
+                <template v-if="result.checkedAt">· 日线 {{ dt(result.checkedAt) }}</template>
+              </b>
+              <p v-if="comparing" role="status">正在逐只核对两版候选的日线，请稍候。</p>
+              <p v-else-if="result.checkStopped" class="mismatch" role="status">
+                {{
+                  result.checkStopped === 'time' ? '本次复核超时' : '日线来源暂不可用'
+                }}，未查到的股票保留已有读数。可稍后重试。
+              </p>
+              <p v-else-if="result.checkFrom">
+                点击复核才向 Yahoo 查询两版候选。冲突时暂停判定。仅在本次运行中暂存开盘信息。
+              </p>
+              <p v-else>向腾讯行情查询两版候选代码，报价可能延迟。不会发送持仓、预算或笔记。</p>
+            </div>
+            <div class="query-actions">
+              <button class="btn primary sm" :disabled="loading || cooldown" @click="load(result.day, true)">
+                <RefreshCw :class="{ spin: loading && !comparing }" />
+                {{
+                  loading && !comparing
+                    ? '查询中'
+                    : cooldown
+                      ? dt(result.retryAt).slice(-5) + ' 后再查'
+                      : result.readAt
+                        ? '重新查询'
+                        : '联网查开盘价'
+                }}
+              </button>
+              <button
+                v-if="result.checkFrom"
+                class="btn sm tint"
+                :disabled="loading || checkPaused"
+                @click="load(result.day, 'verify')"
+              >
+                <LoaderCircle v-if="comparing" class="spin" />
+                <CheckCheck v-else />
+                {{
+                  comparing
+                    ? '核对中'
+                    : checkPaused && checkAt
+                      ? dt(checkAt).slice(-5) + ' 后复核'
+                      : result.checkedAt
+                        ? '再核对日线'
+                        : '用日线复核'
+                }}
+              </button>
+            </div>
+          </div>
           <div class="summary" v-if="items.length">
             <div>
               <small>原模拟名额</small>
@@ -248,48 +330,80 @@ onBeforeUnmount(clear)
               </b>
             </div>
           </div>
+          <div class="compare-line" v-if="showSources">
+            <div class="switch" role="group" aria-label="选择核对内容">
+              <button :aria-pressed="!reviewing" @click="sourcesOpen = false">观察区间</button>
+              <button :aria-pressed="reviewing" @click="sourcesOpen = true">报价来源</button>
+            </div>
+            <span class="rows" aria-live="polite">
+              <CheckCheck />
+              {{ result.source === 'daily' ? '两处相符' : '两源一致' }} {{ cross.confirmed }} /
+              {{ items.length }}
+              <b v-if="cross.conflicts" class="mismatch">冲突 {{ cross.conflicts }} 只</b>
+            </span>
+          </div>
           <div class="record" v-if="items.length">
             <div class="data-row caption">
               <span>候选股票</span>
               <span>原名额</span>
-              <span>开盘价 / 涨跌</span>
-              <span>开盘观察区间</span>
-              <span>位置</span>
+              <span>{{ reviewing ? '行情快照' : '开盘价 / 涨跌' }}</span>
+              <span>
+                {{ reviewing ? (result.source === 'daily' ? '本机日线' : 'Yahoo 日线') : '开盘观察区间' }}
+              </span>
+              <span>{{ reviewing ? '核对结果' : '位置' }}</span>
             </div>
-            <div class="data-row symbol" v-for="p in items" :key="p.symbol">
+            <div
+              class="data-row symbol"
+              :class="{ compared: reviewing, discrepancy: p.result === 'conflict' }"
+              v-for="p in items"
+              :key="p.symbol"
+            >
               <div class="name">
                 <b>{{ p.name }}</b>
                 <small>{{ p.symbol }}</small>
               </div>
               <div class="tag" :class="{ brand: p.funded }">{{ p.funded ? '模拟' : '观察' }}</div>
-              <div class="price">
-                <b>
-                  {{
-                    market === 'us' &&
-                    p.open != null &&
-                    Math.abs(p.open * 100 - Math.round(p.open * 100)) > 1e-6
-                      ? num(p.open, 4)
-                      : price(p.open, market)
-                  }}
-                </b>
-                <small :class="tone(p.gap && Math.abs(p.gap) >= 0.00005 ? p.gap : 0)" v-if="p.open != null">
-                  {{ pct(p.gap) }}
-                </small>
-                <small v-else>前收 {{ price(p.price, market) }}</small>
-              </div>
-              <div class="range">
-                <div
-                  class="axis"
-                  v-if="p.open != null"
-                  :style="marker(p)"
-                  :class="{ outside: p.result !== 'inside' }"
-                  aria-hidden="true"
-                >
-                  <i />
-                  <u />
+              <template v-if="reviewing">
+                <div class="price evidence">
+                  <small>{{ result.source === 'daily' ? '快照' : '腾讯快照' }}</small>
+                  <b v-if="p.evidence?.quote != null">{{ openingPrice(p.evidence.quote) }}</b>
+                  <span v-else>
+                    {{ p.evidence?.quoteIssue ? outcomes[p.evidence.quoteIssue] : '缺报价' }}
+                  </span>
                 </div>
-                <div>{{ price(p.low, market) }} – {{ price(p.high, market) }}</div>
-              </div>
+                <div class="range evidence">
+                  <small>{{ result.source === 'daily' ? '本机日线' : 'Yahoo 日线' }}</small>
+                  <b v-if="p.evidence?.daily != null">{{ openingPrice(p.evidence.daily) }}</b>
+                  <b v-else-if="!p.evidence && p.open != null">{{ openingPrice(p.open) }}</b>
+                  <span v-else>
+                    {{ p.evidence?.dailyIssue ? outcomes[p.evidence.dailyIssue] : '缺日线' }}
+                  </span>
+                </div>
+              </template>
+              <template v-else>
+                <div class="price">
+                  <b>
+                    {{ openingPrice(p.open) }}
+                  </b>
+                  <small :class="tone(p.gap && Math.abs(p.gap) >= 0.00005 ? p.gap : 0)" v-if="p.open != null">
+                    {{ pct(p.gap) }}
+                  </small>
+                  <small v-else>前收 {{ price(p.price, market) }}</small>
+                </div>
+                <div class="range">
+                  <div
+                    class="axis"
+                    v-if="p.open != null"
+                    :style="marker(p)"
+                    :class="{ outside: p.result !== 'inside' }"
+                    aria-hidden="true"
+                  >
+                    <i />
+                    <u />
+                  </div>
+                  <div>{{ price(p.low, market) }} – {{ price(p.high, market) }}</div>
+                </div>
+              </template>
               <div class="status">
                 <span
                   class="pill"
@@ -300,29 +414,14 @@ onBeforeUnmount(clear)
                 >
                   {{ outcomes[p.result] }}
                 </span>
+                <small v-if="reviewing" :class="{ mismatch: p.result === 'conflict' }">
+                  {{ evidenceLabel(p, result.source) || '仅日线' }}
+                </small>
               </div>
             </div>
           </div>
           <p v-else class="banner">这版没有符合条件的候选。</p>
           <p class="explain" v-if="items.length" aria-live="polite">{{ detail }}</p>
-          <div v-if="result.online" class="banner action">
-            <div>
-              <b>{{ result.readAt ? '查询于 ' + dt(result.readAt) : '可按需核对今日开盘价' }}</b>
-              <p>向腾讯行情查询两版候选代码，报价可能延迟。不会发送持仓、预算或笔记。</p>
-            </div>
-            <button class="btn primary sm" :disabled="loading || cooldown" @click="load(result.day, true)">
-              <RefreshCw :class="{ spin: loading }" />
-              {{
-                loading
-                  ? '查询中'
-                  : cooldown
-                    ? dt(result.retryAt).slice(-5) + ' 后再查'
-                    : result.readAt
-                      ? '重新查询'
-                      : '联网查开盘价'
-              }}
-            </button>
-          </div>
           <footer>
             <div class="foot-line">
               <span>
@@ -347,6 +446,12 @@ onBeforeUnmount(clear)
                     ? '如未取得当日日线，请先更新行情。'
                     : '开盘涨跌相对信号日收盘价。遇到缺价或价格口径变化，保留待核状态。'
               }}
+              <template v-if="result.source === 'checked'">
+                两源可能共享数据。时间为最近查询时间，来源缺价时保留此前有效读数。
+              </template>
+              <template v-else-if="result.source === 'daily' && showSources">
+                本机日线可能来自同一份快照。
+              </template>
               本页不下单，不改动首版复盘。个人设置变化可能使首页与发布名单不同。
             </p>
           </footer>
@@ -578,6 +683,51 @@ em {
 .axis.outside u {
   background: var(--gold);
 }
+.compare-line,
+.query-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.compare-line {
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--brand);
+}
+.compare-line .lucide {
+  width: 15px;
+  height: 15px;
+}
+.mismatch,
+.symbol.discrepancy small.mismatch {
+  color: var(--gold);
+}
+.symbol.discrepancy {
+  background: var(--gold-bg);
+}
+.evidence span {
+  color: var(--sub);
+  font-size: 12px;
+}
+.symbol .evidence small {
+  display: none;
+}
+.status small {
+  display: block;
+  margin-top: 3px;
+  color: var(--sub);
+}
+.action > div:first-child {
+  flex: 1 1 327px;
+}
+.action {
+  gap: 9px 12px;
+  padding: 10px 12px;
+}
+.action .query-actions {
+  row-gap: 6px;
+}
 .explain {
   font-size: 13px;
   font-weight: 540;
@@ -669,6 +819,28 @@ footer {
   }
   .export span {
     display: none;
+  }
+  .query-actions {
+    flex: 1 0 100%;
+  }
+  .compared {
+    grid-template-areas: 'name name tag' 'price range status';
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .compared .tag {
+    text-align: right;
+  }
+  .compared .evidence {
+    display: grid;
+    gap: 2px;
+    justify-items: start;
+    justify-content: start;
+  }
+  .compared .range:before {
+    content: none;
+  }
+  .symbol .evidence small {
+    display: block;
   }
   .action button {
     flex-grow: 1;

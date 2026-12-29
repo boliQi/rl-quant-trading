@@ -27,7 +27,7 @@ The [archive guide](docs/studio_history.md) covers reproducible multi-decade stu
 
 The screenshot uses synthetic companies, prices and index levels. The desktop compares up to four stocks on the same exchange calendar. It also tracks changes to the first published plan and lists upcoming events, disclosure checks and local opening times.
 
-Use **开盘核对** to check the original plan and its last pre-open publication. An optional quote lookup sends only the published tickers to the market data provider. The [experiment guide](docs/studio_experiments.md) covers rank groups, delayed entry, fund distributions and the distinction between simulated fills and observed opening prices.
+Use **开盘核对** to check the original plan and its last pre-open publication. You can request an opening snapshot from Tencent and, at least 15 minutes after the first open, request a second reading from Yahoo Finance. Only published tickers and public quote parameters are sent. Discrepancies suspend the range check. The [experiment guide](docs/studio_experiments.md) covers rank groups, delayed entry, fund distributions and the distinction between simulated fills and observed opening prices.
 
 **全池分组** compares the same rated securities in ten groups by composite and price rank. It retains pre-open positions even when a quote is missing. Inspect the overnight gap, first session and full holding period separately, with an optional industry adjustment. Only completed intervals with verified local data are shown.
 

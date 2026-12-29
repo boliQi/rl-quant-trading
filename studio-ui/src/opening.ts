@@ -85,11 +85,23 @@ export interface OpeningRow {
   open: number | null
   inside: boolean | null
   gap: number | null
+  evidence?: {
+    quote: number | null
+    daily: number | null
+    quoteIssue: keyof typeof outcomes | null
+    dailyIssue: keyof typeof outcomes | null
+  }
 }
 
 export const editions = { first: '发布首版', latest: '盘前更新版' }
 export type EditionKey = keyof typeof editions
-export const sources = { daily: '本机日线', quote: '腾讯行情快照', pending: '尚未开盘', none: '待核对' }
+export const sources = {
+  daily: '本机日线',
+  quote: '腾讯行情快照',
+  checked: '腾讯快照与 Yahoo 日线',
+  pending: '尚未开盘',
+  none: '待核对',
+}
 
 export interface OpeningList {
   method: string
@@ -109,6 +121,10 @@ export interface Review {
   source: keyof typeof sources
   readAt: string | null
   retryAt: string | null
+  checkFrom?: string | null
+  checkedAt?: string | null
+  checkAgain?: string | null
+  checkStopped?: 'time' | 'provider' | null
   online: boolean
   lists: { first: OpeningList; latest?: OpeningList }
 }
@@ -121,6 +137,16 @@ export function marker(p: OpeningRow) {
   const span = hi - lo
   const pos = (price: number) => (span > 0 ? 7 + 86 * ((price - lo) / span) : 50) + '%'
   return { '--lo': pos(p.low), '--hi': pos(p.high), '--point': pos(x) }
+}
+
+export function evidenceLabel(p: OpeningRow, kind: Review['source']) {
+  const e = p.evidence
+  if (!e) return ''
+  if (p.result === 'conflict') return '冲突停判'
+  if (p.result === 'adjusted') return '前收待核'
+  if (p.open === null) return '暂不可核'
+  if (e.quote != null && e.daily != null) return kind === 'daily' ? '两处相符' : '两源一致'
+  return e.quote != null ? '仅快照' : '仅日线'
 }
 
 export function counts(rows: OpeningRow[]) {
@@ -163,6 +189,12 @@ export function exportRows(data: Review, market: Market, horizon: string) {
       outcomes[p.result],
       sources[data.source],
       data.readAt,
+      evidenceLabel(p, data.source),
+      p.evidence?.quote,
+      p.evidence?.quoteIssue ? outcomes[p.evidence.quoteIssue] : '',
+      p.evidence?.daily,
+      p.evidence?.dailyIssue ? outcomes[p.evidence.dailyIssue] : '',
+      data.checkedAt,
     ])
   })
 }

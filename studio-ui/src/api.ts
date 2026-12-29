@@ -60,10 +60,17 @@ async function request<T>(route: string, body?: object, signal?: AbortSignal, re
   return value as T
 }
 export const api = {
-  opening: (m: Market, h: Horizon, version: number, day: string, live: boolean, signal: AbortSignal) => {
+  opening: (
+    m: Market,
+    h: Horizon,
+    version: number,
+    day: string,
+    live: boolean | 'verify',
+    signal: AbortSignal,
+  ) => {
     const params = new URLSearchParams({ m, h, version: String(version), day })
     return request<import('./opening').OpeningResponse>(
-      live ? 'opening_quote' : 'opening_review?' + params,
+      live === 'verify' ? 'opening_verify' : live ? 'opening_quote' : 'opening_review?' + params,
       live ? { market: m, h: Number(h), version, day } : undefined,
       signal,
     )
