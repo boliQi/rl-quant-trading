@@ -61,7 +61,7 @@
 .index-head small,
 .index-bar svg,
 .instrument-actions,
-.desk button:nth-last-child(2) {
+.desk .archive-link {
   margin-left: auto;
 }
 .index-head small {
@@ -223,7 +223,8 @@
 .desk {
   gap: 12px;
   margin-bottom: 3px;
-  height: 26px;
+  min-height: 26px;
+  flex-wrap: wrap;
 }
 .desk button {
   gap: 4px;
@@ -454,6 +455,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     font-size: 11px;
   }
+  .desk svg,
+  .desk button:first-child svg:first-child,
   .desk small,
   .desk kbd {
     display: none;

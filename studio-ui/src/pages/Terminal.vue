@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
+  Archive,
   ChartCandlestick,
   ChevronRight,
   ExternalLink,
@@ -53,6 +54,8 @@ const ActivityTable = defineAsyncComponent(() => import('../components/ActivityT
 const DisclosureTable = defineAsyncComponent(() => import('../components/DisclosureTable.vue'))
 
 const all = computed(() => markets.map((m) => home.value!.markets[m]))
+const ArchiveInspector = defineAsyncComponent(() => import('../components/ArchiveInspector.vue'))
+const archiveOpen = ref(false)
 const selected = ref('')
 const book = ref<InstanceType<typeof QuoteBook>>()
 const detail = shallowRef<Detail>(),
@@ -132,6 +135,7 @@ watch(market, () => {
   zoom.value = false
 })
 watch([market, version, selected, retry], ([m, id, s], _, clean) => {
+  archiveOpen.value = false
   detail.value = undefined
   error.value = ''
   full.value = undefined
@@ -300,6 +304,10 @@ onUnmounted(() => pending?.abort())
             <small>
               {{ facts.newsChecked ? (facts.newsIncomplete ? '检索不完整' : '已查新闻') : '新闻待查' }}
             </small>
+            <button aria-haspopup="dialog" class="archive-link" @click="archiveOpen = true">
+              <Archive />
+              日线档案
+            </button>
             <button @click="openStock(market, selected, 'facts')">
               基本面
               <kbd>F10</kbd>
@@ -325,6 +333,15 @@ onUnmounted(() => pending?.abort())
           </a>
           <small v-if="!latest.length" class="none">暂无匹配条目，仍需核查官方披露。</small>
         </footer>
+        <ArchiveInspector
+          v-if="archiveOpen"
+          :m="market"
+          :symbol="selected"
+          :name="facts.name"
+          :version="detail.id"
+          :as-of="detail.asOf"
+          @close="archiveOpen = false"
+        />
       </article>
       <div v-else class="instrument book-placeholder">
         <ChartCandlestick />

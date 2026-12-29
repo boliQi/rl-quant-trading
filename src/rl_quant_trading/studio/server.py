@@ -154,6 +154,12 @@ class Service(ThreadingHTTPServer):
             from .financial_history import timeline
 
             return timeline(view.db, view.state(m), data.get("symbol", ""))
+        if route == "price_archive":
+            from .price_archive import read
+
+            return read(
+                view.db, view.state(m), data.get("symbol", ""), int(data.get("version", "0"))
+            )
         if route == "history":
             from .views import chart_bundle
 

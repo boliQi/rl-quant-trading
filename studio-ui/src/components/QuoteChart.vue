@@ -27,6 +27,8 @@ const props = defineProps<{
   indexOnly?: boolean
   basis?: string
   limitHistory?: boolean
+  detached?: boolean
+  focusDay?: string
   notes?: TapeNote[]
   highlight?: string
   source?: string
@@ -78,23 +80,53 @@ function switchPeriod(value: Period) {
 const lines: Overlay[] = ['MA', 'BOLL', '裸K']
 const studies: Study[] = props.indexOnly ? ['MACD', 'KDJ', 'RSI'] : ['VOL', 'MACD', 'KDJ', 'RSI']
 const period = ref<Period>(
-    props.highlight ? '日K' : periods.find((p) => p === sessionStorage.getItem('chart-period')) || '日K',
+    props.detached
+      ? props.focusDay
+        ? '日K'
+        : props.bars.length > 1800
+          ? '月K'
+          : props.bars.length > 500
+            ? '周K'
+            : '日K'
+      : props.highlight
+        ? '日K'
+        : periods.find((p) => p === sessionStorage.getItem('chart-period')) || '日K',
   ),
   overlay = ref<Overlay>(lines.find((p) => p === sessionStorage.getItem('chart-overlay')) || 'MA'),
   study = ref<Study>(
     studies.find((p) => p === sessionStorage.getItem(props.indexOnly ? 'index-study' : 'chart-study')) ||
       studies[0],
   )
-watch(period, (p) => sessionStorage.setItem('chart-period', p))
-watch(overlay, (p) => sessionStorage.setItem('chart-overlay', p))
-watch(study, (p) => sessionStorage.setItem(props.indexOnly ? 'index-study' : 'chart-study', p))
+if (!props.detached) {
+  watch(period, (p) => sessionStorage.setItem('chart-period', p))
+  watch(overlay, (p) => sessionStorage.setItem('chart-overlay', p))
+  watch(study, (p) => sessionStorage.setItem(props.indexOnly ? 'index-study' : 'chart-study', p))
+}
 const bars = computed(() => aggregate(props.bars, period.value))
 const primary = computed(() => overlays(bars.value, overlay.value))
 const sub = computed(() => indicator(bars.value, study.value))
 const cursor = ref<number>(),
-  span = ref(100)
+  span = ref(props.detached && !props.focusDay ? bars.value.length : 100)
+const focus = computed(() =>
+  props.detached && props.focusDay && period.value === '日K'
+    ? bars.value.findIndex((b) => b[0] === props.focusDay)
+    : -1,
+)
+const shown = computed(() => {
+  const b = bounds.value,
+    i = focus.value
+  return i >= 0 && (!b || (i >= b.from && i <= b.to)) ? i : undefined
+})
+const marker = computed(() => {
+  const b = bounds.value
+  if (shown.value == null || !b) return
+  return {
+    left: 13 + ((shown.value - b.from + 0.5) * b.width) / (b.to - b.from + 1) + 'px',
+    height: b.height + 'px',
+  }
+})
 const index = computed(() => {
-  const at = cursor.value ?? bounds.value?.to
+  const at = cursor.value ?? shown.value ?? bounds.value?.to
   return at != null && bars.value[at] ? at : bars.value.length - 1
 })
 const selected = computed(() => bars.value[index.value])
@@ -141,21 +173,27 @@ const titles: Record<Study, string> = {
   KDJ: '9 期最高最低价区间的随机指标，K、D 平滑参数均为 3',
 }
 watch([period, () => props.bars], () => {
-  span.value = 100
+  span.value = props.detached && period.value !== '日K' ? bars.value.length : 100
   cursor.value = undefined
 })
 const reset = ref(0)
 function zoom(factor: number) {
   span.value = factor
     ? Math.max(10, Math.min(bars.value.length, Math.round(Math.min(span.value, bars.value.length) * factor)))
-    : 100
+    : props.detached
+      ? bars.value.length
+      : 100
   reset.value++
 }
 const options = computed(() => {
   void reset.value
   const c = colors()
   const data = bars.value
-  const start = Math.max(0, data.length - span.value)
+  const last = data.length - span.value
+  const start = Math.max(
+    0,
+    focus.value >= 0 ? Math.min(last, focus.value - Math.floor(span.value / 2)) : last,
+  )
   const dates = data.map((b) => b[0])
   const theme = themeChart()
   const line = (curve: Curve, i: number, row = 0) => ({
@@ -207,7 +245,7 @@ const options = computed(() => {
   const zoomBase = {
     xAxisIndex: [0, 1],
     startValue: start,
-    endValue: data.length - 1,
+    endValue: Math.min(data.length - 1, start + span.value - 1),
     filterMode: 'filter',
     minValueSpan: Math.min(8, data.length - 1),
   }
@@ -298,7 +336,7 @@ const options = computed(() => {
 })
 </script>
 <template>
-  <div class="k-panel">
+  <div class="k-panel" :class="{ detached }">
     <div class="k-nav">
       <div class="k-pills" role="group" aria-label="K 线周期">
         <template v-if="symbol">
@@ -353,7 +391,7 @@ const options = computed(() => {
           </button>
         </div>
         <button
-          v-if="!indexOnly"
+          v-if="!indexOnly && !detached"
           class="history link"
           :aria-pressed="full"
           :disabled="loading || limitHistory"
@@ -361,7 +399,7 @@ const options = computed(() => {
         >
           {{ loading ? '读取中…' : full ? (basis ? '最近 760 根' : '近三年') : '更多历史' }}
         </button>
-        <div class="buttons" :class="{ push: indexOnly }">
+        <div class="buttons" :class="{ push: indexOnly || detached }">
           <button aria-label="放大近期 K 线" @click="zoom(0.6)"><ZoomIn /></button>
           <button aria-label="缩小近期 K 线" @click="zoom(1.6)"><ZoomOut /></button>
           <button aria-label="重置图表范围" @click="zoom(0)"><RotateCcw /></button>
@@ -404,6 +442,7 @@ const options = computed(() => {
           @cursor="cursor = $event"
           @viewport="syncBounds"
         />
+        <i v-if="marker" class="day-pin" :style="marker" aria-hidden="true"></i>
         <ChartNotes
           v-if="layers && symbol"
           :bounds="bounds"
@@ -599,6 +638,22 @@ const options = computed(() => {
   flex: 1;
   min-height: 315px;
   padding: 0 5px;
+}
+.detached .k-frame {
+  min-height: 185px;
+}
+.day-pin {
+  position: absolute;
+  top: 9px;
+  border-left: 1px dashed var(--brand);
+  pointer-events: none;
+}
+.day-pin::before {
+  content: '';
+  display: block;
+  margin: 0 0 0 -4px;
+  border: 4px solid transparent;
+  border-top: 6px solid var(--brand);
 }
 .k-chart {
   position: absolute;

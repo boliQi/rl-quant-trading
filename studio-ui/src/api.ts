@@ -208,6 +208,12 @@ export const api = {
     request<import('./types').DailyAudit>('daily_audit?m=' + m, undefined, signal),
   financials: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Financials>('financials?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  priceArchive: (m: Market, symbol: string, id: number, signal: AbortSignal) =>
+    request<import('./priceArchive').PriceArchive>(
+      'price_archive?' + new URLSearchParams({ m, symbol, version: String(id) }),
+      undefined,
+      signal,
+    ),
   history: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<{ id: number; chart: Bar[]; source: string }>(
       'history?m=' + m + '&symbol=' + encodeURIComponent(symbol),

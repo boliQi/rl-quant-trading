@@ -228,11 +228,15 @@ class Store:
             ).fetchall()
         return {row["symbol"]: dict(row) for row in rows}
 
-    def series(self, market: str, symbol: str) -> np.ndarray | None:
+    def series(self, market: str, symbol: str, *, expected=None) -> np.ndarray | None:
+        query = "SELECT payload FROM bars WHERE market=? AND symbol=?"
+        params = [market, symbol]
+        if expected is not None:
+            # A refresh may have committed new bars before publishing the new screen.
+            query += " AND last_day=? AND count=? AND source=? AND fetched=?"
+            params += [expected[k] for k in ("last_day", "count", "source", "fetched")]
         with self.db() as con:
-            row = con.execute(
-                "SELECT payload FROM bars WHERE market=? AND symbol=?", (market, symbol)
-            ).fetchone()
+            row = con.execute(query, params).fetchone()
         return np.frombuffer(zlib.decompress(row[0]), dtype="<f8").reshape(-1, 7) if row else None
 
     def archive_series(self, market: str, symbol: str):
