@@ -29,6 +29,34 @@ def prices(code=CODE):
     )
 
 
+def test_reference_chain_observes_confirmed_preclose_suspensions_and_quantity():
+    frame = prices().assign(adjustflag=3, preclose=[40, 43, 43, 35], pctChg=[7.5, 0, 0, 20])
+    frame.loc[1, ["amount", "volume"]] = 0
+    calendar = [19950103, 19950104, 19950105, 19950106]
+    quote = dict(
+        date=str(END), open=40, low=38, high=44, price=42, shares=1000, amount=3916, prev=35
+    )
+
+    def read(table):
+        return retired.reference_bars(table, CODE, END, quote, calendar)
+
+    got = read(frame)
+    assert got[:, 0].tolist() == [19950103, 19950105, 19950106]
+    np.testing.assert_allclose(got[:, 4], [43, 43, 42])
+    np.testing.assert_allclose(got[:, 6], [35, 35, 42])
+    for bad in [
+        frame.drop(index=1),
+        frame.assign(pctChg=0),
+        frame.assign(adjustflag=1),
+        frame.assign(volume=4100),
+    ]:
+        with pytest.raises(ValueError):
+            read(bad)
+    quote["prev"] = 43
+    with pytest.raises(ValueError):
+        read(frame)
+
+
 def archive(path, codes):
     pd.DataFrame(
         [[c, "0", "1", FIRST, END] for c in codes],

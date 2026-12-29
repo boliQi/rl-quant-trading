@@ -9,7 +9,7 @@ import math
 from .markets import MARKETS, Market, CALENDAR_YEARS
 from .industry import evidence as industry_evidence
 from .ranking import issuer, rounded
-from .timing import OPEN_WINDOWS, sufficient
+from .timing import INVALID_DISTANCE, OPEN_WINDOWS, sufficient
 
 
 def defaults():
@@ -101,12 +101,8 @@ def price_levels(market: Market, h: int, price: float, stat: dict) -> dict:
     atr = max(price * stat["atr"], 0.003 * price, 2 * 10**-precision)
     left, right = OPEN_WINDOWS[h]
     low, high = price + left * atr, price + right * atr
-    if h == 5:
-        floor = low - 1.25 * atr
-        factor = 1.55
-    else:
-        floor = low - 2.00 * atr
-        factor = 2.0
+    floor = low - INVALID_DISTANCE[h] * atr
+    factor = 1.55 if h == 5 else 2.0
     low, high = round(low, precision), round(high, precision)
     floor = max(10**-precision, round(floor, precision))
     cost = high * market.cost_bps / 10000
@@ -246,6 +242,7 @@ def describe(
         "change": q.get("change"),
         "score": rating["score"],
         "rank": rating["rank"],
+        "comparison": rating.get("comparison"),
         "parts": rating["parts"],
         "deductions": rating["deductions"],
         "levels": levels,
@@ -288,6 +285,17 @@ def make_plan(data: dict, code: str, h: int) -> dict:
         datetime.fromisoformat(data["asOf"]).date(),
         data.get("schedule", {}).get(code, []),
     )
+    issues = data.get("dailyDifferences", {}).get(code)
+    if issues:
+        fields = {
+            "open": "开盘价",
+            "high": "最高价",
+            "low": "最低价",
+            "price": "收盘价",
+            "shares": "成交量",
+        }
+        names = "、".join(fields[i["field"]] for i in issues)
+        plan["warnings"].insert(0, f"{names}与收盘快照存在差异或缺值，请在数据中心核对日线")
     plan["baseline"] = {
         "method": data["studies"][str(h)]["selected"],
         "revision": data.get("revision"),
@@ -332,24 +340,34 @@ def size(
     )
     shares = math.floor(min(cap / unit, risk / loss) / step) * step
     reason = ""
+    label = ""
     if expired:
         reason = "已过首次开盘窗口"
+        label = "已过期"
     elif inventory and inventory["missing"]:
         reason = "已有仓位缺少同日估值"
+        label = "待估值"
     elif inventory and any(p["issuer"] == plan["issuer"] for p in inventory["items"]):
         reason = "同一发行人已有仓位，暂不追加"
+        label = "已有仓位"
     elif plan["blockers"]:
         reason = plan["blockers"][0]
+        label = "仅观察"
     elif plan["sector"] in prefs["skipSectors"]:
         reason = "行业已排除"
+        label = "已排除"
     elif available <= 0:
         reason = "该周期已无可用模拟预算"
+        label = "无预算"
     elif room < lot * unit:
         reason = "行业剩余额度不足最小股数"
+        label = "行业限额"
     elif room_risk < lot * loss:
         reason = "组合风险额度不足最小股数"
+        label = "风险限额"
     elif shares < lot:
         reason = "单笔上限不足最小股数" if cap < lot * unit else "风险额度不足最小股数"
+        label = "单笔限额" if cap < lot * unit else "风险限额"
     if reason:
         shares = 0
     return {
@@ -361,6 +379,7 @@ def size(
         "oneLot": round(unit * lot, 2),
         "step": step,
         "reason": reason,
+        "limitLabel": label,
     }
 
 

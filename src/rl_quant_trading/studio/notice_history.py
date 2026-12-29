@@ -455,10 +455,13 @@ def search(db, state, data, *, now=None):
 def chart_links(db, market, row, now):
     """For on-chart reference only. Do not pass this archive to the ranking model."""
     limit = 400
+    # An older local database can also contain a market-wide time index.
+    # Sorting one issuer's small result is cheaper than scanning a year of all filings.
     with db.db() as con:
         result = con.execute(
             """SELECT displayed,notice_day AS noticeDay,title,link AS url,category
-            FROM filing_header WHERE market=? AND symbol=? AND displayed BETWEEN ? AND ?
+            FROM filing_header INDEXED BY filing_symbol_day
+            WHERE market=? AND symbol=? AND displayed BETWEEN ? AND ?
             AND observed<=? AND notice_day>=?
             ORDER BY displayed DESC,number DESC LIMIT ?""",
             (

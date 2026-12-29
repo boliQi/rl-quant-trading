@@ -133,6 +133,14 @@ class Service(ThreadingHTTPServer):
                 )
             except FeedError as exc:
                 raise ValueError(str(exc)) from exc
+        if route == "preview_closes":
+            from .views import preview_closes
+
+            return preview_closes(view.db, view.state(m), data.get("symbols", "").split(","))
+        if route == "daily_audit":
+            from .daily_audit import read
+
+            return read(view.db, view.state(m))
         if route == "overlay":
             from .views import overlay
 
@@ -160,6 +168,27 @@ class Service(ThreadingHTTPServer):
             from .forward import track
 
             return track(view.db, m, int(data.get("h", 0)))
+        if route == "sorting":
+            from .experiments import read
+
+            return {"report": read(view.db, view.state(m))}
+        if route == "sorting_reports":
+            from .filing_experiment import read
+
+            return {"report": read(view.db, view.state(m))}
+        if route == "sorting_log":
+            from .prospective import track
+
+            return {
+                "report": track(
+                    view.db,
+                    view.state(m),
+                    int(data.get("h", 0)),
+                    data.get("day", ""),
+                    stages=data.get("stages") == "1",
+                    holding=int(data["holding"]) if data.get("holding") else None,
+                )
+            }
         if route == "study":
             studies = {h: dict(study) for h, study in view.state(m)["studies"].items()}
             control = view.db.get("membership_check", m)

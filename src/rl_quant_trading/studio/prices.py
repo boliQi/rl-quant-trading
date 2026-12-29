@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from .markets import Market, date_id, iso
+from .markets import CALENDAR_YEARS, Market, date_id, iso
 from .net import Client, FeedError
 from .store import Store
 
@@ -25,7 +25,9 @@ SOURCES = {
     "em": "东方财富",
     "tencent": "腾讯证券",
     "csi": "中证指数",
+    "csi_checked": "中证指数 · 最新一日由腾讯和 Yahoo Finance 互校",
     "baostock": "BaoStock",
+    "baostock_pct": "BaoStock · 按前收参考价复权",
 }
 LIMIT = 1550
 PRICE_EPS = 0.003
@@ -333,6 +335,44 @@ def _tencent(
     return reconcile_cents(bars, quote_row, day) if market.code == "us" else bars
 
 
+def confirmed_last_close(official, supplement, check, market, day):
+    """Bridge one delayed CSI close only. Cross-check the existing series and all four prices."""
+    if (
+        market.code != "cn"
+        or market.benchmark != "000300.SH"
+        or not market.session(day)
+        or len(official) < 300
+        or len(supplement) < 21
+        or not len(check)
+        or any(x.ndim != 2 or x.shape[1] != 7 for x in (official, supplement, check))
+        or official[-1, 0] != date_id(market.shift(day, -1))
+        or supplement[-1, 0] != date_id(day)
+        or check[-1, 0] != date_id(day)
+    ):
+        raise FeedError("沪深 300 最新收盘日期未能核对")
+    expected = [market.shift(day, -n) for n in range(20, 0, -1)]
+    if all(d.year in CALENDAR_YEARS for d in expected) and not np.array_equal(
+        official[-20:, 0], [date_id(d) for d in expected]
+    ):
+        raise FeedError("沪深 300 近期交易日不连续")
+    if (
+        not np.all(np.diff(official[-20:, 0]) > 0)
+        or not np.isfinite(supplement[-1, 1:5]).all()
+        or not np.array_equal(official[-20:, 0], supplement[-21:-1, 0])
+        or not np.allclose(official[-20:, 1:5], supplement[-21:-1, 1:5], rtol=0, atol=0.02)
+        or not np.allclose(check[-1, 1:5], supplement[-1, 1:5], rtol=0, atol=0.02)
+    ):
+        raise FeedError("沪深 300 两个来源的开高低收未能核对")
+    point = supplement[-1].copy()
+    # Volume units differ. The benchmark is a price index.
+    point[5] = 0
+    point[6] = point[4]
+    combined = clean_bars(np.vstack([official, point]), day, index=True)
+    if combined[-1, 0] != date_id(day):
+        raise FeedError("沪深 300 收盘无效")
+    return combined
+
+
 def fetch_index(client: Client, market: Market, day: date) -> tuple[str, np.ndarray]:
     if market.code != "cn":
         bars = _yahoo(client, market, market.benchmark, {}, day)
@@ -357,6 +397,14 @@ def fetch_index(client: Client, market: Market, day: date) -> tuple[str, np.ndar
         ]
         bars = clean_bars(rows, day, index=True)
         name = "csi"
+        if bars[-1, 0] == date_id(market.shift(day, -1)) and len(bars) >= 300:
+            from .indices import BOOK, read_cn_hk
+
+            spec = next(s for s in BOOK["cn"] if s.key == market.benchmark)
+            supplement = read_cn_hk(client, spec, day, day)
+            check = _yahoo(client, market, market.benchmark, {}, day, index=True)
+            bars = confirmed_last_close(bars, supplement, check, market, day)
+            name = "csi_checked"
     if len(bars) < 300:
         raise FeedError("基准数据不足")
     return name, bars
@@ -374,18 +422,82 @@ def fetch_history(client: Client, market: Market, row: dict, day: date):
     if code.endswith(".BJ"):
         order = ["tencent", "em"]
     issues = []
+    single = None
     for key in order:
         try:
             method = {"yahoo": _yahoo, "em": _em, "tencent": _tencent}[key]
             bars = method(client, market, code, q, day)
+            if (
+                market.code == "cn"
+                and key == "yahoo"
+                and day.year in CALENDAR_YEARS
+                and q.get("amount", 0) > 0
+                and iso(bars[-1, 0]) < str(day)
+            ):
+                # The history can stop at yesterday even when two or more days
+                # are missing locally. Apply exactly the single-day checks used
+                # on a warm cache. Never bridge a missing session or ex-date.
+                closed = append_session(bars, q, market.shift(day, -1), day)
+                if closed is not None:
+                    return key + "+qt", closed
             if iso(bars[-1, 0]) != str(day):
                 raise FeedError("未同步至最近收盘")
             if not _agrees(bars[-1, 4], q.get("price")):
                 raise FeedError("收盘价交叉核对不一致")
+            if len(bars) == 1:
+                if single is None:
+                    single = (key, bars)
+                continue
             return key, bars
         except (ValueError, IndexError, TypeError, KeyError, FeedError) as exc:
             issues.append(f"{key} {str(exc)[:60]}")
+    if single is not None:
+        return single
     raise FeedError(" / ".join(issues))
+
+
+def preserve_history(previous, incoming):
+    """Keep a longer verified history if a shorter download only adds a recent tail.
+
+    Require matching dated OHLCV and adjusted prices around the seam. Reject
+    rebased shares or unmatched corporate actions rather than guessing a split.
+    """
+    if (
+        previous is None
+        or len(previous) < 20
+        or len(incoming) < 21
+        or previous[0, 0] >= incoming[0, 0]
+        or previous[-1, 0] >= incoming[-1, 0]
+    ):
+        return None
+    end = int(np.searchsorted(incoming[:, 0], previous[-1, 0], side="right"))
+    if end < 20 or not 1 <= len(incoming) - end <= 10:
+        return None
+    # Some providers omit a traded session from an otherwise compatible
+    # series. Require *every* one of the last 20 saved bars to be present
+    # in the new series. Only the incoming series may contain extra days.
+    a = previous[-20:]
+    offsets = np.searchsorted(incoming[:end, 0], a[:, 0])
+    if offsets[-1] >= end or end - offsets[0] > 40:
+        return None
+    b = incoming[offsets]
+    if not (
+        np.array_equal(a[:, 0], b[:, 0])
+        and np.all(a[:, 1:] > 0)
+        and np.all(b[:, 1:] > 0)
+        and np.allclose(a[:, 1:5], b[:, 1:5], rtol=0.00025, atol=0.00005)
+        and np.allclose(a[:, 5], b[:, 5], rtol=0.001, atol=2)
+    ):
+        return None
+    ratio = b[:, 6] / a[:, 6]
+    if not np.allclose(ratio, ratio[-1], rtol=0.00008, atol=0):
+        return None
+    retained = previous.copy()
+    retained[:, 6] *= float(np.median(ratio))
+    # Keep the original raw prices and volumes for overlapping dates.
+    tail = incoming[offsets[0] :].copy()
+    tail[offsets - offsets[0]] = retained[-len(a) :]
+    return np.vstack([retained[: -len(a)], tail])[-LIMIT:]
 
 
 def update_panel(
@@ -400,11 +512,16 @@ def update_panel(
     deep=False,
     network_budget=None,
     renew=(),
+    recheck=(),
 ) -> dict:
     """All downloads are restartable. Old snapshots remain visible while warming the cache."""
     info = db.bar_info(market.code)
     counts, errors = Counter(), {}
+    from . import short_sessions
+
     adjusted = set(renew)
+    verify = set(recheck)
+    proofs = short_sessions.lookup(db, market, day)
     needed = []
     prev = market.shift(day, -1)
     total = len(symbols)
@@ -415,17 +532,27 @@ def update_panel(
         previous = {
             s
             for s in batch
-            if not deep and s not in adjusted and info.get(s, {}).get("last_day") == previous_id
+            if not deep
+            and s not in adjusted
+            and (info.get(s, {}).get("last_day") == previous_id or s in verify)
         }
         histories = db.read_market(market.code, previous) if previous else {}
         updates = []
         for symbol in batch:
-            if not deep and info.get(symbol, {}).get("last_day") == current_id:
+            if (
+                not deep
+                and symbol not in verify
+                and info.get(symbol, {}).get("last_day") == current_id
+            ):
                 counts["cache"] += 1
                 continue
             if symbol in histories:
-                fresh = append_session(histories[symbol], rows[symbol]["quote"], prev, day)
+                prior = histories[symbol]
+                if symbol in verify and len(prior) and prior[-1, 0] == current_id:
+                    prior = prior[:-1]
+                fresh = append_session(prior, rows[symbol]["quote"], prev, day)
                 if fresh is not None:
+                    fresh = short_sessions.restore(fresh, proofs.get(symbol))
                     source = info[symbol]["source"].split("+")[0] + "+qt"
                     updates.append((symbol, source, fresh))
                     continue
@@ -446,7 +573,19 @@ def update_panel(
 
         client.check()
         source, series = fetch_history(client, market, rows[code], day)
-        series = on_refresh(db, market.code, code, source, series)
+        series = on_refresh(db, market.code, code, source.split("+")[0], series)
+        series = short_sessions.restore(series, proofs.get(code))
+        if len(series) < 2 and info.get(code, {}).get("count", 0) > 1:
+            raise FeedError("仅取得最新一日，保留旧历史")
+        if not deep and code not in adjusted and len(series) < info.get(code, {}).get("count", 0):
+            merged = preserve_history(db.series(market.code, code), series)
+            if merged is not None:
+                series = merged
+                # Preserve the original archive identity while naming the
+                # actual supplement(s) used at the seam.
+                prior = info[code]["source"].split("+")[0]
+                additions = source.replace("tencent", "qt").split("+")
+                source = "+".join(dict.fromkeys([prior, *additions]))
         db.write_bars(market.code, code, source, series)
         return source
 

@@ -57,6 +57,7 @@ def main():
         tempfile.TemporaryDirectory(prefix="studio-browser-") as folder,
         patch("rl_quant_trading.studio.store.stamp", return_value=NOW.isoformat()),
         patch("rl_quant_trading.studio.views.datetime", Clock),
+        patch("rl_quant_trading.studio.engine.datetime", Clock),
         patch("rl_quant_trading.studio.issuers.datetime", Clock),
         patch("rl_quant_trading.studio.events.stamp", return_value=NOW.isoformat()),
         patch("rl_quant_trading.studio.agenda.stamp", return_value=NOW.isoformat()),

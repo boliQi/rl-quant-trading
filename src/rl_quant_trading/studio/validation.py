@@ -8,6 +8,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from .challengers import latest_ranks
 from .factors import Factors, Panel, ranks, training_dates
 from .learning import rolling_scores
 from .timing import sample_rows, select, sensitivity, STRESS, sufficient
@@ -23,17 +24,17 @@ class Study:
     summary: dict
     score: np.ndarray
     ml: np.ndarray | None
+    current: dict | None = None
+
+
+def cn_limit(symbol):
+    return 0.299 if symbol.endswith(".BJ") else 0.199 if symbol.startswith(("30", "688")) else 0.099
 
 
 def limits(p):
     if p.market.code != "cn":
         return np.full(len(p.symbols), np.inf)
-    return np.array(
-        [
-            0.299 if s.endswith(".BJ") else 0.199 if s.startswith(("30", "688")) else 0.099
-            for s in p.symbols
-        ]
-    )
+    return np.array([cn_limit(s) for s in p.symbols])
 
 
 def labels(p: Panel, f: Factors, horizon: int):
@@ -344,4 +345,9 @@ def study(p: Panel, f: Factors, horizon: int) -> Study:
         "benchmark": p.market.index_name,
         "conditional": timing.get(selected, {}).pop("paired", None),
     }
-    return Study(summary, score.copy(), pred[-1].copy() if pred is not None else None)
+    return Study(
+        summary,
+        score.copy(),
+        pred[-1].copy() if pred is not None else None,
+        latest_ranks(f, horizon, matrices, pred) if rolling_meta.get("ready") else None,
+    )

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import logging
 
+from . import freshness
 from .context import recent
 from .fundamentals import profiles, read_reports
 from .markets import Market, date_id
@@ -65,14 +66,29 @@ def _fetch(db, client, m, now, key, period, getter, *, offline, required=False, 
     return {}, "failed"
 
 
-def _benchmark(db, client, market, day, offline):
+def _early(db, market, day, kind, fetched):
+    # A response may arrive after the buffer although its request started
+    # during it. Persist the request-side marker until a settled read succeeds.
+    return freshness.provisional(market, day, fetched) or db.get(
+        "unsettled_request", market.code, kind
+    ) == str(day)
+
+
+def _benchmark(db, client, market, day, offline, *, settled=False):
     m, code = market.code, market.benchmark
     detail = db.bar_info(m).get(code, {})
-    if detail.get("last_day") != date_id(day) and not offline:
+    retry = settled and _early(db, market, day, "index", detail.get("fetched"))
+    if not offline and (
+        retry or detail.get("last_day") != date_id(day) or detail.get("source") == "csi_checked"
+    ):
         try:
             source, bars = fetch_index(client, market, day)
-            if bars[-1, 0] == date_id(day):
+            if bars[-1, 0] == date_id(day) and (
+                retry or detail.get("last_day") != date_id(day) or source == "csi"
+            ):
                 db.write_bars(m, code, source, bars)
+                if retry:
+                    db.put("unsettled_request", m, None, "index")
                 detail = db.bar_info(m)[code]
         except Cancelled:
             raise
@@ -94,7 +110,11 @@ def _supply(db, client, market, now, offline):
         return {"instruments": data, "logs": logs, "day": str(day)}
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        idx = pool.submit(_benchmark, db, client, market, day, offline)
+        settled = now >= market.close(day) + freshness.DELAY
+        if not offline and not settled:
+            for feed in ("quotes", "index"):
+                db.put("unsettled_request", m, str(day), feed)
+        idx = pool.submit(_benchmark, db, client, market, day, offline, settled=settled)
         report = pool.submit(
             _fetch,
             db,
@@ -156,6 +176,15 @@ def _supply(db, client, market, now, offline):
                 raise FeedError(f"{day} 收盘报价不完整")
             return data
 
+        early = _early(db, market, day, "quotes", db.updated("quotes", m))
+        if previous_matches and settled and early and not offline:
+            # A long update can write bars after the buffer using a snapshot taken before it.
+            # Keep this cutoff on disk so an interrupted recheck can be resumed.
+            # The store timestamps bars to whole seconds. Align the boundary
+            # so a refresh completed during this very second is accepted.
+            db.put(
+                "close_review", m, {"day": str(day), "before": now.isoformat(timespec="seconds")}
+            )
         # Intraday requests cannot replace yesterday's completed, broader close.
         prices, price_state = _fetch(
             db,
@@ -163,12 +192,14 @@ def _supply(db, client, market, now, offline):
             m,
             now,
             "quotes",
-            12 if previous_matches >= threshold else 0,
+            12 if previous_matches >= threshold and not (early and settled) else 0,
             today,
             offline=offline,
             required=True,
             fraction=0.7,
         )
+        if early and settled and price_state == "ok":
+            db.put("unsettled_request", m, None, "quotes")
         matched = count_closes(prices)
         if matched < max(10, threshold):
             raise FeedError(f"{market.name} {day} 收盘报价不完整，当前研究保留原日期")
@@ -253,6 +284,19 @@ def _check_gap(market, day, fresh, info, limit, previous_count):
         )
 
 
+def pending_rechecks(info, today, review):
+    if not review or review.get("day") != str(today):
+        return set()
+    cutoff = datetime.fromisoformat(review["before"]).replace(microsecond=0)
+    return {
+        symbol
+        for symbol, record in info.items()
+        if record["last_day"] == date_id(today)
+        and record.get("fetched")
+        and datetime.fromisoformat(record["fetched"]) < cutoff
+    }
+
+
 def supply(
     db: Store,
     client: Client,
@@ -288,6 +332,12 @@ def supply(
         if (rows[s]["quote"].get("date") == str(day) and rows[s]["quote"].get("amount", 0) > 0)
     ]
     counters = {}
+    provisional = now < market.close(day) + freshness.DELAY or any(
+        _early(db, market, day, feed["kind"], feed.get("fetched"))
+        for feed in feeds
+        if feed["kind"] in {"quotes", "index"}
+    )
+    review = db.get("close_review", m) if not provisional else None
     if mode in {"daily", "inspect", "expand", "rebuild"}:
         limit = (min(200, len(priority) + 55) if old else 80) if mode == "daily" else None
         if mode == "daily":
@@ -303,26 +353,42 @@ def supply(
             deep=mode == "rebuild",
             network_budget=limit,
             renew=renew,
+            recheck=pending_rechecks(info, day, review),
         )
         if mode == "inspect" and counters.get("skipped") and focus not in old:
             raise FeedError("未取得可交叉核对的日线，保留原结果")
         info = db.bar_info(m)
         db.put("panel", m, desired)
-    eligible = {s: info[s] for s in fresh if info.get(s, {}).get("last_day") == date_id(day)}
+    pending = pending_rechecks(info, day, review)
+    eligible = {
+        s: info[s]
+        for s in fresh
+        if s not in pending and info.get(s, {}).get("last_day") == date_id(day)
+    }
+    if m == "cn" and not provisional and mode in {"daily", "expand", "rebuild"}:
+        from .daily_audit import confirm_export
+
+        if confirm_export(db, str(day), rows, eligible):
+            info = db.bar_info(m)
+            eligible = {s: info[s] for s in eligible}
     sources = Counter(v["source"] for v in eligible.values())
     for key, count in sorted(sources.items()):
-        source = key.split("+")[0]
+        source, *supplements = key.split("+")
+        extra = "".join(
+            " + " + ("腾讯" if item == "qt" else SOURCES.get(item, item)) + "增量"
+            for item in supplements
+        )
         feeds.append(
             {
-                "name": SOURCES.get(source, key)
-                + (" + 腾讯增量" if "+" in key else "")
-                + " · 日线",
+                "name": SOURCES.get(source, key) + extra + " · 日线",
                 "kind": "bars",
                 "state": "cached",
                 "count": count,
                 "url": {
                     "em": "https://quote.eastmoney.com/",
                     "tencent": "https://stock.qq.com/",
+                    "baostock": "https://www.baostock.com/mainContent?file=stockKData.md",
+                    "baostock_pct": "https://www.baostock.com/mainContent?file=stockKData.md",
                     "yahoo": "https://finance.yahoo.com/",
                 }.get(source, ""),
                 "fetched": max(v["fetched"] for v in eligible.values() if v["source"] == key),
@@ -336,6 +402,8 @@ def supply(
         eligible,
         {
             "target": len(fresh),
+            "provisional": provisional,
+            "pendingCloses": len(pending.intersection(fresh)),
             "progress": counters,
             "missingHistories": len(fresh) - len(eligible),
             "historyDepth": {

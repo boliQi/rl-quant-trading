@@ -125,6 +125,12 @@ const dateStamp = computed(() =>
 )
 const navLabel = computed(() => (active.value?.id ? '行情截至 ' + active.value.asOf : '暂无市场数据'))
 const showBar = computed(() => !noTabs.includes(page.value))
+const catchUp = computed(
+  () =>
+    (active.value?.sessionsBehind ?? 0) >= 2 &&
+    active.value?.stale &&
+    active.value?.coverage?.histories > 100,
+)
 const issues = computed(() => Object.entries(job.value?.errors || {}))
 function keydown(e: KeyboardEvent) {
   if (
@@ -360,11 +366,19 @@ function showSources(m: Market) {
           <div class="action-set" ref="menuRoot">
             <button
               class="btn primary sync-main"
-              @click="job?.running ? (expandedJob = !expandedJob) : refresh(market)"
-              :title="job?.running ? '查看进度' : '更新' + labels[market]"
+              @click="
+                job?.running ? (expandedJob = !expandedJob) : refresh(market, catchUp ? 'expand' : 'daily')
+              "
+              :title="
+                job?.running
+                  ? '查看进度'
+                  : catchUp
+                    ? '逐股补齐日线，耗时较长，可中止后继续'
+                    : '更新' + labels[market]
+              "
             >
               <RefreshCw :class="{ spin: job?.running }" />
-              <span>{{ job?.running ? job.progress + '%' : '更新数据' }}</span>
+              <span>{{ job?.running ? job.progress + '%' : catchUp ? '补齐日线' : '更新数据' }}</span>
             </button>
             <button
               class="btn primary sync-more"
@@ -436,12 +450,31 @@ function showSources(m: Market) {
               <span>{{ active.clock.state }}</span>
             </small>
           </div>
-          <div v-if="active.stale && page !== 'settings'" class="hint caution between">
+          <div v-if="active.stale && page !== 'settings'" class="hint caution between wrap lag-note">
             <span class="rows">
               <TriangleAlert />
-              现有行情截至 {{ active.asOf }}，落后于该市场最近收盘 {{ active.clock.expected }}，请先更新。
+              <span v-if="catchUp">
+                行情截至 {{ active.asOf }}，距 {{ active.clock.expected }} 收盘差
+                {{ active.sessionsBehind }} 个交易日。逐股补齐可能较久，可中止后续传。
+              </span>
+              <span v-else>
+                现有行情截至 {{ active.asOf }}，落后于该市场最近收盘 {{ active.clock.expected }}，请先更新。
+              </span>
             </span>
-            <button class="link" @click="refresh(market)">更新{{ active.name }}</button>
+            <button v-if="!job?.running" class="link" @click="refresh(market, catchUp ? 'expand' : 'daily')">
+              {{ catchUp ? '补齐' + active.name + '日线' : '更新' + active.name }}
+            </button>
+            <button v-else class="link" @click="expandedJob = true">查看进度</button>
+          </div>
+          <div
+            v-else-if="active.coverage?.provisional && page !== 'settings'"
+            class="hint caution between wrap"
+          >
+            <span class="rows">
+              <TriangleAlert />
+              收盘数据待核对，本期只作观察，不生成正式首版。请在收盘 45 分钟后重新更新。
+            </span>
+            <button class="link" :disabled="job?.running" @click="refresh(market)">重新核对收盘</button>
           </div>
           <component v-if="active.id || noDataOK.includes(page)" :is="views[page]" />
           <EmptyMarket v-else />

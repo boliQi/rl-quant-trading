@@ -10,7 +10,17 @@ from time import perf_counter
 
 import numpy as np
 
-from . import actions, activity, depth, disclosures, freshness, hk_results, indices, wires
+from . import (
+    actions,
+    activity,
+    depth,
+    disclosures,
+    freshness,
+    hk_results,
+    indices,
+    wires,
+    short_sessions,
+)
 from .bulletins import collect
 from .context import NEWS_BATCH, NEWS_OUTSIDE, company_context, environment
 from .events import classify
@@ -35,26 +45,30 @@ from .universe import research_histories
 from .validation import Study, study
 
 log = logging.getLogger(__name__)
-MODEL_REVISION = "price-2.1"
+MODEL_REVISION = "price-2.2"
 
 
-def _studies(db: Store, client: Client, p, *, force=False):
+def price_key(p):
     # A new report or headline never changes the historical evaluation. Avoid refitting
     # the same LightGBM model when only company context or local filters have changed.
-    m = p.market.code
     # Corrections can change an older close without changing the date, length or provider.
     manifest = [MODEL_REVISION, p.market.cost_bps, p.market.min_turnover, p.symbols]
     digest = hashlib.sha256(dump(manifest))
     for x in (p.index, p.opens, p.closes, p.highs, p.lows, p.volume, p.raw):
         digest.update(np.ascontiguousarray(x))
-    signature = digest.hexdigest()
+    return digest.hexdigest()
+
+
+def _studies(db: Store, client: Client, p, *, force=False, signature=None):
+    m = p.market.code
+    signature = signature or price_key(p)
     cache = db.get("price_study", m, default={}) if not force else {}
     client.report(m, "factors", 0, 1)
     client.check()
     if signature == cache.get("key"):
         f = LatestFactors.from_cache(cache["latest"])
         results = {
-            int(h): Study(v["summary"], np.array(v["score"]), None)
+            int(h): Study(v["summary"], np.array(v["score"]), None, v.get("current"))
             for h, v in cache["studies"].items()
         }
         client.report(m, "factors", 1, 1)
@@ -76,7 +90,11 @@ def _studies(db: Store, client: Client, p, *, force=False):
             "key": signature,
             "latest": LatestFactors.encode(f),
             "studies": {
-                str(h): {"summary": result.summary, "score": result.score.tolist()}
+                str(h): {
+                    "summary": result.summary,
+                    "score": result.score.tolist(),
+                    "current": result.current,
+                }
                 for h, result in results.items()
             },
         },
@@ -123,8 +141,10 @@ def calculate(
     client.check()
     client.report(m, "matrix", 0, 1)
     prices = db.read_market(m, set(meta) | {market.benchmark})
+    if publish and not coverage.get("provisional"):
+        short_sessions.capture(db, market, day, rows, prices)
     windows = depth.screen(db, m, day, rows, prices, meta, client.check)
-    from . import gapfill
+    from . import daily_audit, gapfill
 
     coverage["gapCheck"] = gapfill.summary(db, m)
     coverage["chartCount"] = len(windows)
@@ -134,9 +154,11 @@ def calculate(
         for n in (126, 252, 756, 1260, 2520)
     }
     p = panel(market, prices[market.benchmark], research_histories(m, rows, prices))
+    discrepancies = daily_audit.capture(m, str(day), rows, {s: prices[s] for s in meta})
     del prices
     client.report(m, "matrix", 1, 1)
-    f, studies, reused = _studies(db, client, p, force=force)
+    signature = price_key(p)
+    f, studies, reused = _studies(db, client, p, force=force, signature=signature)
     from . import patterns, rotation
 
     index = benchmark(p)
@@ -145,6 +167,12 @@ def calculate(
     coverage["shortSession"] = market.shortened(day)
     breadth = daily_universe(rows, day)
     stats, reasons, ratings, order = analyse(p, f, studies, rows, day)
+    coverage["dailyReview"] = daily_audit.summary(discrepancies, ratings[5])
+    rankings = []
+    if publish and mode != "inspect" and not coverage.get("provisional"):
+        from . import prospective
+
+        rankings = prospective.freeze(p, studies, rows)
     del p, f
     client.check()
     client.report(m, "macro", 0, 1)
@@ -314,6 +342,10 @@ def calculate(
     client.report(m, "compose", 0, 1)
     summaries = {str(h): study.summary for h, study in studies.items()}
     diags = {k: diagnostic(summary) for k, summary in summaries.items()}
+    if coverage.get("provisional"):
+        for diag in diags.values():
+            diag.update(title="待核对收盘", scale=0.0)
+            diag["notes"].insert(0, "收盘报价尚未核定")
     data = {
         "market": m,
         "name": market.name,
@@ -322,6 +354,7 @@ def calculate(
         "created": now.isoformat(timespec="seconds") if supplied_clock else stamp(),
         "version": VERSION,
         "revision": MODEL_REVISION,
+        "priceKey": signature,
         "mode": mode,
         "index": index,
         "rotation": windows_by_day,
@@ -333,6 +366,7 @@ def calculate(
         "evidence": comp,
         "coverage": coverage,
         "bars": meta,
+        "dailyDifferences": discrepancies,
         "windows": windows,
         "weights": {str(k): v for k, v in WEIGHTS.items()},
         "studies": summaries,
@@ -370,7 +404,17 @@ def calculate(
         signals = [
             p for batch in plans.values() for p in batch["items"] if p["sizing"]["shares"] > 0
         ]
-        data["id"] = db.publish(data, signals, editions=freeze(data, plans))
+        if coverage.get("provisional"):
+            data["id"] = db.publish(data, [])
+        else:
+            comparisons = prospective.stages(data, rankings, plans) if rankings else []
+            data["id"] = db.publish(
+                data,
+                signals,
+                editions=freeze(data, plans),
+                rankings=rankings,
+                comparisons=comparisons,
+            )
     log.info(
         "%s %s %.1fs | %s histories | %s ranked", m, mode, data["elapsed"], len(meta), len(order[5])
     )

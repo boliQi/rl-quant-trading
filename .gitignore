@@ -41,6 +41,8 @@ pytest-cache-files-*/
 /output/pdf/
 /output/*.ics
 /output/*.csv
+/output/*.html
+/output/知衡投研-三地推荐检验-*.zip
 /tmp/pdfs/
 /data/*
 !/data/positions/

@@ -204,6 +204,8 @@ def _current_scores(rows: dict, metrics: dict, eligible: list[str]):
 
 def analyse(p: Panel, f: Factors | LatestFactors, studies: dict[int, Study], rows: dict, day: date):
     """Screen every listing. Score only the matched, liquid, sufficiently seasoned subset."""
+    from .challengers import comparison
+
     reason = {s: _missing(p.market, r, day) for s, r in rows.items()}
     stats, eligible = {}, []
     positions = {symbol: i for i, symbol in enumerate(p.symbols)}
@@ -306,6 +308,7 @@ def analyse(p: Panel, f: Factors | LatestFactors, studies: dict[int, Study], row
             )
             ratings[h][code] = {
                 "score": rounded(max(0, total), 1),
+                "comparison": comparison(studies[h].current, idx, studies[h].summary["selected"]),
                 "parts": parts,
                 "deductions": deductions,
                 "blockers": blockers,

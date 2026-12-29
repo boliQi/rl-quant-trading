@@ -330,6 +330,8 @@ const scopeRows = computed(() => {
     if (key && !clean(row.name + row.symbol + row.search).includes(key)) return false
     if (wireOnly.value && !row.wireCount) return false
     if (newsScope.value === 'matched' && !row.newsCount) return false
+    if (newsScope.value === 'clear' && (!row.newsChecked || row.newsIncomplete || !row.newsCount))
+      return false
     if (newsScope.value === 'empty' && (!row.newsChecked || row.newsIncomplete || row.newsCount)) return false
     if (newsScope.value === 'unchecked' && (row.newsChecked || row.newsIncomplete)) return false
     if (newsScope.value === 'partial' && !row.newsIncomplete) return false
@@ -390,7 +392,12 @@ watch(
     }
     if (catalogLink.value) {
       const target = catalogLink.value
+      if (target.news) reset()
       chooseScope(target.group)
+      if (target.news) {
+        newsScope.value = target.news
+        extra.value = true
+      }
       if (target.depth !== undefined) {
         depth.value = target.depth
         showView('历史覆盖')
@@ -704,6 +711,7 @@ function download() {
           <select v-model="newsScope" aria-label="个股新闻查询">
             <option value="">不限</option>
             <option value="matched">有个股新闻</option>
+            <option value="clear">已匹配且无报错</option>
             <option value="empty">已查无匹配</option>
             <option value="partial">来源不全</option>
             <option value="unchecked">尚未查询</option>

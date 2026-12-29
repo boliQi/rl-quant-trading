@@ -15,18 +15,67 @@ import {
   ShieldCheck,
   ChartNoAxesCombined,
 } from '@lucide/vue'
-import { active, go, market, horizon, openStock, openSector, version, inspectHistory } from '../state'
+import {
+  active,
+  go,
+  market,
+  horizon,
+  openStock,
+  openSector,
+  version,
+  inspectHistory,
+  inspectSorting,
+} from '../state'
 import { armNames } from '../long'
 import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
+import PairReview from '../components/PairReview.vue'
+import Sparkline from '../components/Sparkline.vue'
+import { usePlanTrends } from '../trends'
 import MarketCards from '../components/MarketCards.vue'
 import EmptyMarket from '../components/EmptyMarket.vue'
 import PeriodToggle from '../components/PeriodToggle.vue'
 
-const basket = computed(() => active.value.plans[horizon.value])
+const basket = computed(() => active.value?.plans?.[horizon.value])
+const {
+  strips,
+  association,
+  recent,
+  pending: chartPending,
+  error: chartError,
+  retry: retryCharts,
+} = usePlanTrends(basket)
+const previous = computed(() =>
+  active.value?.preopen?.changes.find((row) => row.horizon === horizon.value && !row.sameDay),
+)
+const added = computed(
+  () => new Set(previous.value?.rows.filter((row) => row.kind === 'added').map((row) => row.symbol)),
+)
 const test = computed(() => basket.value?.history)
 const selected = ref(0)
 const plan = computed(() => basket.value.items[selected.value] || basket.value.items[0])
+const funded = computed(() => basket.value?.items.filter((item) => item.sizing.shares > 0).length || 0)
+const expired = computed(
+  () =>
+    !!basket.value?.items.length && basket.value.items.every((item) => item.sizing.limitLabel === '已过期'),
+)
+const guidance = computed(() => {
+  const diag = basket.value.diagnostic
+  if (expired.value) return '首次开盘窗口已过，保留原名单供复盘'
+  if (active.value.stale) return '行情待补齐，保留上一期观察名单'
+  if (!diag.scale) return (diag.notes[0] || '完整周期较少') + '，暂停模拟建仓'
+  if (!funded.value) return plan.value?.sizing?.reason || '本期没有可安排的模拟仓位'
+  if (diag.notes.length) return diag.notes.slice(0, 2).join('，') + '，仅供模拟'
+  return '量价历史检验仅供参考，开盘前仍需复核公告和风险'
+})
+function shiftCandidate(event: KeyboardEvent, delta: number) {
+  const current = event.currentTarget as HTMLElement
+  const node = delta > 0 ? current.nextElementSibling : current.previousElementSibling
+  if (node instanceof HTMLButtonElement) {
+    node.focus()
+    selected.value = Number(node.dataset.index)
+  }
+}
 const sectors = computed(() => active.value.breadth.sectors)
 const breadth = computed(() => active.value.breadth)
 const risk = computed(() => active.value.risk)
@@ -60,10 +109,10 @@ function select(index: number) {
               投资计划
             </h2>
             <span
-              :class="['pill', { caution: !basket.diagnostic.scale }]"
+              :class="['pill', { caution: !funded }]"
               :title="basket.diagnostic.notes.join('、') || '模拟计划，不连接交易系统'"
             >
-              {{ active.currency }} · {{ basket.diagnostic.scale ? '模拟' : '仅观察' }}
+              {{ active.currency }} · {{ funded ? '模拟 ' + funded + ' 只' : '仅观察' }}
             </span>
           </div>
           <PeriodToggle />
@@ -71,7 +120,7 @@ function select(index: number) {
         <div class="board-strip">
           <div class="rows" v-if="plan">
             <CalendarRange />
-            <span>{{ planDate(plan.entry, plan.asOf) }} 开盘</span>
+            <span>{{ planDate(plan.entry, plan.asOf) }} {{ expired ? '已开盘' : '开盘' }}</span>
             <ArrowRight />
             <span>{{ planDate(plan.expires, plan.asOf) }} 复盘</span>
           </div>
@@ -81,12 +130,30 @@ function select(index: number) {
             <ChevronDown />
           </button>
         </div>
+        <button
+          class="test-note"
+          :class="{ caution: !funded || basket.diagnostic.notes.length }"
+          @click="go('validation')"
+          :title="basket.diagnostic.notes.join('、')"
+        >
+          <TriangleAlert v-if="!funded || basket.diagnostic.notes.length" />
+          <ShieldCheck v-else />
+          <span class="risk-copy">
+            <b>{{ expired ? '已过期' : funded ? '近期验证' : '仅观察' }}</b>
+            {{ guidance }}
+          </span>
+          <span class="rows push">
+            验证详情
+            <ChevronRight />
+          </span>
+        </button>
         <div class="candidate-table" v-if="basket.items.length">
           <div class="plan-row headings">
             <span>候选股票</span>
             <span>收盘价</span>
             <span>综合分</span>
             <span>开盘观察区间</span>
+            <span class="mini-series">20 日走势</span>
             <span>模拟股数</span>
             <span></span>
           </div>
@@ -95,7 +162,11 @@ function select(index: number) {
             :key="item.symbol"
             :class="['plan-row', 'candidate', { current: i === selected }]"
             :aria-pressed="i === selected"
+            :data-index="i"
             @click="select(i)"
+            @keydown.down.prevent="shiftCandidate($event, 1)"
+            @keydown.up.prevent="shiftCandidate($event, -1)"
+            @keydown.enter.prevent="openStock(market, item.symbol, 'plan')"
             @dblclick="openStock(market, item.symbol)"
             :title="item.name + ' · ' + item.symbol"
           >
@@ -103,7 +174,10 @@ function select(index: number) {
               <span class="ordinal">{{ (i + 1).toString().padStart(2, '0') }}</span>
               <span class="ticker">
                 <b class="ellipsis">{{ item.name }}</b>
-                <small>{{ item.symbol }}</small>
+                <small>
+                  {{ item.symbol }}
+                  <em v-if="added.has(item.symbol)" :title="'相对 ' + previous?.day + ' 首版新入选'">新</em>
+                </small>
               </span>
             </span>
             <span class="quote">
@@ -117,11 +191,29 @@ function select(index: number) {
             <span class="range">
               {{ price(item.levels.low, market) }} – {{ price(item.levels.high, market) }}
             </span>
+            <span
+              class="mini-series"
+              :title="
+                recent[item.symbol]?.points.length
+                  ? '图中首尾收盘变化 ' + pct(recent[item.symbol].change)
+                  : undefined
+              "
+            >
+              <Sparkline
+                v-if="recent[item.symbol]?.points.length > 1"
+                :label="item.name + ' 最近 20 个交易日走势'"
+                :values="recent[item.symbol].points"
+                :class="tone(recent[item.symbol].change)"
+              />
+              <span v-else>—</span>
+            </span>
             <span v-if="item.sizing.shares" class="quantity">
               <b>{{ num(item.sizing.shares, 0) }}</b>
               <small>{{ pct(item.sizing.exposure, 1, false, false) }}</small>
             </span>
-            <span v-else class="quantity" :title="item.sizing.reason"><span class="pill">观察</span></span>
+            <span v-else class="quantity" :title="item.sizing.reason">
+              <span class="pill">{{ item.sizing.limitLabel || '观察' }}</span>
+            </span>
             <ChevronRight />
           </button>
         </div>
@@ -143,33 +235,21 @@ function select(index: number) {
               <b>{{ num(basket.remaining, 0) }}</b>
             </span>
           </div>
+          <button class="link sort-shortcut" @click="inspectSorting(market, horizon)">
+            排序对照
+            <ChevronRight />
+          </button>
+          <PairReview
+            v-if="association && basket.items.length > 1"
+            :association="association"
+            :items="basket.items"
+            :strips="strips"
+          />
           <button class="link" @click="go('screener')">
             全部 {{ num(active.coverage.rated, 0) }} 只
             <ChevronRight />
           </button>
         </footer>
-        <button
-          class="test-note"
-          :class="{ caution: basket.diagnostic.notes.length }"
-          @click="go('validation')"
-        >
-          <TriangleAlert v-if="basket.diagnostic.notes.length" />
-          <ShieldCheck v-else />
-          <span class="risk-copy">
-            <b>近期验证</b>
-            {{
-              basket.diagnostic.scale === 0
-                ? basket.diagnostic.notes[0] + '，暂停模拟建仓'
-                : basket.diagnostic.notes.length
-                  ? basket.diagnostic.notes.slice(0, 2).join('，') + '，仅供模拟'
-                  : '基于量价的历史研究，当前计划仍需持续观察'
-            }}
-          </span>
-          <span class="rows push">
-            验证详情
-            <ChevronRight />
-          </span>
-        </button>
         <button
           v-if="test"
           class="across"
@@ -189,7 +269,15 @@ function select(index: number) {
           </span>
         </button>
       </article>
-      <PlanCard v-if="plan" :plan="plan" />
+      <PlanCard
+        v-if="plan"
+        :plan="plan"
+        :closes="strips[plan.symbol] || []"
+        :pending="chartPending"
+        :error="chartError"
+        :previous="previous"
+        @retry="retryCharts"
+      />
       <div v-else class="card empty">
         <Target />
         <h3>还没有可展示的计划</h3>
@@ -312,6 +400,7 @@ function select(index: number) {
   gap: var(--space);
 }
 .plan-board {
+  container: candidates / inline-size;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -500,6 +589,7 @@ function select(index: number) {
 }
 .board-foot {
   min-height: 47px;
+  flex-wrap: wrap;
   padding-block: 9px 10px;
 }
 .board-foot .rows {
@@ -511,6 +601,9 @@ function select(index: number) {
 .board-foot .link {
   font-size: 12px;
 }
+.sort-shortcut {
+  margin-left: auto;
+}
 .test-note {
   display: flex;
   align-items: center;
@@ -518,7 +611,7 @@ function select(index: number) {
   padding: 10px 13px;
   font-size: 12px;
   text-align: left;
-  margin: 0 18px 16px;
+  margin: 0 20px 12px;
   border-radius: 8px;
   background: var(--brand-faint);
   color: var(--brand);
@@ -769,7 +862,7 @@ function select(index: number) {
     min-height: 43px;
   }
   .test-note {
-    margin: 0 15px 15px;
+    margin: 0 15px 10px;
   }
   .pulse-inner {
     padding: 4px 18px 18px;
@@ -882,6 +975,52 @@ function select(index: number) {
   }
 }
 @media (max-width: 420px) {
+  .board-foot :deep(.link svg) {
+    display: none;
+  }
+  .board-strip {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+  .board-strip button {
+    white-space: nowrap;
+  }
+  .plan-row {
+    grid-template-columns: minmax(68px, 1fr) minmax(55px, 0.78fr) minmax(38px, 0.5fr) minmax(56px, 0.78fr);
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .plan-row > .lucide,
+  .headings > span:last-child {
+    display: none;
+  }
+  .quantity .pill {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  .quote b,
+  .quantity b {
+    font-size: 12px;
+  }
+  .plan-row .ticker-cell {
+    min-width: 0;
+  }
+  .board-foot {
+    gap: 6px;
+  }
+  .board-foot .link {
+    gap: 1px;
+  }
+  .board-foot .link svg {
+    width: 12px;
+  }
+  .board-foot .rows {
+    gap: 2px;
+  }
+  .board-foot .rows b {
+    display: block;
+    margin: 0;
+  }
   .plan-board .card-heading h2 .lucide {
     display: none;
   }
@@ -896,6 +1035,52 @@ function select(index: number) {
   }
   .plan-board h2 {
     font-size: 15px;
+  }
+}
+.ticker em {
+  font-size: 10px;
+  font-weight: 550;
+  font-style: normal;
+  background: var(--brand-bg);
+  color: var(--brand);
+  margin-left: 5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.current .ticker em {
+  background: var(--surface);
+}
+.mini-series {
+  display: none;
+}
+@container candidates (min-width:686px) {
+  .plan-row > span:nth-child(4) {
+    display: block;
+  }
+  .plan-row {
+    grid-template-columns:
+      minmax(120px, 1.42fr) minmax(63px, 0.72fr) minmax(47px, 0.56fr) minmax(119px, 1.28fr)
+      minmax(64px, 0.83fr) minmax(66px, 0.75fr) 15px;
+    column-gap: clamp(8px, 1.35cqi, 15px);
+    padding-inline: 18px 15px;
+  }
+  .mini-series {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+  }
+  .mini-series svg {
+    width: 100%;
+    max-width: 108px;
+    height: 33px;
+  }
+}
+@media (max-width: 640px) {
+  .ticker em {
+    font-size: 9px;
+    padding: 1px 3px;
+    margin-left: 3px;
   }
 }
 </style>

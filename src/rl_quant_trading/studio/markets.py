@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 UTC = timezone.utc
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HORIZONS = (5, 63)
-VERSION = "1.1"
+VERSION = "1.2"
 CALENDAR_YEARS = {2026, 2027}
 
 
@@ -100,6 +100,20 @@ class Market:
         if not self.session(d) or now < self.close(d):
             return self.shift(d, -1)
         return d
+
+    def sessions_behind(self, as_of: str, expected: str) -> int | None:
+        """Count missing completed sessions only within the verified exchange calendars."""
+        try:
+            first, last = date.fromisoformat(as_of), date.fromisoformat(expected)
+        except (TypeError, ValueError):
+            return None
+        if first > last or first.year not in CALENDAR_YEARS or last.year not in CALENDAR_YEARS:
+            return None
+        if not self.session(first) or not self.session(last):
+            return None
+        return sum(
+            self.session(first + timedelta(days=k)) for k in range(1, (last - first).days + 1)
+        )
 
     def clock(self, now: datetime) -> dict:
         local = now.astimezone(self.tz)

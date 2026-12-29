@@ -1,41 +1,32 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { Bookmark, ArrowUpRight, ArrowRight, LoaderCircle, CircleAlert } from '@lucide/vue'
-import { api } from '../api'
-import type { Plan, Detail } from '../types'
-import { market, horizon, openStock, save, savedPlan, active, viewQuote } from '../state'
+import type { Plan, PlanChange } from '../types'
+import type { Close } from '../trends'
+import { readingEntry } from '../reading'
+import { market, horizon, openStock, save, savedPlan, active, home, viewQuote } from '../state'
 import { pct, price, planDate, tone, num } from '../format'
 import PriceLine from './PriceLine.vue'
 import WatchButton from './WatchButton.vue'
-const props = defineProps<{ plan: Plan }>()
-const detail = shallowRef<Detail>(),
-  pending = ref(false)
+import RankProfile from './RankProfile.vue'
+import CandidateCheck from './CandidateCheck.vue'
+import OpeningScenario from './OpeningScenario.vue'
+const trial = ref<InstanceType<typeof OpeningScenario>>()
+const props = defineProps<{
+  plan: Plan
+  closes: Close[]
+  pending: boolean
+  error: boolean
+  previous?: PlanChange
+}>()
+defineEmits<{ retry: [] }>()
 const chartDays = ref(60)
+const panel = ref<'price' | 'ranks' | 'check'>('price')
+const reading = computed(() => (home.value ? readingEntry(props.plan, home.value) : undefined))
+const ranks = computed(() => !!props.plan.comparison && panel.value === 'ranks')
+const checking = computed(() => !!reading.value && panel.value === 'check')
 const note = computed(
   () => props.plan.sizing.reason || (props.plan.alert ? '公告或新闻待复核' : '开盘进入区间后观察'),
-)
-const rangeMove = computed(() => {
-  const bars = detail.value?.chart
-  if (!bars || bars.length < chartDays.value) return null
-  return bars.at(-1)![4] / bars[bars.length - chartDays.value][4] - 1
-})
-watch(
-  () => [props.plan.symbol, props.plan.market, active.value.id],
-  async (_, __, onCleanup) => {
-    const ctrl = new AbortController()
-    onCleanup(() => ctrl.abort())
-    detail.value = undefined
-    pending.value = true
-    try {
-      const res = await api.stock(props.plan.market, props.plan.symbol, ctrl.signal)
-      if (!ctrl.signal.aborted) detail.value = res
-    } catch {
-      /* Full stock detail remains accessible in a separate view. */
-    } finally {
-      if (!ctrl.signal.aborted) pending.value = false
-    }
-  },
-  { immediate: true },
 )
 </script>
 
@@ -53,6 +44,19 @@ watch(
           {{ plan.sector }}
         </small>
       </button>
+      <div class="profile-pick" role="group" aria-label="候选详情">
+        <button :aria-pressed="!ranks && !checking" @click="panel = 'price'">走势</button>
+        <button v-if="plan.comparison" :aria-pressed="ranks" @click="panel = 'ranks'">排名</button>
+        <button
+          v-if="reading"
+          :aria-pressed="checking"
+          @click="panel = 'check'"
+          :class="{ flag: reading.priority }"
+          :title="reading.priority ? '有公告或新闻标题待核查' : '核查财报、公告与新闻'"
+        >
+          核查
+        </button>
+      </div>
       <WatchButton :m="plan.market" :symbol="plan.symbol" large />
     </div>
     <div class="between preview-quote">
@@ -60,7 +64,11 @@ watch(
         <strong>{{ price(plan.price, market) }}</strong>
         <span :class="tone(plan.change)">{{ pct(plan.change, 2, true) }}</span>
       </div>
-      <div class="chart-time rows">
+      <small v-if="ranks">综合第 {{ num(plan.rank, 0) }} 名</small>
+      <small v-else-if="checking" :class="{ warn: reading?.gap || reading?.priority }">
+        {{ reading?.priority ? '有待核查标题' : reading?.gap ? '有资料缺口' : '已匹配三类资料' }}
+      </small>
+      <div v-else class="chart-time rows">
         <button class="open-k" title="打开行情中心" @click="viewQuote(plan.market, plan.symbol)">K 线</button>
         <button
           v-for="n in [20, 60, 120]"
@@ -73,32 +81,52 @@ watch(
         </button>
       </div>
     </div>
+    <RankProfile
+      v-if="plan.comparison && ranks"
+      :data="plan.comparison"
+      :market="plan.market"
+      :horizon="plan.horizon"
+      compact
+    />
+    <CandidateCheck v-else-if="checking && reading" :item="reading" :previous="previous" />
     <PriceLine
-      v-if="detail?.chart.length"
+      v-else-if="closes.length > 1"
       :m="market"
-      :values="detail.chart"
+      :values="closes"
+      :benchmark="active.index.series"
+      :index-name="active.index.name"
       :days="chartDays"
       class="preview-graph"
-      :title="chartDays + ' 个交易日内 ' + pct(rangeMove)"
     />
     <div v-else class="preview-graph placeholder">
       <LoaderCircle class="spin" v-if="pending" />
+      <button v-else-if="error" class="link" @click="$emit('retry')">重试加载走势</button>
       <span v-else>暂无走势</span>
     </div>
-    <div class="levels">
-      <div>
-        <small>开盘观察区间</small>
+    <OpeningScenario :plan="plan" ref="trial" />
+    <button
+      class="levels"
+      @click="trial?.show()"
+      aria-label="开盘试算"
+      aria-haspopup="dialog"
+      title="输入开盘价，查看费用与跳空情景"
+    >
+      <span>
+        <small>
+          开盘观察区间
+          <em>试算</em>
+        </small>
         <b class="brand">{{ price(plan.levels.low, market) }} – {{ price(plan.levels.high, market) }}</b>
-      </div>
-      <div>
+      </span>
+      <span>
         <small>失效线</small>
         <b>{{ price(plan.levels.invalid, market) }}</b>
-      </div>
-      <div>
+      </span>
+      <span>
         <small>上方复核</small>
         <b>{{ price(plan.levels.review, market) }}</b>
-      </div>
-    </div>
+      </span>
+    </button>
     <div class="thesis">
       <div class="between">
         <h4>{{ horizon === '5' ? '短期观察' : '长期观察' }}</h4>
@@ -134,11 +162,65 @@ watch(
 
 <style scoped>
 .plan-preview {
+  container: preview / inline-size;
   display: flex;
   flex-direction: column;
   padding: 21px 23px 20px;
   gap: 14px;
   min-width: 0;
+}
+.profile-pick {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline: 6px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.profile-pick button {
+  position: relative;
+  color: var(--sub);
+  font-size: 12px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.profile-pick .flag::after {
+  content: '';
+  position: absolute;
+  right: 1px;
+  top: 2px;
+  width: 5px;
+  height: 5px;
+  background: var(--gold);
+  border-radius: 50%;
+}
+@container preview (max-width:300px) {
+  .profile-pick button {
+    padding: 5px 6px;
+  }
+  .plan-preview .stock-name h2 {
+    font-size: 16px;
+  }
+  .plan-preview .stock-name .lucide {
+    display: none;
+  }
+  .profile-pick {
+    margin-inline: 4px;
+  }
+  .plan-preview .preview-quote .price-line {
+    gap: 5px;
+  }
+  .plan-preview .preview-quote .price-line strong {
+    font-size: 21px;
+  }
+}
+.profile-pick [aria-pressed='true'] {
+  color: var(--brand);
+  font-weight: 600;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge);
 }
 .stock-name {
   flex: 1;
@@ -215,6 +297,8 @@ watch(
 }
 .levels {
   display: flex;
+  width: 100%;
+  text-align: left;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -234,7 +318,20 @@ watch(
   display: block;
   white-space: nowrap;
 }
-.levels > div:nth-child(n + 2) {
+.levels:hover,
+.levels:focus-visible {
+  border-color: var(--brand-edge);
+  background: var(--brand-faint);
+}
+.levels em {
+  border-radius: 4px;
+  background: var(--brand-bg);
+  color: var(--brand-strong);
+  font-size: 11px;
+  padding: 1px 4px;
+  font-style: normal;
+}
+.levels > span:nth-child(n + 2) {
   text-align: right;
 }
 .thesis h4 {
@@ -309,6 +406,20 @@ watch(
   }
   .preview-actions .btn {
     padding-inline: 7px;
+  }
+}
+@media (max-width: 380px) {
+  .profile-pick button {
+    padding-inline: 6px;
+  }
+  .preview-actions .btn {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .levels {
+    padding: 10px 8px;
+    gap: 4px;
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 900px) {

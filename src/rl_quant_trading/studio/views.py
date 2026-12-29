@@ -258,6 +258,46 @@ def _price_window(db: Store, data, symbol, *, full):
     return bars, SOURCES.get(source.split("+")[0], "日线")
 
 
+def preview_closes(db: Store, data, symbols):
+    """Small adjusted close strips, matched to the same snapshot as the plan table."""
+    from .diversification import LOOKBACK, describe
+
+    if (
+        not 1 <= len(symbols) <= 10
+        or len(set(symbols)) != len(symbols)
+        or any(code not in data["rows"] for code in symbols)
+    ):
+        raise ValueError("请选择最多 10 只不同的同市场证券")
+    through = int(data["asOf"].replace("-", ""))
+    series = {}
+    index = (data.get("index") or {}).get("series", [])
+    calendar = np.array([int(day.replace("-", "")) for day, _ in index[-LOOKBACK - 1 :]])
+    prices = np.full((len(calendar), len(symbols)), np.nan)
+    for column, symbol in enumerate(symbols):
+        series[symbol] = []
+        if symbol not in data["bars"]:
+            continue
+        bars, _ = _price_window(db, data, symbol, full=False)
+        if bars is None or not len(bars) or bars[-1, 0] != through:
+            continue
+        recent = bars[-120:]
+        if not (np.isfinite(recent[:, [4, 6]]) & (recent[:, [4, 6]] > 0)).all():
+            continue
+        closes = np.round(recent[:, 6] * (recent[-1, 4] / recent[-1, 6]), 4)
+        series[symbol] = [[iso(d), float(price)] for d, price in zip(recent[:, 0], closes)]
+        if len(calendar) and calendar[-1] == through:
+            known = bars[np.isin(bars[:, 0], calendar)]
+            prices[np.searchsorted(calendar, known[:, 0]), column] = known[:, 6]
+    return {
+        "id": data["id"],
+        "market": data["market"],
+        "series": series,
+        "association": describe(prices, symbols)
+        if len(symbols) > 1 and len(calendar) and calendar[-1] == through
+        else None,
+    }
+
+
 def chart_bundle(db: Store, data, symbol, *, full=False):
     bars, source = _price_window(db, data, symbol, full=full)
     if bars is None:
@@ -373,6 +413,32 @@ def events_for(snapshot, limit=None):
     )
 
 
+def news_breakdown(snapshot):
+    """Disjoint buckets matching the news filter in the stock screener."""
+    result = {k: dict(clear=0, empty=0, partial=0, unchecked=0) for k in ("rated", "traded")}
+    current = snapshot["asOf"]
+    rated = snapshot.get("ratings", {}).get("5", {})
+    for code, row in snapshot.get("rows", {}).items():
+        quote = row.get("quote") or {}
+        traded = (
+            quote.get("date") == current
+            and (quote.get("amount") or 0) > 0
+            and quote.get("change") is not None
+        )
+        feed = snapshot.get("evidence", {}).get(code, {})
+        if feed.get("newsIncomplete"):
+            key = "partial"
+        elif not feed.get("newsChecked"):
+            key = "unchecked"
+        else:
+            key = "clear" if any(v["kind"] == "news" for v in feed.get("items", ())) else "empty"
+        if rated.get(code, {}).get("score") is not None:
+            result["rated"][key] += 1
+        if traded:
+            result["traded"][key] += 1
+    return result
+
+
 def _lookup_key(text):
     return re.sub(r"[\s.\-_]", "", text).casefold()
 
@@ -386,6 +452,7 @@ class Workspace:
         self.search_keys = {}
         self.issuers = {}
         self.news_names = {}
+        self.news_groups = {}
         self.revision = 0
 
     def state(self, m, *, required=True):
@@ -403,6 +470,7 @@ class Workspace:
                 self.search_keys.pop(m, None)
                 self.issuers.pop(m, None)
                 self.news_names.pop(m, None)
+                self.news_groups.pop(m, None)
             return self.cache[m]
 
     def related(self, snapshot, symbol):
@@ -512,6 +580,10 @@ class Workspace:
                         )
                     }
                 )
+                with self.lock:
+                    if self.news_groups.get(m, (None,))[0] != data["id"]:
+                        self.news_groups[m] = (data["id"], news_breakdown(data))
+                    view["coverage"] = {**data["coverage"], "newsGroups": self.news_groups[m][1]}
                 # Older snapshots used the same price floors, without serialising them.
                 view["constraints"] = {"minPrice": market.min_price, **data["constraints"]}
                 positions = holdings.evaluate(data, prefs, self.db.holdings(m))
@@ -545,6 +617,9 @@ class Workspace:
                     ),
                 }
                 view["stale"] = data["asOf"] < view["clock"]["expected"]
+                view["sessionsBehind"] = market.sessions_behind(
+                    data["asOf"], view["clock"]["expected"]
+                )
                 view.update(watch_rules.items(self.db, data, view["stale"]))
                 view["watch"] = [
                     compact(data, row["symbol"]) for row in local if row["symbol"] in data["rows"]

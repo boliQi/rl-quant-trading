@@ -21,10 +21,14 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
           <i class="split-line"></i>
           <span>{{ benchmarks[d.market] }}</span>
         </div>
-        <div class="rows idx-session" :class="{ warn: d.stale }" :title="d.clock.local">
+        <div
+          class="rows idx-session"
+          :class="{ warn: d.stale || d.coverage?.provisional }"
+          :title="d.clock.local"
+        >
           <span v-if="d.id">{{ shortDate(d.asOf) }}</span>
           <span class="dot"></span>
-          {{ d.stale ? '待更新' : d.clock.state }}
+          {{ d.stale ? '待更新' : d.coverage?.provisional ? '待核对' : d.clock.state }}
         </div>
       </div>
       <div v-if="d.id" class="idx-body">
@@ -42,6 +46,7 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
         </div>
         <Sparkline
           class="idx-chart"
+          title="近 40 个交易日收盘走势"
           :class="tone(d.index.r1)"
           :values="d.index.series.slice(-40).map((v) => v[1])"
         />
@@ -49,6 +54,30 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
       <div v-else class="rows idx-body">
         <Clock3 />
         等待首次更新
+      </div>
+      <div
+        v-if="d.id && d.breadth.count"
+        class="idx-breadth"
+        :title="
+          '上涨 ' +
+          num(d.breadth.up, 0) +
+          ' · 平盘 ' +
+          num(d.breadth.flat, 0) +
+          ' · 下跌 ' +
+          num(d.breadth.down, 0)
+        "
+      >
+        <span class="up">涨 {{ num(d.breadth.up, 0) }}</span>
+        <div class="idx-track" aria-hidden="true">
+          <i :style="{ flex: d.breadth.up }"></i>
+          <i :style="{ flex: d.breadth.flat }"></i>
+          <i :style="{ flex: d.breadth.down }"></i>
+        </div>
+        <span class="down">跌 {{ num(d.breadth.down, 0) }}</span>
+      </div>
+      <div v-if="d.id" class="mobile-session" :class="{ warn: d.stale || d.coverage?.provisional }">
+        <span>{{ shortDate(d.asOf) }}</span>
+        <span>{{ d.stale ? '待更新' : d.coverage?.provisional ? '待核对' : d.clock.state }}</span>
       </div>
     </button>
   </section>
@@ -63,9 +92,38 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   display: flex;
   flex-direction: column;
   text-align: left;
-  padding: 17px 21px 16px;
+  padding: 15px 20px 13px;
   position: relative;
   box-shadow: var(--shadow);
+}
+.idx-breadth {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 510;
+  white-space: nowrap;
+}
+.idx-track {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  height: 5px;
+  border-radius: 4px;
+  overflow: hidden;
+  opacity: 0.84;
+}
+.idx-track i {
+  background: var(--muted);
+}
+.idx-track i:first-child {
+  background: var(--up);
+}
+.idx-track i:last-child {
+  background: var(--down);
 }
 .market-card > .between {
   width: 100%;
@@ -109,13 +167,16 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   width: 3px;
   height: 3px;
 }
+.mobile-session {
+  display: none;
+}
 .idx-body {
   display: flex;
   align-items: flex-end;
   gap: 8px;
   width: 100%;
-  margin-top: 12px;
-  min-height: 62px;
+  margin-top: 9px;
+  min-height: 56px;
 }
 .price {
   font-size: clamp(24px, 1.9vw, 32px);
@@ -164,14 +225,14 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
 }
 @media (max-width: 1360px) {
   .market-card {
-    padding: 15px 17px 14px;
+    padding: 12px 17px 11px;
   }
   .idx-name {
     gap: 8px;
   }
   .idx-body {
     min-height: 56px;
-    margin-top: 10px;
+    margin-top: 6px;
   }
   .idx-chart {
     height: 53px;
@@ -195,6 +256,10 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   }
 }
 @media (max-width: 880px) {
+  .idx-breadth {
+    font-size: 11px;
+    gap: 5px;
+  }
   .market-card {
     padding: 13px;
   }
@@ -210,6 +275,31 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   }
 }
 @media (max-width: 700px) {
+  .mobile-session {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    justify-content: space-between;
+    gap: 2px;
+    align-items: center;
+    margin-top: 6px;
+    color: var(--sub);
+    font-size: clamp(10px, 2.85vw, 12px);
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .mobile-session.warn {
+    color: var(--gold);
+  }
+  .idx-breadth span {
+    display: none;
+  }
+  .idx-breadth {
+    margin-top: 7px;
+  }
+  .idx-track {
+    height: 4px;
+  }
   .markets {
     gap: 8px;
   }

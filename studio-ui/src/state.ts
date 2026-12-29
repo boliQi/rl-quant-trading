@@ -52,7 +52,14 @@ export function openReplay(m: Market, symbol = '') {
   replayRequest.value = { m, symbol }
   go('replay', m)
 }
-export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders'>('recent')
+export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders' | 'sorting'>('recent')
+export const sortingRequest = shallowRef<{ start: 'price' | 'exit' }>()
+export function inspectSorting(m: Market, h: Horizon, start: 'price' | 'exit' = 'price') {
+  horizon.value = h
+  go('validation', m)
+  sortingRequest.value = { start }
+  validationScope.value = 'sorting'
+}
 export function inspectJoint(m: Market) {
   go('validation', m)
   validationScope.value = 'joint'
@@ -68,7 +75,12 @@ export function viewQuote(m: Market, symbol: string, mark?: import('./types').Fi
   quoteLink.value = symbol
   go('terminal', m)
 }
-export const catalogLink = ref<{ group: string; depth?: string; exclusion?: string }>()
+type CatalogFilter = {
+  depth?: string
+  exclusion?: string
+  news?: 'clear' | 'empty' | 'partial' | 'unchecked'
+}
+export const catalogLink = ref<CatalogFilter & { group: string }>()
 export const notices = ref<{ id: number; message: string; type: 'info' | 'error' }[]>([])
 export const watches = computed(
   () => new Map((home.value?.watching || []).map((w) => [labelKey(w.market, w.symbol), w])),
@@ -146,7 +158,7 @@ export function openSector(sector: string) {
   sectorLink.value = sector
   go('screener')
 }
-export function openGroup(group: string, filters: { depth?: string; exclusion?: string } = {}) {
+export function openGroup(group: string, filters: CatalogFilter = {}) {
   catalogLink.value = { group, ...filters }
   go('screener')
 }

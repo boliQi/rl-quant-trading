@@ -285,7 +285,9 @@ class Store:
                     )
         return result
 
-    def publish(self, snapshot: dict, signals: list[dict], *, editions=()) -> int:
+    def publish(
+        self, snapshot: dict, signals: list[dict], *, editions=(), rankings=(), comparisons=()
+    ) -> int:
         key, day = snapshot["market"], snapshot["asOf"]
         blob = pack(snapshot)
         with self.db() as con:
@@ -315,6 +317,32 @@ class Store:
                     "INSERT OR IGNORE INTO editions VALUES (?,?,?,?,?,?)",
                     (key, day, entry["horizon"], when, cursor.lastrowid, pack(entry)),
                 )
+            if (
+                (rankings or comparisons)
+                and not snapshot.get("coverage", {}).get("provisional")
+                and snapshot.get("mode") != "inspect"
+            ):
+                from .prospective import KEY, STAGES
+
+                batches = [(KEY, rank) for rank in rankings] + [
+                    (STAGES, group) for group in comparisons
+                ]
+                for kind, ranking in batches:
+                    if ranking["market"] != key or ranking["day"] != day:
+                        raise ValueError("量价对照名单归属不一致")
+                    if datetime.fromisoformat(when) >= datetime.fromisoformat(ranking["opening"]):
+                        continue
+                    item = str(ranking["horizon"]) + "|" + day
+                    con.execute(
+                        "INSERT OR IGNORE INTO records VALUES (?,?,?,?,?)",
+                        (
+                            kind,
+                            key,
+                            item,
+                            when,
+                            pack({**ranking, "revision": snapshot["revision"]}),
+                        ),
+                    )
             con.execute(
                 """DELETE FROM snapshots WHERE market=? AND id NOT IN
                            (SELECT id FROM snapshots WHERE market=? ORDER BY id DESC LIMIT 3)""",

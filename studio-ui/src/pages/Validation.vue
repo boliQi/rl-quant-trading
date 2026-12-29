@@ -23,6 +23,7 @@ import PeriodToggle from '../components/PeriodToggle.vue'
 const LongHistory = defineAsyncComponent(() => import('../components/LongHistory.vue'))
 const JointHistory = defineAsyncComponent(() => import('../components/JointHistory.vue'))
 const OrderStudy = defineAsyncComponent(() => import('../components/OrderStudy.vue'))
+const SortingStudy = defineAsyncComponent(() => import('../components/SortingStudy.vue'))
 const Chart = defineAsyncComponent(() => import('../components/ChartFrame.vue'))
 const { value: studies, loading, error, retry } = resource(api.studies)
 watch(job, (next, prev) => {
@@ -153,6 +154,13 @@ function exportResults() {
       >
         近期验证
       </button>
+      <button
+        :class="{ on: scope === 'sorting' }"
+        :aria-pressed="scope === 'sorting'"
+        @click="scope = 'sorting'"
+      >
+        排序对照
+      </button>
       <button :class="{ on: scope === 'long' }" :aria-pressed="scope === 'long'" @click="scope = 'long'">
         跨年代检验
       </button>
@@ -167,9 +175,10 @@ function exportResults() {
         换手检验
       </button>
     </div>
-    <PeriodToggle v-if="scope === 'long'" />
+    <PeriodToggle v-if="scope === 'long' || scope === 'sorting'" />
   </div>
   <JointHistory v-if="scope === 'joint'" />
+  <SortingStudy v-else-if="scope === 'sorting'" />
   <OrderStudy v-else-if="scope === 'orders'" />
   <LongHistory v-else-if="scope === 'long'" />
   <template v-else>
@@ -431,6 +440,22 @@ function exportResults() {
   </template>
 </template>
 <style scoped>
+@media (max-width: 520px) {
+  .research-tabs.tabs {
+    display: flex;
+    width: 100%;
+    gap: 0;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .research-tabs.tabs button {
+    font-size: 12px;
+    padding-inline: 0;
+    min-width: 0;
+    margin-inline: 0;
+    letter-spacing: -0.12px;
+  }
+}
 .study-heading .hint {
   margin-top: 13px;
 }

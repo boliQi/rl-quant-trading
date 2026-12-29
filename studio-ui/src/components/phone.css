@@ -354,6 +354,50 @@ button[aria-expanded='true'] .badges i {
   font-weight: 400;
   margin-left: 6px;
 }
+.phone-chart {
+  --blue:#3d6bcb;
+  --up:var(--gain);
+  --down:var(--loss);
+  --text:var(--type);
+  --edge:var(--stroke);
+  --brand:var(--main);
+  --brand-edge:var(--pale);
+  --brand-bg:var(--pale);
+  --muted:var(--soft-ink);
+  --sub:var(--soft-ink);
+  --surface:var(--sheet);
+  margin-top:16px;
+}
+.phone-chart .chart-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  flex-wrap:wrap;
+  margin-bottom:9px;
+}
+.phone-chart .chart-head h3 {margin:0}
+.chart-head div {display:flex;gap:2px;border-radius:8px;background:var(--fog);padding:3px;}
+.chart-head button {font-size:12px; min-height:30px; border-radius:6px; padding:2px 8px;}
+.chart-head button[aria-pressed="true"] {color:var(--main);background:var(--sheet);font-weight:650;}
+.phone-chart>small,.phone-ranks>small{display:block; margin-top:10px; font-size:12px;}
+.phone-ranks {
+  border:1px solid var(--stroke);
+  border-radius:10px;
+  padding:0 10px;
+  margin-top:14px;
+  font-size:13px;
+}
+.phone-ranks summary{padding:12px 0;color:var(--main);cursor:pointer;}
+.phone-ranks summary b{color:var(--type);margin-right:8px;}
+.phone-rank{display:grid;grid-template-columns:68px 1fr 48px;gap:5px;align-items:center;min-height:28px;}
+.phone-rank b{text-align:right}
+.phone-rank>i{height:6px;background:var(--fog);border-radius:8px;}
+.phone-rank i i{height:100%;display:block;background:var(--soft-ink);opacity:.65;border-radius:inherit;}
+.phone-rank.used{color:var(--main);font-weight:600}
+.phone-rank.used i i{background:var(--main);opacity:1;}
+.phone-ranks>small{margin-bottom:12px;}
+@media(prefers-color-scheme:dark){.phone-chart {--blue:#8daffc;}}
 .brief-detail ul {
   padding-left: 17px;
   margin: 0;

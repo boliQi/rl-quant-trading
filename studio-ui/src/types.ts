@@ -34,7 +34,8 @@ export type Freshness = {
 export type Num = number | null
 export type KeyMap<T> = Record<string, T>
 export type LibraryStudy = 'study' | 'joint' | 'events' | 'filing_study'
-export type LibraryAction = 'notices' | 'archive' | 'indices' | 'activity' | 'rates' | LibraryStudy
+export type LibraryAction =
+  'notices' | 'archive' | 'indices' | 'activity' | 'rates' | 'sorting' | 'sorting_reports' | LibraryStudy
 export interface InventoryReport {
   id: number
   market: Market
@@ -262,6 +263,8 @@ export interface PlanChange {
   horizon: Horizon
   day: string
   sameDay: boolean
+  previousRated?: number | null
+  currentRated?: number | null
   budgetChanged: boolean
   modelChanged: boolean
   retained: number
@@ -279,7 +282,7 @@ export interface PlanChange {
 }
 export interface OpeningCheck {
   opening: string
-  status: 'unverified' | 'stale' | 'closed' | 'ready'
+  status: 'unverified' | 'stale' | 'provisional' | 'closed' | 'ready'
   monitored: number
   missing: { symbol: string; name: string; roles: string[]; fallback: boolean; available: boolean }[]
   filings: (News & { roles: string[] })[]
@@ -300,6 +303,7 @@ export interface PlanReferences {
   news: ReferenceLead
 }
 export interface MarketData {
+  sessionsBehind?: number | null
   triggers?: CloseRule[]
   filters?: { name: string; version: string; criteria: FilterCriteria }[]
   references?: Record<string, PlanReferences>
@@ -358,7 +362,34 @@ export interface Breadth {
   flat: number
   down: number
 }
+export type PriceField = 'open' | 'high' | 'low' | 'price' | 'shares'
+export interface DailyAudit {
+  market: Market
+  day: string
+  id: number
+  count: number
+  incremental: number
+  matched: number
+  changed: number
+  incomplete: number
+  rated: number
+  fields: Record<PriceField, { different: number; missing: number }>
+  items: Array<{
+    symbol: string
+    name: string
+    rated: boolean
+    field: PriceField
+    daily: number | null
+    quote: number | null
+    delta: number | null
+    source: string
+  }>
+}
 export interface Coverage {
+  dailyReview?: { changed: number; rated: number; incomplete: number }
+  newsGroups?: Record<'rated' | 'traded', Record<'clear' | 'empty' | 'partial' | 'unchecked', number>>
+  provisional?: boolean
+  pendingCloses?: number
   chartCount?: number
   shortSession?: boolean
   chartBars?: number
@@ -534,6 +565,7 @@ export interface Basket {
   diagnostic: { title: string; notes: string[]; scale: number }
 }
 export interface Sizing {
+  limitLabel?: string
   shares: number
   cost: number
   loss: number
@@ -544,6 +576,7 @@ export interface Sizing {
   reason: string
 }
 export interface Plan {
+  comparison?: import('./sorting').Comparison | null
   baseline?: { method: string; revision: string; period?: string; rated: number }
   industry?: { question: string; items: Indicator[] }
   market: Market

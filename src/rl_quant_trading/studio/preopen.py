@@ -56,6 +56,8 @@ def _difference(data: dict, h: str, current: dict, prior: dict):
         "horizon": h,
         "day": prior["day"],
         "sameDay": same_day,
+        "previousRated": prior.get("rated"),
+        "currentRated": data.get("coverage", {}).get("rated"),
         "budgetChanged": prior["budget"] != current["budget"],
         "modelChanged": prior.get("revision") != data.get("revision")
         or prior.get("method") != data["studies"][h]["selected"],
@@ -75,6 +77,8 @@ def checklist(db, data, view, now: datetime):
         status = "unverified"
     elif view["stale"]:
         status = "stale"
+    elif data.get("coverage", {}).get("provisional"):
+        status = "provisional"
     elif now >= opening:
         status = "closed"
     else:

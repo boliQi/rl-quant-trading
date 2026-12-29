@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import math
 from urllib.parse import urlsplit
 
-from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC
+from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, iso
 from .plans import allocate, defaults, expired
 from .prices import _agrees
 
@@ -56,17 +56,32 @@ def _lead(item):
     }
 
 
-def _spark(view, data, plan):
+def _trail(view, data, plan):
     """Keep the plot on the same snapshot. A concurrent refresh may have replaced the tape."""
     seq = view.db.series(data["market"], plan["symbol"])
     if seq is None or len(seq) < 2 or seq[-1, 0] != int(data["asOf"].replace("-", "")):
         return []
     if not _agrees(seq[-1, 4], plan["price"]):
         return []
-    x = seq[-40:, 6]
-    return (
-        [round(float(v / x[0]), 5) for v in x] if all(math.isfinite(v) and v > 0 for v in x) else []
-    )
+    last = seq[-120:]
+    if not all(math.isfinite(v) and v > 0 for v in last[:, 6]):
+        return []
+    factor = last[-1, 4] / last[-1, 6]
+    return [[iso(day), round(float(adjusted * factor), 4)] for day, adjusted in last[:, [0, 6]]]
+
+
+def _places(data, plan):
+    """Expose only numeric places for the four established models, never a whole rating."""
+    rating = data["ratings"][str(plan["horizon"])][plan["symbol"]]
+    profile = rating.get("comparison")
+    methods = ("rule", "momentum", "blend", "rolling")
+    if not profile or profile.get("method") not in methods:
+        return None
+    places = {k: profile["places"].get(k) for k in methods}
+    total = profile["total"]
+    if not all(isinstance(n, int) and 1 <= n <= total for n in places.values()):
+        return None
+    return {"total": total, "method": profile["method"], "places": places}
 
 
 def _card(view, data, plan, stale, now):
@@ -79,12 +94,16 @@ def _card(view, data, plan, stale, now):
     if plan.get("policy"):
         leads.append({**_lead(plan["policy"][0]), "kind": "政策"})
     blocked = list(plan["blockers"])
-    if stale:
+    if data["coverage"].get("provisional"):
+        blocked.insert(0, "收盘报价尚未核定，请在电脑上更新后重新领取")
+    elif stale:
         blocked.insert(0, "当前收盘行情尚未更新")
     elif expired(plan, now):
         blocked.insert(0, "本次开盘观察时间已过")
     elif not plan["sizing"]["shares"] and not blocked:
         blocked.append("未通过默认模拟组合约束")
+    closes = _trail(view, data, plan)
+    last = [x[1] for x in closes[-40:]]
     return {
         **{
             k: plan[k]
@@ -106,7 +125,9 @@ def _card(view, data, plan, stale, now):
             )
         },
         "levels": {k: plan["levels"][k] for k in ("low", "high", "invalid", "review")},
-        "spark": _spark(view, data, plan),
+        "spark": [round(v / last[0], 5) for v in last] if last and min(last) > 0 else [],
+        "closes": closes,
+        "comparison": _places(data, plan),
         "reason": plan["reason"][:3],
         "blockers": blocked,
         "warnings": plan["warnings"],
@@ -152,7 +173,8 @@ def snapshot(view, now=None):
         if not state:
             continue
         baskets = allocate(state, defaults(), now)
-        stale = str(mk.completed(now)) != state["asOf"]
+        provisional = bool(state["coverage"].get("provisional"))
+        stale = str(mk.completed(now)) != state["asOf"] or provisional
         index = state["index"]
         risk = state["risk"]
         groups = {}
@@ -170,7 +192,13 @@ def snapshot(view, now=None):
                 "asOf": state["asOf"],
                 "created": state["created"],
                 "stale": stale,
-                "index": {"name": mk.index_name, "price": index["price"], "r1": index["r1"]},
+                "provisional": provisional,
+                "index": {
+                    "name": mk.index_name,
+                    "price": index["price"],
+                    "r1": index["r1"],
+                    "series": [[d, v] for d, v in index.get("series", [])[-253:] if v and v > 0],
+                },
                 "breadth": {key: state["breadth"][key] for key in ("up", "down", "flat")},
                 "rated": state["coverage"]["rated"],
                 "risk": {"state": risk["state"], "reasons": risk["reasons"][:3]},

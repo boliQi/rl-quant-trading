@@ -24,6 +24,8 @@ export interface Note {
   exit: string
   levels: { low: number; high: number; invalid: number; review: number }
   spark: number[]
+  closes?: [string, number][]
+  comparison?: { total: number; method: string; places: Record<string, number> } | null
   reason: string[]
   blockers: string[]
   warnings: string[]
@@ -42,8 +44,9 @@ export interface BriefMarket {
   asOf: string
   created: string
   stale: boolean
+  provisional?: boolean
   checkpoints?: Checkpoint[]
-  index: { name: string; price: number; r1: Num }
+  index: { name: string; price: number; r1: Num; series?: [string, number][] }
   breadth: { up: number; down: number; flat: number }
   rated: number
   risk: { state: string; reasons: string[] }

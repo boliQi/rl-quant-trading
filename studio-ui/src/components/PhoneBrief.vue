@@ -2,12 +2,16 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import type { Horizon } from '../types'
 import { reviewDates, downloadCalendar } from '../reviewCalendar'
+import PriceLine from './PriceLine.vue'
+import { names } from '../format'
 import { type BriefReport, gate, px, signed, timestamp, tint, trace, windows, tenor } from '../pocket'
 
 const props = defineProps<{ report: BriefReport; preview?: boolean }>()
 const index = ref(0),
   h = ref<Horizon>('63')
 const selected = ref('')
+const chartDays = ref(60)
+const labels: Record<string, string> = names
 const m = computed(() => props.report.markets[index.value] || props.report.markets[0])
 const group = computed(() => m.value.groups[h.value])
 const schedule = computed(() => reviewDates(props.report, m.value.market, h.value))
@@ -82,12 +86,13 @@ const messages = computed(() => [...m.value.risk.reasons, ...group.value.notes])
         <span class="cool">跌 {{ m.breadth.down }}</span>
       </div>
       <div class="cut">
-        {{ m.asOf }} 收盘 · {{ m.currency }}
+        {{ m.asOf }} {{ m.provisional ? '待核对' : '收盘' }} · {{ m.currency }}
         <span>{{ m.rated.toLocaleString() }} 只评分</span>
       </div>
     </header>
     <div class="paper">
-      <div v-if="m.stale" class="past">收盘快照已过期，请在电脑更新后重新领取。</div>
+      <div v-if="m.provisional" class="past">收盘报价尚未核定，暂停观察日程。请在电脑核对后重新领取。</div>
+      <div v-else-if="m.stale" class="past">收盘快照已过期，请在电脑更新后重新领取。</div>
       <nav aria-label="简报周期">
         <button v-for="t in windows" :key="t" :aria-pressed="t === h" @click="h = t">{{ tenor(t) }}</button>
       </nav>
@@ -183,6 +188,53 @@ const messages = computed(() => [...m.value.risk.reasons, ...group.value.notes])
           </div>
           <p v-if="gate(p, now) === '模拟候选'">{{ p.condition }}</p>
           <p>{{ p.exit }}</p>
+          <div v-if="p.closes && p.closes.length > 1" class="phone-chart">
+            <div class="chart-head">
+              <h3>收盘走势</h3>
+              <div role="group" aria-label="走势图范围">
+                <button
+                  v-for="n in [20, 60, 120]"
+                  :key="n"
+                  :aria-pressed="chartDays === n"
+                  @click="chartDays = n"
+                >
+                  {{ n }}日
+                </button>
+              </div>
+            </div>
+            <PriceLine
+              :values="p.closes"
+              :benchmark="m.index.series || []"
+              :index-name="m.index.name"
+              :days="chartDays"
+              :m="m.market"
+            />
+            <small>横向滑动查看前复权收盘价，点指数对比同期涨跌幅。</small>
+          </div>
+          <details class="phone-ranks" v-if="p.comparison">
+            <summary>
+              <b>量价排名</b>
+              {{ labels[p.comparison.method] }} · 第
+              {{ p.comparison.places[p.comparison.method].toLocaleString() }} 名
+            </summary>
+            <div
+              class="phone-rank"
+              v-for="(n, k) in p.comparison.places"
+              :key="k"
+              :class="{ used: k === p.comparison.method }"
+            >
+              <span>{{ labels[k] }}</span>
+              <i>
+                <i :style="{ width: (100 * (p.comparison.total + 1 - n)) / p.comparison.total + '%' }"></i>
+              </i>
+              <b>{{ n.toLocaleString() }}</b>
+            </div>
+            <small>
+              量价池共
+              {{ p.comparison.total.toLocaleString() }}
+              只，数字越小越靠前。高亮方法参与本期综合评分，名次不代表收益率。
+            </small>
+          </details>
           <h3>研究依据</h3>
           <ul>
             <li v-for="v in p.reason" :key="v">{{ v }}</li>

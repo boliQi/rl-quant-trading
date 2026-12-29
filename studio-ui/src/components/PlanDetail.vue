@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import OpeningScenario from './OpeningScenario.vue'
 import IndustryNotes from './IndustryNotes.vue'
 import MethodCheck from './MethodCheck.vue'
+import RankProfile from './RankProfile.vue'
 import HoldingWindows from './HoldingWindows.vue'
 import {
   CalendarRange,
@@ -19,6 +21,7 @@ import { num, pct, price, shortDate, safeLink, parts, horizonName, dt } from '..
 import { go, home } from '../state'
 import type { Plan, Horizon } from '../types'
 const props = defineProps<{ plan: Plan; historical?: boolean }>()
+const trial = ref<InstanceType<typeof OpeningScenario>>()
 const m = computed(() => props.plan.market)
 const data = computed(() => home.value!.markets[m.value])
 const weights = computed(() => data.value.weights[String(props.plan.horizon) as Horizon])
@@ -116,10 +119,16 @@ const detailText = computed(() => {
           <ListChecks />
           模拟仓位
         </h3>
-        <button v-if="!historical" class="link" @click="go('settings', m)">
-          <Settings2 />
-          预算设置
-        </button>
+        <OpeningScenario v-if="!historical" ref="trial" :plan="plan" />
+        <div class="rows wrap">
+          <button v-if="!historical" class="link" aria-haspopup="dialog" @click="trial?.show()">
+            开盘试算
+          </button>
+          <button v-if="!historical" class="link" @click="go('settings', m)">
+            <Settings2 />
+            预算设置
+          </button>
+        </div>
       </div>
       <div class="stats-grid">
         <div>
@@ -219,6 +228,9 @@ const detailText = computed(() => {
         <div class="grow">量价历史验证中，{{ diagnostic.notes.join('，') }}。</div>
         <button class="link" @click="go('validation', m)">查看验证</button>
       </div>
+    </section>
+    <section v-if="!historical && plan.comparison">
+      <RankProfile :data="plan.comparison" :market="m" :horizon="plan.horizon" />
     </section>
     <MethodCheck v-if="!historical" :market="m" :h="String(plan.horizon) as Horizon" />
     <HoldingWindows

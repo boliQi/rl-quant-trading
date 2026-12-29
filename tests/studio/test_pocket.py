@@ -25,6 +25,12 @@ def test_public_projection_and_expiration(store, monkeypatch):
         for p in seq:
             p["note"] = secret
             p["levels"]["note"] = secret
+            data["ratings"][str(p["horizon"])][p["symbol"]]["comparison"] = {
+                "total": 24,
+                "method": "blend",
+                "places": {"rule": 1, "momentum": 23, "blend": 5, "rolling": 8, "comment": secret},
+                "tracking": secret,
+            }
     data.update(note=secret, watches=[secret], portfolio={"note": secret})
     store.publish(data, [])
     view = Workspace(store)
@@ -53,12 +59,23 @@ def test_public_projection_and_expiration(store, monkeypatch):
     assert len(report["markets"]) == 1 and not market["stale"]
     cards = [p for group in market["groups"].values() for p in group["items"]]
     assert 1 <= len(cards) <= 10 and all(len(p["spark"]) == 40 for p in cards)
+    assert secret not in raw
+    assert all(len(p["closes"]) == 120 and p["closes"][-1][0] == data["asOf"] for p in cards)
+    assert all(p["comparison"]["places"]["blend"] == 5 for p in cards)
+    assert market["index"]["series"][-1][0] == data["asOf"]
     stale = pocket.snapshot(view, NOW + timedelta(days=7))["markets"][0]
     assert stale["stale"] and all(
         p["blockers"] for g in stale["groups"].values() for p in g["items"]
     )
     assert stale["checkpoints"] == []
     assert market["checkpoints"][0]["at"] == "2026-12-28T01:30:00+00:00"
+    data["coverage"]["provisional"] = True
+    store.publish(data, [])
+    pending = pocket.snapshot(Workspace(store), NOW)["markets"][0]
+    assert pending["provisional"] and pending["stale"] and pending["checkpoints"] == []
+    assert all(
+        "尚未核定" in p["blockers"][0] for g in pending["groups"].values() for p in g["items"]
+    )
 
 
 def test_calendar_uses_real_sessions_and_groups_overlapping_openings():

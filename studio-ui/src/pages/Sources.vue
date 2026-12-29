@@ -19,7 +19,12 @@ import { market, active, openGroup, refresh, job, home, change } from '../state'
 import { dt, num, amount, safeLink } from '../format'
 import EmptyMarket from '../components/EmptyMarket.vue'
 import LibraryPanel from '../components/LibraryPanel.vue'
+import DailyAudit from '../components/DailyAudit.vue'
 import type { Mode, Source } from '../types'
+const auditing = ref(false)
+watch([market, () => active.value?.id], () => {
+  auditing.value = false
+})
 const pending = ref<Mode>()
 watch(market, () => {
   pending.value = undefined
@@ -62,6 +67,17 @@ async function checkChange() {
   }
 }
 const c = computed(() => active.value.coverage)
+const listKind = ref<'traded' | 'rated'>('rated')
+const breakdown = computed(() => c.value.newsGroups?.[listKind.value])
+const feeds = [
+  ['clear', '已匹配且无报错'],
+  ['empty', '已查无匹配'],
+  ['partial', '来源不全'],
+  ['unchecked', '尚未查询'],
+] as const
+const closeLabel = computed(() =>
+  active.value.stale ? '待更新' : c.value.provisional ? '收盘待核对' : '收盘已更新',
+)
 const batchLimit = computed(() => (c.value.newsBatchSize || 72) + (c.value.newsExtraSize ?? 24))
 const checkedAll = computed(
   () =>
@@ -142,6 +158,29 @@ function run() {
         </h2>
         <small>最近生成 {{ dt(active.created, true) }} · {{ num(active.elapsed, 1) }} 秒</small>
       </div>
+      <div class="close-review">
+        <b :class="{ warn: active.stale || c.provisional }">
+          <TriangleAlert v-if="active.stale || c.provisional" />
+          <ShieldCheck v-else />
+          {{ active.asOf }} · {{ closeLabel }}
+        </b>
+        <span>当期日线 {{ num(c.histories, 0) }} / {{ num(c.target, 0) }} 只</span>
+        <span v-if="c.historyDepth?.['126'] != null">至少 126 日 {{ num(c.historyDepth['126'], 0) }} 只</span>
+        <span v-if="c.pendingCloses" class="warn">待重新核价 {{ num(c.pendingCloses, 0) }} 只</span>
+        <span v-if="c.missingHistories" class="warn">缺日线 {{ num(c.missingHistories, 0) }} 只</span>
+        <span v-if="c.shortSession">半日市</span>
+        <span v-if="c.dailyReview?.rated" class="warn">
+          已评分中有 {{ num(c.dailyReview.rated, 0) }} 只日线字段存在差异
+        </span>
+        <span v-else-if="c.dailyReview && !c.dailyReview.changed && !c.dailyReview.incomplete">
+          五项字段相符
+        </span>
+        <button class="link" :aria-expanded="auditing" @click="auditing = !auditing">
+          {{ auditing ? '收起日线核对' : '核对开高低收' }}
+          <ChevronRight :style="{ transform: auditing ? 'rotate(90deg)' : '' }" />
+        </button>
+      </div>
+      <DailyAudit v-if="auditing" />
       <div class="stages">
         <button v-for="s in slots" :key="s.label" :disabled="!s.key" @click="openGroup(s.key)">
           <span class="between">
@@ -412,6 +451,32 @@ function run() {
             <p v-if="c.ratedNewsIncomplete" class="warn">
               其中 {{ num(c.ratedNewsIncomplete, 0) }} 只存在来源缺失或使用旧缓存，可在股票筛选中查看。
             </p>
+            <div v-if="breakdown" class="evidence-groups">
+              <div class="between wrap">
+                <h4>按查询结果看名单</h4>
+                <div class="rows" role="group" aria-label="新闻名单范围">
+                  <button :aria-pressed="listKind === 'rated'" @click="listKind = 'rated'">评分股</button>
+                  <button :aria-pressed="listKind === 'traded'" @click="listKind = 'traded'">成交股</button>
+                </div>
+              </div>
+              <div class="evidence-breakdown">
+                <button
+                  v-for="[id, label] in feeds"
+                  :key="id"
+                  :disabled="!breakdown[id]"
+                  @click="openGroup(listKind, { news: id })"
+                >
+                  <span>{{ label }}</span>
+                  <strong>
+                    {{ num(breakdown[id], 0) }}
+                    <ChevronRight v-if="breakdown[id]" />
+                  </strong>
+                </button>
+              </div>
+              <small>
+                每只股票只计一次。部分来源失败或使用旧缓存的股票归入「来源不全」，其中可能已有新闻。点数字查看对应股票。
+              </small>
+            </div>
           </div>
           <p v-if="c.wireCompanies">
             另有 {{ num(c.wireStories || 0, 0) }} 条快讯关联
@@ -534,6 +599,89 @@ function run() {
   </template>
 </template>
 <style scoped>
+.close-review {
+  display: flex;
+  gap: 8px 20px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.close-review b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--brand);
+  font-weight: 600;
+}
+.close-review .warn {
+  color: var(--gold);
+}
+.close-review svg {
+  width: 16px;
+  height: 16px;
+}
+.evidence-groups {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.evidence-groups .between {
+  gap: 7px;
+}
+.evidence-groups .rows {
+  border-radius: 8px;
+  gap: 1px;
+  background: var(--flat);
+  padding: 3px;
+}
+.evidence-groups .rows button {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.evidence-groups .rows button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.evidence-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.evidence-breakdown button {
+  text-align: left;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--sub);
+  background: var(--flat);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.evidence-breakdown button:enabled:hover {
+  background: var(--brand-faint);
+  border-color: var(--brand-edge);
+}
+.evidence-breakdown strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 17px;
+  color: var(--ink);
+}
+.evidence-breakdown svg {
+  width: 14px;
+  height: 14px;
+  color: var(--brand);
+}
+.evidence-groups small {
+  display: block;
+  line-height: 1.7;
+}
 .stages {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

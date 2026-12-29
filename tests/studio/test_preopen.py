@@ -40,6 +40,13 @@ def test_new_york_opening_in_beijing_and_cutoff(store, day, time):
     assert checklist(store, data, view, instant)["status"] == "stale"
 
 
+def test_unverified_close_does_not_open_a_review_window(store):
+    data, view, _ = example()
+    data.setdefault("coverage", {})["provisional"] = True
+    result = checklist(store, data, view, NOW)
+    assert result["status"] == "provisional" and not result["changes"]
+
+
 def test_compare_last_date_and_current_first_edition_without_look_ahead(store, monkeypatch):
     data, view, symbol = example()
     prior = {**data, "asOf": "2026-12-24"}

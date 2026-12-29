@@ -25,6 +25,8 @@ ACTIONS = {
     "joint": (0,),
     "events": (0,),
     "filing_study": (0,),
+    "sorting": (0,),
+    "sorting_reports": (0,),
 }
 
 
@@ -321,6 +323,14 @@ def run(db, state, action, span, client, tick):
     today = min(date.fromisoformat(state["asOf"]), MARKETS[m].completed(datetime.now(UTC)))
     if action == "notices":
         notices(db, m, span, client, tick)
+    elif action == "sorting":
+        from .experiments import build
+
+        build(db, state, client, tick)
+    elif action == "sorting_reports":
+        from .filing_experiment import build
+
+        build(db, state, client, tick)
     elif action == "rates":
         rate_archive.refresh(
             db, client, progress=lambda label, i, n: tick(label, i, n, 2 + 96 * i / n)

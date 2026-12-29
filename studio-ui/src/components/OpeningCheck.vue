@@ -18,7 +18,13 @@ const expanded = ref<Market>()
 const items = computed(() => props.books.flatMap((d) => (d.preopen ? [{ ...d, preopen: d.preopen }] : [])))
 const current = computed(() => items.value.find((d) => d.market === expanded.value))
 const check = computed(() => current.value?.preopen)
-const labels = { stale: '行情待更新', closed: '窗口已过', unverified: '日历待核对', ready: '盘前' }
+const labels = {
+  stale: '行情待更新',
+  provisional: '收盘待核对',
+  closed: '窗口已过',
+  unverified: '日历待核对',
+  ready: '盘前',
+}
 const changes = { added: '新入选', removed: '未再入选', resized: '股数变化', rescored: '评分变化' }
 const count = (r: OpeningCheck) => r.missing.length + r.filings.length + r.upcoming.length
 const diffCount = (r: OpeningCheck) => r.changes.reduce((sum, v) => sum + v.rows.length, 0)
@@ -187,6 +193,10 @@ function toggle(m: Market) {
                 }}{{ b.modelChanged ? ' · 方法变化' : '' }}
               </small>
             </summary>
+            <p v-if="b.previousRated != null && b.currentRated != null && b.previousRated !== b.currentRated">
+              参与评分的股票从 {{ num(b.previousRated, 0) }} 只变为
+              {{ num(b.currentRated, 0) }} 只。名单或名次变化也可能来自可用行情范围变化。
+            </p>
             <article class="diff" v-for="v in b.rows" :key="v.symbol">
               <button
                 class="link"

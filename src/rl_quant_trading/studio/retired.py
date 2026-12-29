@@ -206,6 +206,76 @@ def apply(tape, p, archived):
     return {"st": restricted}
 
 
+def reference_bars(raw, code, through, quote, calendar):
+    """Validate a local unadjusted BaoStock export, including ex-rights days.
+
+    Chain the vendor's daily close/reference ratios, checked against the reported
+    percentage change. Never use a carried suspension as a trade or fill a gap
+    by interpolation. Candle prices, volume and turnover stay in nominal units.
+    """
+    from .prices import _point
+
+    symbol(code)
+    needed = set(COLUMNS) | {"preclose", "pctChg"}
+    if not needed.issubset(raw) or not 0 < len(raw) < 14000:
+        raise ValueError("日线字段或长度有误")
+    if not (
+        raw.code.eq(code).all()
+        and raw.adjustflag.astype(str).eq("3").all()
+        and raw.tradestatus.astype(str).isin(["0", "1"]).all()
+    ):
+        raise ValueError("证券代码、交易状态或复权标志不一致")
+    dates = pd.to_datetime(raw.date, format="%Y-%m-%d", errors="raise")
+    ids = dates.dt.strftime("%Y%m%d").to_numpy(np.int32)
+    grid = np.asarray(calendar, dtype=np.int32)
+    expected = grid[(grid >= ids[0]) & (grid <= date_id(through))]
+    if (
+        dates.isna().any()
+        or ids[-1] != date_id(through)
+        or np.any(np.diff(ids) <= 0)
+        or not len(expected)
+        or expected[-1] != ids[-1]
+        or not np.array_equal(ids[ids >= expected[0]], expected)
+    ):
+        raise ValueError("证券日线与交易日历不对应")
+    cols = "open high low close volume amount preclose pctChg".split()
+    values = raw[cols].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    trade = raw.tradestatus.astype(str).eq("1").to_numpy(bool)
+    x = values[trade]
+    if (
+        not len(x)
+        or not trade[-1]
+        or not np.isfinite(x[:, :6]).all()
+        or (x[:, :6] <= 0).any()
+        or (np.nan_to_num(values[~trade, 4:6]) != 0).any()
+    ):
+        raise ValueError("交易状态与价格、成交量或金额矛盾")
+    if not np.isfinite(x[1:, 6:]).all() or (x[1:, 6] <= 0).any():
+        raise ValueError("缺少前收参考价或日涨跌幅")
+    ratios = x[1:, 3] / x[1:, 6]
+    if not np.allclose(ratios - 1, x[1:, 7] / 100, atol=2e-6, rtol=0):
+        raise ValueError("前收参考价与日涨跌幅不对应")
+    if quote.get("date") != str(through):
+        raise ValueError("没有同日交叉报价")
+    point = _point(quote)
+    if (
+        point is None
+        or not np.allclose(x[-1, :4], point[1:5], rtol=0.00025, atol=0.00005)
+        or not np.isclose(x[-1, 4], point[5], rtol=0.001, atol=100)
+        or not _agrees(x[-1, 6], quote.get("prev"), 0.0001)
+        or not quote.get("amount")
+        or quote["amount"] <= 0
+        or not np.isclose(x[-1, 5], quote["amount"], rtol=0.0025, atol=1e4)
+    ):
+        raise ValueError("最新日量价未通过交叉核对")
+    adjusted = np.r_[1.0, np.cumprod(ratios)]
+    adjusted *= x[-1, 3] / adjusted[-1]
+    bars = clean_bars(np.column_stack([ids[trade], x[:, :5], adjusted]), through, full=True)
+    if len(bars) != len(x):
+        raise ValueError("开高低收未通过校验")
+    return bars
+
+
 def paired_bars(adjusted, raw, code, listed, through, close, overlap):
     """Join by date within the same vendor only. Never infer nominal prices from volume."""
     bars, info = parse(adjusted, code, listed, through)

@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 
+from .challengers import challengers
 from .cn_archive import (
     LIMIT_KNOWN,
     DOWN_AT_CLOSE,
@@ -106,6 +107,7 @@ class Signals:
     top: dict[str, np.ndarray]
     fits: list[dict]
     atr: dict[str, np.ndarray] | None = None
+    reserve: np.ndarray | None = None
 
     @classmethod
     def empty(cls, n):
@@ -142,12 +144,14 @@ def _years(p):
     return np.unique(p.dates // 10000).astype(int).tolist()
 
 
-def _leaders(totals, mask):
+def _leaders(totals, mask, count=PICKS):
     # Keep a deterministic symbol-order tie break.
-    return np.argsort(-np.where(mask, totals, -np.inf), axis=1, kind="stable")[:, :PICKS]
+    return np.argsort(-np.where(mask, totals, -np.inf), axis=1, kind="stable")[:, :count]
 
 
-def fit_block(p: Panel, member, years, signals, *, observer=None):
+def fit_block(
+    p: Panel, member, years, signals, *, observer=None, alternatives=False, observe_scores=None
+):
     """Bound memory by chunking two test years and the necessary trailing observations.
 
     Sampling phases are fixed relative to the first calendar session in this
@@ -224,30 +228,56 @@ def fit_block(p: Panel, member, years, signals, *, observer=None):
             rule = f.rule[h][rows]
             valid = f.valid[rows]
             pred = _predict(model, f, rows)
-            blend = 0.65 * ranks(rule, valid) + 0.35 * pred
+            rule_rank = ranks(rule, valid)
+            blend = 0.65 * rule_rank + 0.35 * pred
+            extra = (
+                challengers(f, rows, h, rule_rank, pred, rolling[eligible]) if alternatives else {}
+            )
             positions = t[rows]
+            if observe_scores is not None:
+                observe_scores(h, positions, cols, valid, blend, atr[rows])
             out.ready[positions] = True
             out.fits.append(report)
             if out.atr is None:
+                for name in extra:
+                    out.top[name] = np.full_like(out.top["rule"], -1)
                 out.atr = {
-                    name: np.full_like(out.top[name], np.nan, dtype=np.float32) for name in METHODS
+                    name: np.full_like(top, np.nan, dtype=np.float32)
+                    for name, top in out.top.items()
                 }
             for method, scores in (
                 ("rule", rule),
                 ("momentum", f.momentum[rows]),
                 ("blend", blend),
                 ("rolling", rolling[eligible]),
+                *extra.items(),
             ):
                 if not np.all(np.isfinite(scores[valid])):
                     raise ValueError("无效历史排序")
-                chosen = _leaders(scores, valid)
+                if alternatives and h == 5 and method == "blend":
+                    if out.reserve is None:
+                        out.reserve = np.full_like(out.top["blend"], -1)
+                    order = _leaders(scores, valid, 2 * PICKS)
+                    chosen = order[:, :PICKS]
+                    out.reserve[positions] = cols[order[:, PICKS:]]
+                else:
+                    chosen = _leaders(scores, valid)
                 out.top[method][positions] = cols[chosen]
                 out.atr[method][positions] = atr[rows[:, None], chosen]
     if observer is not None:
         observer.capture(sub, cols, f, t, first, signals)
 
 
-def forecast(p, member=None, progress=None, block=2, *, observer=None):
+def forecast(
+    p,
+    member=None,
+    progress=None,
+    block=2,
+    *,
+    observer=None,
+    alternatives=False,
+    observe_scores=None,
+):
     if block < 1:
         raise ValueError("分段参数无效")
     if member is not None and (member.shape != p.closes.shape or member.dtype != bool):
@@ -256,7 +286,15 @@ def forecast(p, member=None, progress=None, block=2, *, observer=None):
     years = _years(p)
     for i in range(0, len(years), block):
         chunk = years[i : i + block]
-        fit_block(p, member, chunk, signals, observer=observer)
+        fit_block(
+            p,
+            member,
+            chunk,
+            signals,
+            observer=observer,
+            alternatives=alternatives,
+            observe_scores=observe_scores,
+        )
         if progress:
             progress(chunk[-1], *[int(np.count_nonzero(v.ready)) for v in signals.values()])
     return signals
@@ -383,7 +421,7 @@ class Account:
         self.locked = {}
         self.entered = self.blocked = self.delayed = self.stale = 0
 
-    def step(self, p, bands, t, h, slots, weight, *, atr=None):
+    def step(self, p, bands, t, h, slots, weight, *, atr=None, picks=PICKS, exit_rule=None):
         initial = self.nav
         end = t + h
         equity = np.full(h, self.cash[0], dtype=float)
@@ -417,11 +455,13 @@ class Account:
                 carried[j] = (qty, mark)
                 locked_value += qty * float(mark)
                 stressed += qty[1] * float(mark)
-        if slots is not None and weight > 0:
+        if slots is not None and len(slots) and weight > 0:
+            if not 0 < picks <= PICKS or len(slots) > picks:
+                raise ValueError("持仓名额设置无效")
             # Reserve one equal slot for each selected security; never refill failed orders.
             earmarked = (
                 np.minimum(self.cash, np.maximum(0, initial * weight - (initial - self.cash)))
-                / PICKS
+                / picks
             )
             if np.any(earmarked > 1e-14):
                 op = p.opens[t + 1, slots]
@@ -438,6 +478,23 @@ class Account:
                     units = earmarked[:, None] / ((1 + self.half[:, None]) * op[good])
                     prices = p.closes[t + 1 : end + 1, chosen]
                     sale = bands.exit(p, end, chosen)
+                    if exit_rule is not None:
+                        # Only actual fills can be sold. Use gross opening proceeds
+                        # as the cash mark, never refill an empty slot mid-cycle.
+                        exits = exit_rule(p, bands, t, h, chosen, atr[good])
+                        if exits:
+                            prices = prices.copy()
+                            for j, offset in exits.items():
+                                if not 1 <= offset < h:
+                                    raise ValueError("提前退出日期无效")
+                                opened = p.opens[t + 1 + offset, chosen[j]]
+                                if not np.isfinite(opened) or opened <= 0:
+                                    raise ValueError("提前退出缺少开盘价")
+                                prices[offset:, j] = opened
+                                sale[j] = True
+                                # All fees hit terminal NAV below. Recognize the
+                                # early exit fee on earlier marks from this open.
+                                equity[offset:-1] -= units[0, j] * float(opened) * self.half[0]
                     if np.isnan(prices).any():
                         prices = prices.copy()
                         missing = np.isnan(prices)
@@ -524,7 +581,13 @@ def run_phase(
     arms=ARMS,
     conditional=False,
     path_out=None,
+    picks=PICKS,
+    exit_rules=None,
 ):
+    if exit_rules and (not conditional or not set(exit_rules).issubset(arms)):
+        raise ValueError("失效线检验必须匹配区间入场方案")
+    if not 0 < picks <= PICKS or (picks != PICKS and ("guard" in arms or "budget" in arms)):
+        raise ValueError("该持仓名额与测试方案不兼容")
     signals = np.arange(start, len(p.dates) - h, h, dtype=int)
     if not len(signals):
         return None
@@ -554,10 +617,27 @@ def run_phase(
             budget = risk_budget(p, t, forecasts.top["blend"][t])
         for method, book in books.items():
             src = {"guard": "rule", "budget": "blend"}.get(method, method)
-            symbols = forecasts.top[src][t] if live else None
+            symbols = forecasts.top[src][t, :picks] if live else None
             exposure = budget if method == "budget" else scales[t] if method == "guard" else 1.0
-            atr = forecasts.atr[method][t] if live and conditional else None
-            path, _ = book.step(p, bands, t, h, symbols, exposure, atr=atr)
+            atr = forecasts.atr[src][t, :picks] if live and conditional else None
+            if symbols is not None and len(symbols) and symbols[-1] < 0:
+                # A smaller screened universe leaves trailing empty places. Never let
+                # a -1 sentinel select the final column, or reallocate the idle cash.
+                present = symbols >= 0
+                symbols = symbols[present]
+                if atr is not None:
+                    atr = atr[present]
+            path, _ = book.step(
+                p,
+                bands,
+                t,
+                h,
+                symbols,
+                exposure,
+                atr=atr,
+                picks=picks,
+                exit_rule=exit_rules.get(method) if exit_rules else None,
+            )
             values[method][interval] = path
         if detail:
             selection.append(

@@ -18,6 +18,20 @@ ATTEMPT = "opening_attempt"
 ONLINE = frozenset({"daily", "research", "expand", "rebuild"})
 
 
+def provisional(market, day, observed):
+    """A same-day quote collected before the settlement buffer still needs verification."""
+    if not observed:
+        return False
+    try:
+        dt = datetime.fromisoformat(observed)
+    except (TypeError, ValueError):
+        return False
+    if not dt.tzinfo:
+        return False
+    local = dt.astimezone(market.tz)
+    return local.date() == day and local < market.close(day) + DELAY
+
+
 def interval(market: Market, now: datetime):
     """Use actual trading closes (including half days), local nominal closes on weekends."""
     local = now.astimezone(market.tz)
@@ -32,6 +46,7 @@ def describe(market, now, state, last):
     start, next_time = interval(market, now)
     key = start.date().isoformat()
     current = (state or {}).get("asOf")
+    pending_close = bool((state or {}).get("coverage", {}).get("provisional"))
     refreshed = (state or {}).get("refreshedAt")
     if not refreshed and (state or {}).get("mode") in ONLINE:
         refreshed = state.get("created")
@@ -43,6 +58,7 @@ def describe(market, now, state, last):
         status = "settling"
     elif (
         refreshed
+        and not pending_close
         and start <= datetime.fromisoformat(refreshed) <= now
         and current == str(market.completed(now))
     ):
@@ -55,7 +71,9 @@ def describe(market, now, state, last):
         "lastSuccess": refreshed,
         "lastAttempt": last.get("time"),
         "state": status,
-        "mode": "research" if current == str(market.completed(now)) else "daily",
+        "mode": "research"
+        if not pending_close and current == str(market.completed(now))
+        else "daily",
     }
 
 

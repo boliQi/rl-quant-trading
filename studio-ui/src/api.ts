@@ -164,6 +164,15 @@ export const api = {
     request<Stock[]>('search?m=' + m + '&q=' + encodeURIComponent(q), undefined, signal),
   stock: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Detail>('stock?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  previewCloses: (m: Market, symbols: string[], signal: AbortSignal) =>
+    request<{
+      id: number
+      market: Market
+      series: Record<string, [string, number][]>
+      association?: import('./trends').Association | null
+    }>('preview_closes?' + new URLSearchParams({ m, symbols: symbols.join(',') }), undefined, signal),
+  dailyAudit: (m: Market, signal: AbortSignal) =>
+    request<import('./types').DailyAudit>('daily_audit?m=' + m, undefined, signal),
   financials: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Financials>('financials?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
   history: (m: Market, symbol: string, signal?: AbortSignal) =>
@@ -186,6 +195,22 @@ export const api = {
     request<{ id: number; items: News[] }>('feed?m=' + m, undefined, signal),
   studies: (m: Market, signal?: AbortSignal) =>
     request<Record<Horizon, Study>>('study?m=' + m, undefined, signal),
+  sorting: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./sorting').Results | null }>('sorting?m=' + m, undefined, signal).then(
+      (r) => r.report,
+    ),
+  sortingReports: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./sorting').FilingResults | null }>(
+      'sorting_reports?m=' + m,
+      undefined,
+      signal,
+    ).then((r) => r.report),
+  sortingLog: (m: Market, h: Horizon, day: string, signal?: AbortSignal, stages = false, holding = '') =>
+    request<{ report: import('./sorting').Log | null }>(
+      'sorting_log?' + new URLSearchParams({ m, h, day, stages: stages ? '1' : '0', holding }),
+      undefined,
+      signal,
+    ).then((r) => r.report),
   journal: () => request<Saved[]>('journal'),
   forward: (m: Market, h: Horizon, signal?: AbortSignal) =>
     request<Forward>('forward?m=' + m + '&h=' + h, undefined, signal),

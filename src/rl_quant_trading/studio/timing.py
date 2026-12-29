@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 STRESS = 0.002
 OPEN_WINDOWS = {5: (-0.65, 0.25), 63: (-1.35, 0.35)}
+INVALID_DISTANCE = {5: 1.25, 63: 2.0}
 
 
 def in_opening_window(relative, atr, horizon):
