@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import type { Lens, RiskRow, Response } from '../candidateRisk'
+import CandidateRiskPlot from './CandidateRiskPlot.vue'
 import { Bookmark, ArrowUpRight, ArrowRight, LoaderCircle, CircleAlert } from '@lucide/vue'
 import type { Plan, PlanChange } from '../types'
 import type { Close } from '../trends'
@@ -18,10 +20,31 @@ const props = defineProps<{
   pending: boolean
   error: boolean
   previous?: PlanChange
+  lens?: Lens
+  riskRow?: RiskRow
+  riskResponse?: Response
+  riskCost?: number
+  riskPending?: boolean
+  riskError?: string
+  riskPaired?: boolean
 }>()
-defineEmits<{ retry: [] }>()
+defineEmits<{ retry: []; back: [] }>()
 const chartDays = ref(60)
 const panel = ref<'price' | 'ranks' | 'check'>('price')
+const risk = computed(() => props.lens === 'risk')
+watch(
+  () => props.lens,
+  (mode) => {
+    panel.value = mode === 'evidence' ? 'check' : 'price'
+  },
+  { immediate: true },
+)
+watch(
+  () => props.plan.symbol,
+  () => {
+    if (props.lens === 'evidence') panel.value = 'check'
+  },
+)
 const reading = computed(() => (home.value ? readingEntry(props.plan, home.value) : undefined))
 const ranks = computed(() => !!props.plan.comparison && panel.value === 'ranks')
 const checking = computed(() => !!reading.value && panel.value === 'check')
@@ -44,7 +67,8 @@ const note = computed(
           {{ plan.sector }}
         </small>
       </button>
-      <div class="profile-pick" role="group" aria-label="候选详情">
+      <span v-if="risk" class="risk-period">历史 {{ plan.horizon }} 日区间</span>
+      <div v-else class="profile-pick" role="group" aria-label="候选详情">
         <button :aria-pressed="!ranks && !checking" @click="panel = 'price'">走势</button>
         <button v-if="plan.comparison" :aria-pressed="ranks" @click="panel = 'ranks'">排名</button>
         <button
@@ -64,7 +88,13 @@ const note = computed(
         <strong>{{ price(plan.price, market) }}</strong>
         <span :class="tone(plan.change)">{{ pct(plan.change, 2, true) }}</span>
       </div>
-      <small v-if="ranks">综合第 {{ num(plan.rank, 0) }} 名</small>
+      <small v-if="risk" class="risk-basis" :class="{ warn: riskRow && riskRow.n < 12 }">
+        <template v-if="riskRow">
+          {{ riskPaired ? '共同' : '各自' }} {{ riskRow.n }} 期 · 可核 {{ riskRow.total }} 期
+        </template>
+        <template v-else>历史对照</template>
+      </small>
+      <small v-else-if="ranks">综合第 {{ num(plan.rank, 0) }} 名</small>
       <small v-else-if="checking" :class="{ warn: reading?.gap || reading?.priority }">
         {{ reading?.priority ? '有待核查标题' : reading?.gap ? '有资料缺口' : '已匹配三类资料' }}
       </small>
@@ -81,8 +111,27 @@ const note = computed(
         </button>
       </div>
     </div>
+    <template v-if="risk">
+      <CandidateRiskPlot
+        v-if="riskRow?.n && riskResponse"
+        :item="riskRow"
+        :period="plan.horizon"
+        :benchmark="riskResponse.benchmark"
+        :cost="riskCost ?? riskResponse.cost"
+      />
+      <div v-else class="preview-graph placeholder risk-message">
+        <LoaderCircle class="spin" v-if="riskPending" />
+        <span v-else>
+          {{
+            riskError
+              ? '暂未取得区间，请从风险表重试'
+              : riskRow?.reason || (riskPaired ? '无共同区间，可取消同日对照' : '暂无完整区间')
+          }}
+        </span>
+      </div>
+    </template>
     <RankProfile
-      v-if="plan.comparison && ranks"
+      v-else-if="plan.comparison && ranks"
       :data="plan.comparison"
       :market="plan.market"
       :horizon="plan.horizon"
@@ -127,7 +176,7 @@ const note = computed(
         <b>{{ price(plan.levels.review, market) }}</b>
       </span>
     </button>
-    <div class="thesis">
+    <div class="thesis" v-if="!risk">
       <div class="between">
         <h4>{{ horizon === '5' ? '短期观察' : '长期观察' }}</h4>
         <small>{{ planDate(plan.entry, plan.asOf) }} – {{ planDate(plan.expires, plan.asOf) }}</small>
@@ -157,17 +206,45 @@ const note = computed(
         {{ savedPlan(plan) ? '已保存' : '保存计划' }}
       </button>
     </div>
+    <button v-if="lens && lens !== 'price'" class="link return-table" @click="$emit('back')">
+      返回候选表
+    </button>
   </aside>
 </template>
 
 <style scoped>
 .plan-preview {
+  scroll-margin-block: 66px 60px;
   container: preview / inline-size;
   display: flex;
   flex-direction: column;
   padding: 21px 23px 20px;
   gap: 14px;
   min-width: 0;
+}
+.risk-period {
+  color: var(--sub);
+  background: var(--flat);
+  border-radius: 6px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.risk-message {
+  line-height: 1.55;
+  text-align: center;
+}
+.risk-basis {
+  white-space: nowrap;
+}
+.return-table {
+  display: none;
+}
+@media (max-width: 900px) {
+  .return-table {
+    display: flex;
+    align-self: center;
+  }
 }
 .profile-pick {
   display: flex;

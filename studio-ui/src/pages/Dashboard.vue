@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import {
+  Download,
   ChevronRight,
   Target,
   CalendarRange,
@@ -17,6 +18,7 @@ import {
 } from '@lucide/vue'
 import {
   active,
+  home,
   go,
   market,
   horizon,
@@ -29,6 +31,9 @@ import {
 import { armNames } from '../long'
 import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
+import CandidateLens from '../components/CandidateLens.vue'
+import { type Lens, lenses, useCandidateRisk } from '../candidateRisk'
+import { readingEntry, saveReferences } from '../reading'
 import OpeningReview from '../components/OpeningReview.vue'
 import { useBoardOpening } from '../boardOpening'
 import PairReview from '../components/PairReview.vue'
@@ -56,6 +61,40 @@ const added = computed(
 )
 const test = computed(() => basket.value?.history)
 const selected = ref(0)
+const lens = ref<Lens>('price')
+const lensBar = ref<HTMLDivElement>()
+const preview = ref<InstanceType<typeof PlanCard>>()
+const { years, paired, stress, response, summaries, busy, error, retry, download } = useCandidateRisk(
+  basket,
+  lens,
+)
+const readings = computed(() =>
+  home.value ? (basket.value?.items || []).map((p) => readingEntry(p, home.value!)) : [],
+)
+const reviews = computed(() => readings.value.filter((e) => e.priority).length)
+const gaps = computed(() => readings.value.filter((e) => e.gap).length)
+const industryCount = computed(
+  () => new Set((basket.value?.items || []).map((p) => p.sector).filter((v) => v && v !== '未分类')).size,
+)
+const gainers = computed(
+  () => (basket.value?.items || []).filter((p) => p.change != null && p.change > 0).length,
+)
+const losers = computed(
+  () => (basket.value?.items || []).filter((p) => p.change != null && p.change < 0).length,
+)
+const unchanged = computed(() => (basket.value?.items || []).filter((p) => p.change === 0).length)
+function detailFromLens(i: number) {
+  const item = basket.value.items[i]
+  if (item) openStock(market.value, item.symbol, lens.value === 'evidence' ? 'news' : 'plan')
+}
+function showPreview(i: number) {
+  selected.value = i
+  if (window.innerWidth <= 900) nextTick(() => preview.value?.$el?.scrollIntoView({ block: 'nearest' }))
+}
+function exportLens() {
+  if (lens.value === 'risk') download(basket.value.items)
+  else if (lens.value === 'evidence' && home.value) saveReferences(readings.value, active.value.created)
+}
 const plan = computed(() => basket.value.items[selected.value] || basket.value.items[0])
 const funded = computed(() => basket.value?.items.filter((item) => item.sizing.shares > 0).length || 0)
 const expired = computed(
@@ -158,7 +197,75 @@ function select(index: number) {
             <ChevronRight />
           </span>
         </button>
-        <div class="candidate-table" v-if="basket.items.length">
+        <div v-if="plan" class="lens-bar" ref="lensBar">
+          <div class="lens-tabs" role="group" aria-label="候选视角">
+            <button v-for="(name, key) in lenses" :key="key" :aria-pressed="lens === key" @click="lens = key">
+              {{ name }}
+              <i v-if="key === 'evidence' && reviews" :title="reviews + ' 只股票有待核查的标题'"></i>
+            </button>
+          </div>
+          <div class="lens-tools" v-if="lens === 'risk'">
+            <select aria-label="风险回看年数" v-model.number="years">
+              <option v-for="n in [1, 3, 5]" :key="n" :value="n">近 {{ n }} 年</option>
+            </select>
+            <label title="只看所有候选都可核对的同期区间">
+              <input type="checkbox" v-model="paired" />
+              同日对照
+            </label>
+            <label title="往返成本额外增加 20 个基点">
+              <input type="checkbox" v-model="stress" />
+              加压费用
+            </label>
+          </div>
+          <div class="lens-meta" v-else-if="lens === 'evidence'">
+            <span>
+              标题待核
+              <b :class="{ warn: reviews }">{{ reviews }}</b>
+              只
+            </span>
+            <span>
+              有缺口
+              <b :class="{ warn: gaps }">{{ gaps }}</b>
+              只
+            </span>
+          </div>
+          <div class="lens-meta" v-else>
+            <span>{{ industryCount }} 个行业</span>
+            <span class="breadth-label">
+              收盘
+              <b class="up">{{ gainers }} 涨</b>
+              <b class="down">{{ losers }} 跌</b>
+            </span>
+            <span v-if="unchanged">{{ unchanged }} 平</span>
+          </div>
+          <button
+            v-if="lens !== 'price'"
+            class="lens-export"
+            :disabled="lens === 'risk' ? !summaries.some((s) => s.n) : !readings.length"
+            :aria-label="lens === 'risk' ? '导出历史区间' : '导出资料核查'"
+            :title="lens === 'risk' ? '导出历史区间' : '导出资料核查'"
+            @click="exportLens"
+          >
+            <Download />
+          </button>
+        </div>
+        <CandidateLens
+          v-if="plan && lens !== 'price'"
+          :items="basket.items"
+          :selected="selected"
+          :lens="lens"
+          :risk="summaries"
+          :readings="readings"
+          :response="response"
+          :pending="busy"
+          :error="error"
+          :paired="paired"
+          :stress="stress"
+          @select="showPreview"
+          @retry="retry"
+          @open="detailFromLens"
+        />
+        <div class="candidate-table" v-else-if="basket.items.length">
           <div class="plan-row headings">
             <span>候选股票</span>
             <span>收盘价</span>
@@ -307,6 +414,15 @@ function select(index: number) {
       </article>
       <PlanCard
         v-if="plan"
+        ref="preview"
+        :lens="lens"
+        :risk-row="summaries[selected]"
+        :risk-response="response"
+        :risk-cost="(response?.cost || 0) + (stress ? response?.extra || 0 : 0)"
+        :risk-pending="busy"
+        :risk-error="error"
+        :risk-paired="paired"
+        @back="lensBar?.scrollIntoView({ block: 'start' })"
         :plan="plan"
         :closes="strips[plan.symbol] || []"
         :pending="chartPending"
@@ -498,6 +614,163 @@ function select(index: number) {
   flex: 1;
   display: flex;
   flex-direction: column;
+}
+.lens-bar,
+.lens-tabs,
+.lens-tools,
+.lens-meta,
+.lens-tools label,
+.lens-export {
+  display: flex;
+  align-items: center;
+}
+.lens-bar {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 0 clamp(14px, 3cqi, 22px);
+  min-height: 41px;
+  scroll-margin-top: 68px;
+}
+.lens-tools,
+.lens-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sub);
+  gap: 14px;
+  white-space: nowrap;
+}
+.lens-meta b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+.lens-meta b + b {
+  margin-left: 4px;
+}
+.lens-tabs {
+  gap: 20px;
+  align-self: stretch;
+}
+.lens-tabs button {
+  position: relative;
+  font-size: 13px;
+  font-weight: 530;
+  color: var(--sub);
+  min-height: 38px;
+  align-self: stretch;
+}
+.lens-tabs button:hover,
+.lens-tabs button[aria-pressed='true'],
+.lens-export:hover {
+  color: var(--accent);
+}
+.lens-tabs button[aria-pressed='true'] {
+  font-weight: 660;
+}
+.lens-tabs button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}
+.lens-tabs i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  top: 22%;
+  right: -6px;
+  background: var(--gold);
+  border-radius: 50%;
+}
+.lens-tools select {
+  border-radius: 6px;
+  min-height: 28px;
+  color: var(--text);
+  background: var(--flat);
+  font: inherit;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.lens-tools label {
+  gap: 4px;
+  cursor: pointer;
+}
+.lens-tools input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+.lens-export {
+  min-height: 28px;
+  min-width: 28px;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--sub);
+}
+.lens-export svg {
+  width: 16px;
+}
+.lens-export:disabled {
+  opacity: 0.4;
+}
+@container candidates (max-width: 515px) {
+  .lens-bar {
+    gap: 4px 8px;
+    padding-inline: 12px;
+  }
+  .lens-tabs {
+    gap: 14px;
+  }
+  .lens-tools,
+  .lens-meta {
+    gap: 8px;
+    font-size: 11px;
+  }
+  .lens-tools select {
+    padding: 0;
+  }
+}
+@container candidates (max-width: 427px) {
+  .lens-tools {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    padding-bottom: 7px;
+    gap: 6px;
+  }
+  .lens-meta + .lens-export {
+    margin: 0;
+  }
+  .lens-export {
+    margin-left: auto;
+  }
+  .lens-meta {
+    gap: 6px;
+  }
+  .lens-tools input {
+    width: 13px;
+    height: 13px;
+  }
+}
+@container candidates (max-width: 350px) {
+  .lens-tabs button {
+    font-size: 12px;
+  }
+  .lens-tabs {
+    gap: 12px;
+  }
+  .lens-bar {
+    padding-inline: 9px;
+    gap: 3px 5px;
+  }
+  .lens-meta {
+    font-size: 10px;
+  }
+  .lens-meta span:last-child:not(:first-child):nth-child(3) {
+    display: none;
+  }
 }
 .plan-row {
   width: 100%;

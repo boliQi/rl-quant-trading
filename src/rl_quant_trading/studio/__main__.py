@@ -23,6 +23,18 @@ DEFAULT_DIST = ROOT / "studio-ui" / "dist"
 NATIVE_HOST = ROOT / "build" / "windows" / "Zhiheng.exe"
 
 
+def desktop_threads(env):
+    """Keep small numerical jobs responsive on busy PCs. Respect explicit tuning."""
+    if "OMP_WAIT_POLICY" not in env and "KMP_BLOCKTIME" not in env:
+        env["OMP_WAIT_POLICY"] = "PASSIVE"
+        env["KMP_BLOCKTIME"] = "0"
+    if "OMP_NUM_THREADS" not in env and "OMP_THREAD_LIMIT" not in env:
+        env["OMP_NUM_THREADS"] = "1"
+        env["OMP_THREAD_LIMIT"] = "1"
+        env.setdefault("OPENBLAS_NUM_THREADS", "1")
+        env.setdefault("MKL_NUM_THREADS", "1")
+
+
 def configure(root):
     root.mkdir(parents=True, exist_ok=True)
     log = RotatingFileHandler(
@@ -122,6 +134,8 @@ def serve(root: Path, dist: Path, *, desktop=True, port=0):
             return
     if desktop and not (dist / "index.html").is_file():
         raise FileNotFoundError("界面尚未构建。请进入 studio-ui 目录运行 npm ci 和 npm run build。")
+    if desktop:
+        desktop_threads(os.environ)
     # Reopening a running window needs no numerical libraries or data model.
     from .server import Service
     from .store import Store

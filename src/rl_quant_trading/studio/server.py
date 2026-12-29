@@ -185,6 +185,17 @@ class Service(ThreadingHTTPServer):
             from .session_study import read
 
             return {"report": read(view.db, view.state(m))}
+        if route == "candidate_risk":
+            from .candidate_risk import read
+
+            return read(
+                view.db,
+                view.state(m),
+                data.get("symbols", "").split(","),
+                int(data.get("h", "0")),
+                int(data.get("years", "0")),
+                int(data.get("version", "0")),
+            )
         if route == "session_moves":
             from .session_moves import read
 

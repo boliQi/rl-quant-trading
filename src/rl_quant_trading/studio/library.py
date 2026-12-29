@@ -156,6 +156,8 @@ def rollover(prior, origin, current, source, quote, through):
 
 
 def advance(db, tape, state, client, notify):
+    from .tail_verify import extend
+
     m = state["market"]
     day = int(state["asOf"].replace("-", ""))
     long = tape.bar_info(m)
@@ -184,6 +186,17 @@ def advance(db, tape, state, client, notify):
             )
             if result is not None:
                 updates.append((s, source.split("+")[0], result))
+            else:
+                extra = extend(
+                    prior.get(s),
+                    long[s]["source"],
+                    current.get(s),
+                    source,
+                    state["rows"][s]["quote"],
+                    day,
+                )
+                if extra is not None:
+                    updates.append((s, source, extra))
         client.check()
         tape.write_bars_many(m, updates)
         count += len(updates)

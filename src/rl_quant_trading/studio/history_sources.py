@@ -238,6 +238,32 @@ def import_point(store, m, company, raw):
     return symbol
 
 
+def member_cutoff(p, member, expected, delayed):
+    """Keep earlier prices, but stop at a well-covered date during a partial refresh."""
+    if not delayed or expected[-1] <= 0:
+        return len(p.dates)
+    positions = [j for j, code in enumerate(p.symbols) if code in delayed]
+    if not positions or not member[-1, positions].any():
+        return len(p.dates)
+    start = max(0, len(p.dates) - 11)
+    seen = np.sum(member[start:] & np.isfinite(p.closes[start:]), axis=1)
+    required = expected[start:]
+    good = np.flatnonzero((required > 0) & (seen * 10 >= required * 9))
+    if not len(good):
+        raise FeedError("近 11 个交易日没有足够的成分报价，沿用上次研究")
+    return int(start + good[-1] + 1)
+
+
+def recent_members(stage, desired, excluded, idx, through):
+    """Preserve a lagging member's observations without inventing any missing dates."""
+    floor = idx[max(0, len(idx) - 11), 0]
+    return {
+        s
+        for s in desired
+        if s not in excluded and s in stage and floor <= stage[s]["last_day"] < through
+    }
+
+
 def read_inputs(db: Store, tape: Store, m: str, mode: str):
     """Construct an independent, reproducible price panel and membership mask."""
     from .factors import panel
@@ -312,6 +338,8 @@ def read_inputs(db: Store, tape: Store, m: str, mode: str):
         else {r[0] for r in spans} | set(former) | {s for values in months.values() for s in values}
     )
     active_keys = {s for s in desired if s in stage and stage[s]["last_day"] == through} - excluded
+    delayed = recent_members(stage, desired, excluded, idx, through) if mode == "members" else set()
+    active_keys.update(delayed)
     data = tape.read_market(m, active_keys) if mode != "vintage" else {}
     for code in listings.keys() & data.keys():
         data[code] = data[code][data[code][:, 0] >= listings[code]]
@@ -398,4 +426,13 @@ def read_inputs(db: Store, tape: Store, m: str, mode: str):
         use = p.dates >= (20260701 if m == "cn" else 20230801)
         mask[use] = other[use]
         expected[use] = count[use]
+    if delayed:
+        stop = member_cutoff(p, mask, expected, delayed)
+        coverage["recentlyMissing"] = len(delayed)
+        coverage["panelThrough"] = iso(p.dates[stop - 1])
+        coverage["skippedTail"] = len(p.dates) - stop
+        if stop < len(p.dates):
+            p = p.at(slice(0, stop))
+            mask = mask[:stop]
+            expected = expected[:stop]
     return p, mask, expected, coverage

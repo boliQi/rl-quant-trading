@@ -7,7 +7,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)
-os.environ.setdefault("OMP_NUM_THREADS", "4")
 try:
     from rl_quant_trading.studio.__main__ import DEFAULT_DATA, DEFAULT_DIST, serve
 
