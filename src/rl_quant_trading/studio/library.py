@@ -28,6 +28,7 @@ ACTIONS = {
     "sorting": (0,),
     "sorting_reports": (0,),
     "sorting_sessions": (0,),
+    "sorting_outcomes": (0,),
 }
 
 
@@ -347,6 +348,10 @@ def run(db, state, action, span, client, tick):
         build(db, state, client, tick)
     elif action == "sorting_sessions":
         from .session_study import build
+
+        build(db, state, client, tick)
+    elif action == "sorting_outcomes":
+        from .outcome_study import build
 
         build(db, state, client, tick)
     elif action == "rates":

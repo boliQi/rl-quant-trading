@@ -31,7 +31,10 @@ import {
 
 const { value, loading, error, retry } = resource(api.sorting)
 const SessionStudy = defineAsyncComponent(() => import('./SessionStudy.vue'))
-const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry' | 'sessions'>('price')
+const OutcomeStudy = defineAsyncComponent(() => import('./OutcomeStudy.vue'))
+const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry' | 'sessions' | 'outcomes'>(
+  'price',
+)
 const groupDay = ref<string>()
 const daysToWatch = ref<string>()
 watch(
@@ -190,6 +193,7 @@ function exportResults() {
   <div class="between wrap trial-switch">
     <div class="trial-toggle" role="group" aria-label="排序研究内容">
       <button :aria-pressed="mode === 'price'" @click="mode = 'price'">量价排序</button>
+      <button :aria-pressed="mode === 'outcomes'" @click="mode = 'outcomes'">命中与收益</button>
       <button :aria-pressed="mode === 'entry'" @click="mode = 'entry'">入场与名次</button>
       <button :aria-pressed="mode === 'duration'" @click="mode = 'duration'">换股间隔</button>
       <button :aria-pressed="mode === 'exit'" @click="mode = 'exit'">失效线</button>
@@ -204,6 +208,7 @@ function exportResults() {
   <RankingLog v-if="mode === 'forward'" :initial-days="daysToWatch" :initial-group-day="groupDay" />
   <EarningsTest v-else-if="mode === 'reports'" />
   <SessionStudy v-else-if="mode === 'sessions'" />
+  <OutcomeStudy v-else-if="mode === 'outcomes'" />
   <template v-else>
     <section class="card sorting-study">
       <header class="sort-head between wrap">
@@ -608,9 +613,6 @@ function exportResults() {
     width: 100%;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .trial-toggle button:last-child {
-    grid-column: span 2;
   }
   .trial-toggle button {
     padding: 8px 2px;

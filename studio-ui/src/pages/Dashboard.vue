@@ -368,8 +368,11 @@ function select(index: number) {
             </span>
           </div>
           <div class="board-links">
-            <button class="link sort-shortcut" @click="inspectSorting(market, horizon)">
-              排序对照
+            <button
+              class="link sort-shortcut"
+              @click="inspectSorting(market, horizon, lens === 'risk' ? 'outcomes' : 'price')"
+            >
+              {{ lens === 'risk' ? '命中与收益' : '排序对照' }}
               <ChevronRight />
             </button>
             <MoveReview

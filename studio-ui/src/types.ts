@@ -43,6 +43,7 @@ export type LibraryAction =
   | 'sorting'
   | 'sorting_reports'
   | 'sorting_sessions'
+  | 'sorting_outcomes'
   | LibraryStudy
 export interface InventoryReport {
   id: number

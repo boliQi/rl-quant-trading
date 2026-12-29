@@ -238,6 +238,15 @@ export const api = {
       undefined,
       signal,
     ).then((r) => r.report),
+  sortingOutcomes: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./outcomeStudy').OutcomeReport | null }>(
+      'sorting_outcomes?m=' + m,
+      undefined,
+      signal,
+    ).then((r) => {
+      if (r.report && r.report.market !== m) throw new Error('市场已切换，请重试')
+      return r.report
+    }),
   rankGroups: (m: Market, h: Horizon, day: string, signal?: AbortSignal) =>
     request<{ id: number; report: import('./rankGroups').RankReport | null }>(
       'rank_groups?' + new URLSearchParams({ m, h, day }),

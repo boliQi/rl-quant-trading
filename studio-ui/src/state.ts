@@ -53,7 +53,7 @@ export function openReplay(m: Market, symbol = '') {
   go('replay', m)
 }
 export const validationScope = ref<'recent' | 'long' | 'joint' | 'orders' | 'sorting'>('recent')
-type SortingView = 'price' | 'exit' | 'entry' | 'groups' | 'sessions'
+type SortingView = 'price' | 'exit' | 'entry' | 'groups' | 'sessions' | 'outcomes'
 export const sortingRequest = shallowRef<{ start: SortingView; day?: string }>()
 export function inspectSorting(m: Market, h: Horizon, start: SortingView = 'price', day?: string) {
   horizon.value = h
