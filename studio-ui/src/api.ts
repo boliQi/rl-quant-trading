@@ -179,6 +179,12 @@ export const api = {
     request<Stock[]>('search?m=' + m + '&q=' + encodeURIComponent(q), undefined, signal),
   stock: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Detail>('stock?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  candidateActivity: (query: Record<string, string>, signal: AbortSignal) =>
+    request<import('./candidateActivity').FundingTable>(
+      'candidate_activity?' + new URLSearchParams(query),
+      undefined,
+      signal,
+    ),
   candidateRisk: (query: Record<string, string>, signal: AbortSignal) =>
     request<import('./candidateRisk').Response>(
       'candidate_risk?' + new URLSearchParams(query),

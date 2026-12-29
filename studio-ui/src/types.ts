@@ -486,6 +486,7 @@ export type ActivityRow = {
 } & Partial<Record<ActivityKey, Num>>
 export interface Activity {
   breaks?: number
+  breakAfter?: string[]
   archive?: boolean
   different?: boolean
   id: number

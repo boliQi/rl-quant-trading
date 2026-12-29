@@ -4,8 +4,8 @@ import { csv } from './data'
 import { market, version, horizon, active } from './state'
 import type { Basket, Market, Num, Plan } from './types'
 
-export type Lens = 'price' | 'risk' | 'evidence'
-export const lenses = { price: '行情', risk: '风险', evidence: '资料' } as const
+export type Lens = 'price' | 'risk' | 'activity' | 'evidence'
+export const lenses = { price: '行情', risk: '风险', activity: '资金', evidence: '资料' } as const
 export type Scope = 1 | 3 | 5
 export type Values = [number, number, number]
 export type Window = [string, string, string]

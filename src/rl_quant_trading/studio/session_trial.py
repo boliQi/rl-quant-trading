@@ -35,9 +35,10 @@ CONTROLS = METHODS[:-1]
 class Builder:
     """Collect the full order, validating rolling controls against original signals."""
 
-    def __init__(self, check=None):
+    def __init__(self, check=None, *, price_only=False):
         self.check = check
-        self.boards = {h: {name: {} for name in METHODS} for h in HORIZONS}
+        self.designs = ("rolling",) if price_only else sf.DESIGNS
+        self.boards = {h: {name: {} for name in ("blend", *self.designs)} for h in HORIZONS}
 
     def record(self, name, h, t, columns, valid, scores):
         if self.check:
@@ -58,14 +59,14 @@ class Builder:
         offset = int(t[0] - f.days[0])
         if not np.array_equal(t, f.days + offset):
             raise ValueError("训练日期偏移不一致")
-        parts = sf.extra(p, f)
+        parts = sf.extra(p, f) if len(self.designs) > 1 else {}
         for h, s in signals.items():
             rows = np.flatnonzero((t >= first) & s.ready[t])
             if not len(rows):
                 continue
             target, end = labels(p, f, h) if wide else lr._training_target(p, f, h)
             kw = {} if wide else {"since": 0, "anchor": -offset}
-            for name in sf.DESIGNS:
+            for name in self.designs:
                 trained = np.zeros(len(rows), bool)
                 features = sf.extended(f, parts, name)
                 rank, _ = rolling_scores(p, features, target, end, h, rows, trained=trained, **kw)
@@ -100,8 +101,8 @@ class Builder:
         return self.boards
 
 
-def collect(p, membership=None, *, progress=None, check=None):
-    b = Builder(check)
+def collect(p, membership=None, *, progress=None, check=None, price_only=False):
+    b = Builder(check, price_only=price_only)
     if membership is None:
         f = factors(p)
         signals = {}

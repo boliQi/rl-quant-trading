@@ -33,6 +33,7 @@ import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '..
 import PlanCard from '../components/PlanCard.vue'
 import CandidateLens from '../components/CandidateLens.vue'
 import { type Lens, lenses, useCandidateRisk } from '../candidateRisk'
+import { useCandidateActivity } from '../candidateActivity'
 import { readingEntry, saveReferences } from '../reading'
 import OpeningReview from '../components/OpeningReview.vue'
 import { useBoardOpening } from '../boardOpening'
@@ -62,6 +63,17 @@ const added = computed(
 const test = computed(() => basket.value?.history)
 const selected = ref(0)
 const lens = ref<Lens>('price')
+const {
+  result: funding,
+  busy: fundBusy,
+  error: fundError,
+  retry: retryFunds,
+  download: saveFunds,
+} = useCandidateActivity(basket, lens)
+const lensLabel = computed(() =>
+  lens.value === 'risk' ? '导出历史区间' : lens.value === 'activity' ? '导出候选资金' : '导出资料核查',
+)
+const flowCount = computed(() => funding.value?.items.filter((x) => x.latest != null).length || 0)
 const lensBar = ref<HTMLDivElement>()
 const preview = ref<InstanceType<typeof PlanCard>>()
 const { years, paired, stress, response, summaries, busy, error, retry, download } = useCandidateRisk(
@@ -85,7 +97,10 @@ const losers = computed(
 const unchanged = computed(() => (basket.value?.items || []).filter((p) => p.change === 0).length)
 function detailFromLens(i: number) {
   const item = basket.value.items[i]
-  if (item) openStock(market.value, item.symbol, lens.value === 'evidence' ? 'news' : 'plan')
+  if (!item) return
+  if (lens.value === 'activity')
+    openStock(market.value, item.symbol, 'activity', horizon.value, funding.value?.day || undefined, true)
+  else openStock(market.value, item.symbol, lens.value === 'evidence' ? 'news' : 'plan')
 }
 function showPreview(i: number) {
   selected.value = i
@@ -93,6 +108,7 @@ function showPreview(i: number) {
 }
 function exportLens() {
   if (lens.value === 'risk') download(basket.value.items)
+  else if (lens.value === 'activity') saveFunds()
   else if (lens.value === 'evidence' && home.value) saveReferences(readings.value, active.value.created)
 }
 const plan = computed(() => basket.value.items[selected.value] || basket.value.items[0])
@@ -217,6 +233,22 @@ function select(index: number) {
               加压费用
             </label>
           </div>
+          <div class="lens-meta" v-else-if="lens === 'activity'">
+            <template v-if="funding?.day">
+              <span :class="{ warn: funding.old }">
+                {{ shortDate(funding.day) }}
+                <em class="flow-unit">统计</em>
+              </span>
+              <span>
+                <em class="flow-unit">匹配</em>
+                <b :class="{ warn: flowCount < funding.items.length }">
+                  {{ flowCount }} / {{ funding.items.length }}
+                </b>
+                只
+              </span>
+            </template>
+            <span v-else>{{ fundBusy ? '载入中' : fundError ? '未能载入' : '本期暂无统计' }}</span>
+          </div>
           <div class="lens-meta" v-else-if="lens === 'evidence'">
             <span>
               标题待核
@@ -241,9 +273,15 @@ function select(index: number) {
           <button
             v-if="lens !== 'price'"
             class="lens-export"
-            :disabled="lens === 'risk' ? !summaries.some((s) => s.n) : !readings.length"
-            :aria-label="lens === 'risk' ? '导出历史区间' : '导出资料核查'"
-            :title="lens === 'risk' ? '导出历史区间' : '导出资料核查'"
+            :disabled="
+              lens === 'risk'
+                ? !summaries.some((s) => s.n)
+                : lens === 'activity'
+                  ? !funding?.items.some((x) => x.n)
+                  : !readings.length
+            "
+            :aria-label="lensLabel"
+            :title="lensLabel"
             @click="exportLens"
           >
             <Download />
@@ -257,12 +295,13 @@ function select(index: number) {
           :risk="summaries"
           :readings="readings"
           :response="response"
-          :pending="busy"
-          :error="error"
+          :funding="funding"
+          :pending="lens === 'activity' ? fundBusy : busy"
+          :error="lens === 'activity' ? fundError : error"
           :paired="paired"
           :stress="stress"
           @select="showPreview"
-          @retry="retry"
+          @retry="lens === 'activity' ? retryFunds() : retry()"
           @open="detailFromLens"
         />
         <div class="candidate-table" v-else-if="basket.items.length">
@@ -420,6 +459,10 @@ function select(index: number) {
         ref="preview"
         :lens="lens"
         :risk-row="summaries[selected]"
+        :funding="funding"
+        :funding-item="funding?.items[selected]"
+        :funding-pending="fundBusy"
+        :funding-error="fundError"
         :risk-response="response"
         :risk-cost="(response?.cost || 0) + (stress ? response?.extra || 0 : 0)"
         :risk-pending="busy"
@@ -757,7 +800,13 @@ function select(index: number) {
     height: 13px;
   }
 }
+.flow-unit {
+  font-style: normal;
+}
 @container candidates (max-width: 350px) {
+  .flow-unit {
+    display: none;
+  }
   .lens-tabs button {
     font-size: 12px;
   }

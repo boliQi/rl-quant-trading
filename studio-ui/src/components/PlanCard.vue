@@ -2,6 +2,8 @@
 import { ref, computed, watch } from 'vue'
 import type { Lens, RiskRow, Response } from '../candidateRisk'
 import CandidateRiskPlot from './CandidateRiskPlot.vue'
+import CandidateActivityPlot from './CandidateActivityPlot.vue'
+import { basis, type Funding, type FundingTable } from '../candidateActivity'
 import { Bookmark, ArrowUpRight, ArrowRight, LoaderCircle, CircleAlert } from '@lucide/vue'
 import type { Plan, PlanChange } from '../types'
 import type { Close } from '../trends'
@@ -21,6 +23,10 @@ const props = defineProps<{
   error: boolean
   previous?: PlanChange
   lens?: Lens
+  funding?: FundingTable
+  fundingItem?: Funding
+  fundingPending?: boolean
+  fundingError?: string
   riskRow?: RiskRow
   riskResponse?: Response
   riskCost?: number
@@ -32,6 +38,7 @@ defineEmits<{ retry: []; back: [] }>()
 const chartDays = ref(60)
 const panel = ref<'price' | 'ranks' | 'check'>('price')
 const risk = computed(() => props.lens === 'risk')
+const flow = computed(() => props.lens === 'activity')
 watch(
   () => props.lens,
   (mode) => {
@@ -68,6 +75,7 @@ const note = computed(
         </small>
       </button>
       <span v-if="risk" class="risk-period">历史 {{ plan.horizon }} 日区间</span>
+      <span v-else-if="flow" class="risk-period">{{ basis[plan.market].title }}</span>
       <div v-else class="profile-pick" role="group" aria-label="候选详情">
         <button :aria-pressed="!ranks && !checking" @click="panel = 'price'">走势</button>
         <button v-if="plan.comparison" :aria-pressed="ranks" @click="panel = 'ranks'">排名</button>
@@ -94,6 +102,7 @@ const note = computed(
         </template>
         <template v-else>历史对照</template>
       </small>
+      <small v-else-if="flow">收盘 {{ plan.asOf }}</small>
       <small v-else-if="ranks">综合第 {{ num(plan.rank, 0) }} 名</small>
       <small v-else-if="checking" :class="{ warn: reading?.gap || reading?.priority }">
         {{ reading?.priority ? '有待核查标题' : reading?.gap ? '有资料缺口' : '已匹配三类资料' }}
@@ -111,7 +120,14 @@ const note = computed(
         </button>
       </div>
     </div>
-    <template v-if="risk">
+    <template v-if="flow">
+      <CandidateActivityPlot v-if="funding?.days.length && fundingItem" :book="funding" :item="fundingItem" />
+      <div class="preview-graph placeholder" v-else>
+        <LoaderCircle class="spin" v-if="fundingPending" />
+        <span v-else>{{ fundingError ? '资金资料载入异常' : '本期没有资金统计' }}</span>
+      </div>
+    </template>
+    <template v-else-if="risk">
       <CandidateRiskPlot
         v-if="riskRow?.n && riskResponse"
         :item="riskRow"
@@ -176,7 +192,7 @@ const note = computed(
         <b>{{ price(plan.levels.review, market) }}</b>
       </span>
     </button>
-    <div class="thesis" v-if="!risk">
+    <div class="thesis" v-if="!risk && !flow">
       <div class="between">
         <h4>{{ horizon === '5' ? '短期观察' : '长期观察' }}</h4>
         <small>{{ planDate(plan.entry, plan.asOf) }} – {{ planDate(plan.expires, plan.asOf) }}</small>

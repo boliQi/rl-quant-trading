@@ -225,6 +225,20 @@
     gap: 5px 10px;
   }
 }
+.small-number {
+  display: none;
+}
+@container candidates (max-width:595px) {
+  .funding .full-number {
+    display: none;
+  }
+  .funding .small-number {
+    display: inline;
+  }
+  .funding .headings button {
+    letter-spacing: -0.15px;
+  }
+}
 @container candidates (max-width: 435px) {
   .lens-row {
     gap: 4px;

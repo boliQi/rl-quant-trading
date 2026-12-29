@@ -6,6 +6,7 @@ import { leadState, type ReadingEntry } from '../reading'
 import { pct, shortDate, tone } from '../format'
 import type { Plan, ReferenceLead, Num } from '../types'
 import type { Lens, RiskRow, Response } from '../candidateRisk'
+import { basis, fundingValue, type FundingTable } from '../candidateActivity'
 
 const props = defineProps<{
   items: Plan[]
@@ -14,6 +15,7 @@ const props = defineProps<{
   risk: RiskRow[]
   readings: ReadingEntry[]
   response?: Response
+  funding?: FundingTable
   pending: boolean
   error: string
   paired: boolean
@@ -21,10 +23,14 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [index: number]; retry: []; open: [index: number] }>()
 const isRisk = computed(() => props.lens === 'risk')
+const isFlow = computed(() => props.lens === 'activity')
+const meta = computed(() => basis[props.funding?.market || 'cn'])
 const headers = computed(() =>
-  isRisk.value
-    ? ['年化波动', '中位盈亏', '最弱一期', '净赚且跑赢']
-    : ['财报期末', '公告', '新闻', '资料核查'],
+  isFlow.value
+    ? meta.value.heading
+    : isRisk.value
+      ? ['年化波动', '中位盈亏', '最弱一期', '净赚且跑赢']
+      : ['财报期末', '公告', '新闻', '资料核查'],
 )
 const sortBy = ref(-1),
   desc = ref(true)
@@ -51,16 +57,19 @@ const display = computed(() => {
   const rows = props.items.map((item, i) => {
     const r = props.risk[i]
     const e = props.readings[i]
+    const a = props.funding?.items[i]
     const period = e?.report?.period
-    const values: (Num | undefined)[] = isRisk.value
-      ? [r?.vol, r?.median, r?.adverse, r?.rate]
-      : [
-          period ? Number(period.replaceAll('-', '')) : null,
-          e?.refs?.filing?.status === 'checked' ? e?.refs?.filing?.count : null,
-          e?.refs?.news?.status === 'checked' ? e?.refs?.news?.count : null,
-          e?.priority ? 3 : e?.gap ? 2 : e?.appointment ? 1 : 0,
-        ]
-    return { item, i, r, e, values }
+    const values: (Num | undefined)[] = isFlow.value
+      ? [a?.latest, a?.short, a?.long, a?.percentile]
+      : isRisk.value
+        ? [r?.vol, r?.median, r?.adverse, r?.rate]
+        : [
+            period ? Number(period.replaceAll('-', '')) : null,
+            e?.refs?.filing?.status === 'checked' ? e?.refs?.filing?.count : null,
+            e?.refs?.news?.status === 'checked' ? e?.refs?.news?.count : null,
+            e?.priority ? 3 : e?.gap ? 2 : e?.appointment ? 1 : 0,
+          ]
+    return { item, i, r, e, a, values }
   })
   if (sortBy.value >= 0)
     rows.sort((a, b) => sortValue(a.values[sortBy.value], b.values[sortBy.value], desc.value) || a.i - b.i)
@@ -97,18 +106,20 @@ const tip = computed(() =>
 
 <template>
   <section
-    :class="['candidate-lens', { evidence: !isRisk }]"
-    :aria-label="isRisk ? '候选风险对照' : '资料覆盖对照'"
+    :class="['candidate-lens', { evidence: lens === 'evidence', funding: isFlow }]"
+    :aria-label="isRisk ? '候选风险对照' : isFlow ? '候选资金对照' : '资料覆盖对照'"
   >
-    <template v-if="isRisk && (pending || error || !response)">
+    <template
+      v-if="(isRisk && (pending || error || !response)) || (isFlow && (pending || error || !funding))"
+    >
       <div class="lens-status" role="status">
         <template v-if="error">
           <span>{{ error }}</span>
-          <button class="link" @click="$emit('retry')">重试加载风险</button>
+          <button class="link" @click="$emit('retry')">{{ isFlow ? '重试加载资金' : '重试加载风险' }}</button>
         </template>
         <template v-else>
           <LoaderCircle class="spin" />
-          正在核对可比较的区间
+          {{ isFlow ? '正在读取本期资金资料' : '正在核对可比较的区间' }}
         </template>
       </div>
     </template>
@@ -138,7 +149,7 @@ const tip = computed(() =>
         <span></span>
       </header>
       <button
-        v-for="{ item, i, r, e } in display"
+        v-for="{ item, i, r, e, a } in display"
         :key="item.symbol"
         :data-index="i"
         :aria-pressed="selected === i"
@@ -179,7 +190,27 @@ const tip = computed(() =>
             <small v-else-if="!paired">各自日期</small>
           </span>
         </template>
-        <template v-else-if="!isRisk && e">
+        <template v-else-if="isFlow && a && funding">
+          <span
+            v-for="(x, k) in [a.latest, a.short, a.long]"
+            :key="k"
+            :title="meta.heading[k] + ' · ' + fundingValue(funding.market, k, x, 2)"
+          >
+            <b :class="{ muted: x == null }">
+              <span class="full-number">{{ fundingValue(funding.market, k, x, 2) }}</span>
+              <span class="small-number">{{ fundingValue(funding.market, k, x) }}</span>
+            </b>
+            <small v-if="!k && x == null" class="warn">无记录</small>
+          </span>
+          <span class="vol" :title="'本股历史分位 · 有记录 ' + a.n + ' / ' + funding.days.length + ' 期'">
+            <b>{{ fundingValue(funding.market, 3, a.percentile) }}</b>
+            <span class="vol-scale" aria-hidden="true" v-if="a.percentile != null">
+              <i :style="{ left: a.percentile * 100 + '%' }"></i>
+            </span>
+            <small v-else-if="a.n < meta.minimum">样本少</small>
+          </span>
+        </template>
+        <template v-else-if="lens === 'evidence' && e">
           <span
             :class="{ warn: !e.refs?.recent }"
             :title="e.report?.published ? '披露 ' + e.report.published : '披露日待核'"
@@ -239,6 +270,33 @@ const tip = computed(() =>
                 .join(' · ')
             }}
           </p>
+        </template>
+        <template v-else-if="isFlow && funding">
+          <div class="lens-explain">
+            <b>{{ meta.title }}</b>
+            <span>
+              {{ funding.market === 'us' ? '仅场外成交' : funding.market === 'hk' ? '按周申报' : '人民币' }}
+            </span>
+            <span>未计入评分</span>
+            <details>
+              <summary aria-label="查看资金口径">
+                <Info />
+                口径
+              </summary>
+              <p>
+                {{ meta.detail }} 按本股最近 {{ meta.periods[2] }} 期有记录的样本计算，至少需要
+                {{ meta.minimum }} 期。圆点居中为第 50
+                分位，靠右表示数值较高。统计日可能早于发布日期，缺失不计零。
+              </p>
+            </details>
+          </div>
+          <p class="warn" v-if="funding.partial">
+            最新 {{ funding.partial }} 仅有部分市场数据。{{
+              funding.day !== funding.partial ? '表中沿用较早的完整统计。' : ''
+            }}
+          </p>
+          <p class="warn" v-if="funding.old">统计日期较早，需核查更新。</p>
+          <p class="warn" v-if="funding.breaks">有 {{ funding.breaks }} 处数据不连续，跨越缺口的变化留空。</p>
         </template>
         <template v-else>日期对应所展示的标题，需复核的标题优先。条数仅含已匹配的公司资料。</template>
       </div>

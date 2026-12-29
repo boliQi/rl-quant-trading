@@ -11,7 +11,6 @@ import csv
 from datetime import date, datetime, timedelta
 import hashlib
 import io
-import json
 import logging
 import re
 from urllib.parse import urljoin, urlparse
@@ -44,6 +43,8 @@ FINRA_HEADER = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market"
 MAX_PERIODS = 750
 # The initial list was much narrower than the set of designated securities.
 HK_EXPANSION = date(2017, 3, 15)
+# https://www.bse.cn/important_news/200015060.html
+BJ_MARGIN_START = "2023-02-13"
 
 
 def clean(x):
@@ -257,7 +258,12 @@ def catalog(db, m, latest, limit=MAX_PERIODS):
 
 
 def complete(m, sheet):
-    return m != "cn" or {"SH", "SZ", "BJ"}.issubset(sheet["venues"].split(","))
+    if m != "cn":
+        return True
+    venues = {"SH", "SZ"}
+    if sheet.get("day", BJ_MARGIN_START) >= BJ_MARGIN_START:
+        venues.add("BJ")
+    return venues.issubset(sheet["venues"].split(","))
 
 
 def wanted(m, latest, count, links=None):
@@ -394,9 +400,11 @@ def collect(db, client, m, stocks, latest, now, *, offline=False, refresh=False)
     }
 
 
-def adjacent(m, current, previous):
+def adjacent(m, current, previous, calendar=None):
     if not previous:
         return False
+    if calendar and current in calendar:
+        return calendar[current] == previous
     day = date.fromisoformat(current)
     before = date.fromisoformat(previous)
     if m == "hk":
@@ -404,7 +412,7 @@ def adjacent(m, current, previous):
     return MARKETS[m].shift(day, -1) == before
 
 
-def gaps(m, sheets):
+def gaps(m, sheets, calendar=None):
     """Count breaks between reports, not missing stocks or a definition change."""
     total = 0
     for current, prior in zip(sheets, sheets[1:]):
@@ -412,18 +420,25 @@ def gaps(m, sheets):
         if m == "hk":
             total += int((date.fromisoformat(now) - date.fromisoformat(before)).days > 10)
         else:
-            total += int(not adjacent(m, now, before))
+            total += int(not adjacent(m, now, before, calendar))
     return total
 
 
 def read(db, snapshot, *, symbol="", day="", archived=False):
     """Use frozen sheets by default. A separate, labeled view can include later backfills."""
+    from . import activity_archive
+
     m = snapshot["market"]
     stocks = snapshot["rows"]
     if symbol and symbol not in stocks:
         raise ValueError("找不到证券")
     frozen = snapshot.get("activity", [])
-    sheets = (catalog(db, m, snapshot["asOf"]) or frozen) if archived else frozen
+    sheets = (activity_archive.combined(db, m, snapshot["asOf"]) or frozen) if archived else frozen
+    calendar = (
+        activity_archive.calendar(db, m, snapshot["asOf"])
+        if archived and sheets and sheets[-1]["day"] < "2024-01-01"
+        else None
+    )
     changed = [r["id"] for r in sheets] != [r["id"] for r in frozen]
     dates = {s["day"]: s for s in sheets}
     if day and day not in dates:
@@ -438,7 +453,7 @@ def read(db, snapshot, *, symbol="", day="", archived=False):
         "source": NAMES[m],
         "archive": archived,
         "different": changed,
-        "breaks": gaps(m, sheets),
+        "breaks": gaps(m, sheets, calendar),
         "url": LINKS[m],
         "sheets": [
             {**{k: v for k, v in s.items() if k != "id"}, "complete": complete(m, s)}
@@ -449,26 +464,23 @@ def read(db, snapshot, *, symbol="", day="", archived=False):
     if not choice:
         return output
     selected = [s for s in sheets if s["day"] <= choice]
+    if symbol:
+        # A missing sheet or a reporting scope change is different from a
+        # present sheet with no entry for this particular company.
+        output["breakAfter"] = [
+            newer["day"]
+            for newer, older in zip(selected, selected[1:])
+            if not adjacent(m, newer["day"], older["day"], calendar)
+        ]
     if not symbol:
         selected = selected[:2]
     ids = [s["id"] for s in selected]
-    sql = (
-        "SELECT sheet,symbol,numbers FROM activity_line WHERE sheet IN ("
-        + ",".join("?" for _ in ids)
-        + ")"
-    )
-    params = ids
-    if symbol:
-        sql += " AND symbol=?"
-        params = [*ids, symbol]
-    with db.db() as con:
-        results = con.execute(sql, params).fetchall()
-    values = {(r["sheet"], r["symbol"]): json.loads(r["numbers"]) for r in results}
+    values = activity_archive.rows(db, m, selected, symbol=symbol)
     codes = [symbol] if symbol else sorted(s for key, s in values if key == ids[0] and s in stocks)
     for i, header in enumerate(selected if symbol else selected[:1]):
         when = header["day"]
         prev = selected[i + 1] if i + 1 < len(selected) else None
-        compare = prev and adjacent(m, when, prev["day"])
+        compare = prev and adjacent(m, when, prev["day"], calendar)
         for code in codes:
             v = values.get((header["id"], code))
             if not v or not _known(stocks, code, when):

@@ -111,15 +111,17 @@ watch([page, day, sort, descending], () => scroll.value?.scrollTo(0, 0))
 const aggregates = computed(() => summary(m.value, listed.value))
 const trend = computed(() => {
   const values = new Map(data.value.map((o) => [o.day, o]))
-  return (book.value?.sheets || [])
-    .slice(0, span.value)
-    .map((s) => ({ day: s.day, value: values.get(s.day)?.[axisKey.value] ?? null }))
-    .reverse()
+  const gaps = new Set(book.value?.breakAfter)
+  const days = (book.value?.sheets || []).slice(0, span.value || undefined)
+  const points: { day: string; value: number | null }[] = []
+  for (const s of days) {
+    points.push({ day: s.day, value: values.get(s.day)?.[axisKey.value] ?? null })
+    if (gaps.has(s.day) && s !== days.at(-1)) points.push({ day: '', value: null })
+  }
+  return points.reverse()
 })
 watch([span, axisKey], () => (focus.value = undefined))
-const pointer = computed(() =>
-  focus.value == null ? [...trend.value].reverse().find((v) => v.value != null) : trend.value[focus.value],
-)
+const pointer = computed(() => (focus.value == null ? trend.value.at(-1) : trend.value[focus.value]))
 const field = computed(() => columns.value.find((x) => x.key === axisKey.value)!)
 const options = computed(() => {
   const c = colors(),
@@ -300,11 +302,18 @@ function save() {
         <p class="warn" v-if="!ticker && pending && !pending.complete">
           最新的 {{ pending.day }} 仅有{{ parts(pending.venues) }}市数据。{{
             head?.complete
-              ? '当前选择的日期包含沪、深、北三地。'
+              ? '当前选择的日期包含' + parts(head.venues) + '市数据。'
               : '当前选择仅包含' + parts(head?.venues || '') + '市。'
           }}
         </p>
       </div>
+      <div v-if="ticker && day" class="between wrap prior">
+        <small>当前查看截至 {{ day }} 的记录</small>
+        <button class="link" @click="day = ''">显示最新记录</button>
+      </div>
+      <p v-if="ticker && data.length && data[0].day !== book.day" class="warn">
+        {{ book.day }} 未匹配到这只股票，最近一条记录为 {{ data[0].day }}。缺失值不计为零。
+      </p>
       <div v-if="!data.length" class="empty">
         {{
           ticker
@@ -314,10 +323,6 @@ function save() {
       </div>
       <template v-else>
         <template v-if="ticker">
-          <div v-if="day" class="between prior">
-            <small>当前查看截至 {{ day }} 的记录</small>
-            <button class="link" @click="day = ''">显示最新记录</button>
-          </div>
           <div class="rows wrap series-bar">
             <select v-model="axisKey" aria-label="资金统计指标">
               <option v-for="col in columns" :key="col.key" :value="col.key">
@@ -326,21 +331,28 @@ function save() {
             </select>
             <div class="segment compact" v-if="book.sheets.length > 20">
               <button
-                v-for="n in book.sheets.length > 260 ? [20, 60, 260, 750] : [20, 60, 750]"
+                v-for="n in book.sheets.length > 750
+                  ? [20, 60, 260, 750, 0]
+                  : book.sheets.length > 260
+                    ? [20, 60, 260, 0]
+                    : [20, 60, 0]"
                 :key="n"
                 @click="span = n"
+                :aria-pressed="span === n"
                 :class="{ on: span === n }"
               >
-                {{ n === 750 ? '全部' : n + ' 期' }}
+                {{ n === 0 ? '全部' : n + ' 期' }}
               </button>
             </div>
           </div>
           <div class="series" v-if="data.length > 1">
             <div class="between wrap">
-              <small>{{ pointer?.day || '暂无观察值' }} · {{ field.title }}</small>
+              <small>{{ pointer?.day || '统计期不可比' }} · {{ field.title }}</small>
               <strong>
-                {{ show(m, axisKey, pointer?.value, true) }}
-                {{ field.unit === '%' || field.unit === '百分点' ? '' : field.unit }}
+                {{ pointer?.value == null ? '无记录' : show(m, axisKey, pointer.value, true) }}
+                {{
+                  pointer?.value == null || field.unit === '%' || field.unit === '百分点' ? '' : field.unit
+                }}
               </strong>
             </div>
             <Frame :options="options" :label="field.title + '的历史变化'" @cursor="focus = $event" />
@@ -348,6 +360,7 @@ function save() {
           <p class="small sub">
             按本机收录的统计日期排列，当前证券代码共
             {{ data.length }} 条记录。日期为统计日，发布可能较晚。变动仅在有相邻可比记录时计算。
+            <template v-if="book.breakAfter?.length">折线在缺期或口径变化处断开。</template>
           </p>
         </template>
         <template v-else>
