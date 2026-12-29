@@ -6,13 +6,16 @@ import { csv } from '../data'
 import { active, horizon, market, message, openStock, version } from '../state'
 import { dt, num, pct, price, tone } from '../format'
 import { titles, descriptions, type Log } from '../sorting'
+import RankGroups from './RankGroups.vue'
 
 const day = ref(''),
   method = ref('blend'),
   error = ref(''),
   pending = ref(false)
 const log = shallowRef<Log | null>()
-const props = defineProps<{ initialDays?: string }>()
+const props = defineProps<{ initialDays?: string; initialGroupDay?: string }>()
+const poolDay = ref(props.initialGroupDay)
+const inPool = computed(() => poolDay.value !== undefined)
 const stages = ref(props.initialDays !== undefined)
 const interval = ref(props.initialDays ?? '')
 const options = computed(() => (horizon.value === '5' ? ['10', '20'] : ['126']))
@@ -40,6 +43,17 @@ const phases = {
   missing: '报价待复核',
   overlap: '区间重叠',
 }
+watch([market, horizon], () => {
+  if (inPool.value) poolDay.value = ''
+})
+function switchView(next: 'price' | 'steps' | 'groups') {
+  if (next === 'groups') {
+    if (!inPool.value) poolDay.value = ''
+    return
+  }
+  poolDay.value = undefined
+  stages.value = next === 'steps'
+}
 watch([market, horizon, stages], () => {
   day.value = ''
   interval.value = ''
@@ -47,8 +61,9 @@ watch([market, horizon, stages], () => {
 })
 if (stages.value) method.value = 'planned'
 watch(
-  [market, horizon, day, version, stages, interval],
-  async ([m, h, d, id, paired, days], _prev, cleanup) => {
+  [market, horizon, day, version, stages, interval, inPool],
+  async ([m, h, d, id, paired, days, pool], _prev, cleanup) => {
+    if (pool) return
     const ctrl = new AbortController()
     cleanup(() => ctrl.abort())
     log.value = undefined
@@ -130,10 +145,11 @@ function download() {
 <template>
   <div class="log-picker between wrap">
     <div class="rows wrap" role="group" aria-label="发布后对照范围">
-      <button class="btn sm" :aria-pressed="!stages" @click="stages = false">量价前十</button>
-      <button class="btn sm" :aria-pressed="stages" @click="stages = true">计划分步</button>
+      <button class="btn sm" :aria-pressed="!inPool && !stages" @click="switchView('price')">量价前十</button>
+      <button class="btn sm" :aria-pressed="!inPool && stages" @click="switchView('steps')">计划分步</button>
+      <button class="btn sm" :aria-pressed="inPool" @click="switchView('groups')">全池分组</button>
     </div>
-    <label class="rows" v-if="stages">
+    <label class="rows" v-if="stages && !inPool">
       <small>固定名单</small>
       <select aria-label="固定名单观察长度" v-model="interval">
         <option value="">原计划 · {{ horizon }} 日</option>
@@ -142,7 +158,8 @@ function download() {
     </label>
     <small v-else>用锁定时的名单检验排序，后续更新不改写</small>
   </div>
-  <article v-if="pending" class="card empty">正在核对开盘前保存的记录</article>
+  <RankGroups v-if="inPool" :initial-day="poolDay" />
+  <article v-else-if="pending" class="card empty">正在核对开盘前保存的记录</article>
   <article v-else-if="error" class="hint caution">{{ error }}</article>
   <article class="card empty" v-else-if="!record || !log || !period">
     <CalendarCheck />

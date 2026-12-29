@@ -31,18 +31,22 @@ import {
 
 const { value, loading, error, retry } = resource(api.sorting)
 const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry'>('price')
+const groupDay = ref<string>()
+const daysToWatch = ref<string>()
 watch(
   sortingRequest,
   (request) => {
     if (request) {
-      mode.value = request.start
+      groupDay.value = request.start === 'groups' ? (request.day ?? '') : undefined
+      daysToWatch.value = undefined
+      mode.value = request.start === 'groups' ? 'forward' : request.start
       sortingRequest.value = undefined
     }
   },
   { immediate: true },
 )
-const daysToWatch = ref<string>()
 function track(days?: string) {
+  groupDay.value = undefined
   daysToWatch.value = days
   mode.value = 'forward'
 }
@@ -195,7 +199,7 @@ function exportResults() {
       {{ mode === 'forward' ? '首次开盘前记录 · 按原名单核算' : '历史比较 · 不改变本期评分' }}
     </small>
   </div>
-  <RankingLog v-if="mode === 'forward'" :initial-days="daysToWatch" />
+  <RankingLog v-if="mode === 'forward'" :initial-days="daysToWatch" :initial-group-day="groupDay" />
   <EarningsTest v-else-if="mode === 'reports'" />
   <template v-else>
     <section class="card sorting-study">

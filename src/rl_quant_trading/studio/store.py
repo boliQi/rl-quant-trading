@@ -289,6 +289,11 @@ class Store:
         self, snapshot: dict, signals: list[dict], *, editions=(), rankings=(), comparisons=()
     ) -> int:
         key, day = snapshot["market"], snapshot["asOf"]
+        rankings = tuple(rankings)
+        if rankings:
+            from . import rank_groups
+
+            full_pool = rank_groups.prepare(snapshot, rankings)
         blob = pack(snapshot)
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
@@ -335,6 +340,9 @@ class Store:
                 and snapshot.get("mode") != "inspect"
             ):
                 from .prospective import KEY, STAGES
+
+                if rankings:
+                    rank_groups.save(con, key, day, when, full_pool)
 
                 batches = [(KEY, rank) for rank in rankings] + [
                     (STAGES, group) for group in comparisons

@@ -29,6 +29,8 @@ The screenshot uses synthetic companies, prices and index levels. The desktop co
 
 Use **开盘核对** to check the original plan and its last pre-open publication. An optional quote lookup sends only the published tickers to the market data provider. The [experiment guide](docs/studio_experiments.md) covers rank groups, delayed entry, fund distributions and the distinction between simulated fills and observed opening prices.
 
+**全池分组** compares the same rated securities in ten groups by composite and price rank. It retains pre-open positions even when a quote is missing. Inspect the overnight gap, first session and full holding period separately, with an optional industry adjustment. Only completed intervals with verified local data are shown.
+
 ## Repository Layout
 
 - `configs/portfolio/`: portfolio research configs for the new default workflow

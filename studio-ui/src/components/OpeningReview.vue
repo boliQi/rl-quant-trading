@@ -99,6 +99,11 @@ function inspectEntry() {
   dismiss()
   inspectSorting(market.value, horizon.value, 'entry')
 }
+function inspectPool() {
+  const day = result.value?.day
+  dismiss()
+  inspectSorting(market.value, horizon.value, 'groups', day)
+}
 function clear() {
   pending?.abort()
   shown.value = false
@@ -325,6 +330,10 @@ onBeforeUnmount(clear)
                 <template v-if="result.source === 'daily'">· 数据截至 {{ result.through }}</template>
               </span>
               <span>时刻按北京时间显示</span>
+              <button class="link" @click="inspectPool">
+                全池分组
+                <ChevronRight />
+              </button>
               <button class="link" @click="inspectEntry">
                 历史入场对照
                 <ChevronRight />

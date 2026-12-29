@@ -181,6 +181,14 @@ class Service(ThreadingHTTPServer):
             from .filing_experiment import read
 
             return {"report": read(view.db, view.state(m))}
+        if route == "rank_groups":
+            from .rank_groups import track
+
+            state = view.state(m)
+            return {
+                "id": state["id"],
+                "report": track(view.db, state, int(data.get("h", 0)), data.get("day", "")),
+            }
         if route == "sorting_log":
             from .prospective import track
 

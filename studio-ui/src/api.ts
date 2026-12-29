@@ -213,6 +213,12 @@ export const api = {
       undefined,
       signal,
     ).then((r) => r.report),
+  rankGroups: (m: Market, h: Horizon, day: string, signal?: AbortSignal) =>
+    request<{ id: number; report: import('./rankGroups').RankReport | null }>(
+      'rank_groups?' + new URLSearchParams({ m, h, day }),
+      undefined,
+      signal,
+    ),
   sortingLog: (m: Market, h: Horizon, day: string, signal?: AbortSignal, stages = false, holding = '') =>
     request<{ report: import('./sorting').Log | null }>(
       'sorting_log?' + new URLSearchParams({ m, h, day, stages: stages ? '1' : '0', holding }),
