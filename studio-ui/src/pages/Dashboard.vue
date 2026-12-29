@@ -23,6 +23,7 @@ import {
   market,
   horizon,
   openStock,
+  openGroup,
   openSector,
   version,
   inspectHistory,
@@ -407,6 +408,14 @@ function select(index: number) {
             </span>
           </div>
           <div class="board-links">
+            <button
+              class="link"
+              @click="openGroup('rated', { periods: true })"
+              title="查看本期候选在 5 日与 63 日排名中的位置"
+            >
+              周期对照
+              <ChevronRight />
+            </button>
             <button
               class="link sort-shortcut"
               @click="inspectSorting(market, horizon, lens === 'risk' ? 'outcomes' : 'price')"

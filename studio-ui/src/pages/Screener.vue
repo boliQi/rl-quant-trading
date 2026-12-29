@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import {
   Search,
   TextSearch,
@@ -45,6 +45,12 @@ import type { Stock, FilterCriteria, SortField as Field } from '../types'
 import WatchButton from '../components/WatchButton.vue'
 import Pager from '../components/Pager.vue'
 
+const HorizonBoard = defineAsyncComponent(() => import('../components/HorizonBoard.vue'))
+const periods = computed(() => view.value === '周期对照')
+const fromPlans = ref(false)
+const filtersOpen = ref(false)
+const comparisonReset = ref(0)
+const compactFilters = computed(() => periods.value && !filtersOpen.value)
 const fieldNames: Record<Field, string> = {
   volRatio: '量能倍数',
   amplitude: '振幅',
@@ -122,6 +128,8 @@ function inWindow(row: Stock) {
   return n >= Number(depth.value)
 }
 function showView(next: string) {
+  fromPlans.value = false
+  if (next !== view.value) filtersOpen.value = false
   view.value = next
   if (technical.value) {
     sort.value = 'volRatio'
@@ -218,6 +226,9 @@ function restore(event: Event) {
   const value = (event.target as HTMLSelectElement).value
   const item = presets.value.find((x) => x.name === value)
   if (!item) return
+  fromPlans.value = false
+  comparisonReset.value++
+  filtersOpen.value = true
   for (const [k, field] of Object.entries(refs)) field.value = item.criteria[k as keyof FilterCriteria]
   showSentence.value = !!sentence.value
   extra.value = criteria.value > 0
@@ -381,7 +392,15 @@ function starPage() {
   importer.value?.open(subset.value.map(({ name, market, symbol }) => ({ name, market, symbol, snapshot })))
 }
 watch([page, filtered], () => table.value?.scrollTo(0, 0))
-watch(market, () => reset())
+watch(market, () => {
+  const keepMap = periods.value
+  const plans = fromPlans.value
+  reset()
+  if (keepMap) {
+    showView('周期对照')
+    fromPlans.value = plans
+  }
+})
 watch(
   [sectorLink, catalogLink],
   () => {
@@ -394,6 +413,11 @@ watch(
       const target = catalogLink.value
       if (target.news) reset()
       chooseScope(target.group)
+      if (target.periods) {
+        reset()
+        showView('周期对照')
+        fromPlans.value = true
+      }
       if (target.news) {
         newsScope.value = target.news
         extra.value = true
@@ -409,6 +433,9 @@ watch(
   { immediate: true },
 )
 function reset() {
+  comparisonReset.value++
+  fromPlans.value = false
+  filtersOpen.value = false
   sentence.value = ''
   showSentence.value = false
   editing.value = false
@@ -426,6 +453,11 @@ function reset() {
   group.value = industry.value = query.value = matter.value = upcoming.value = schedule.value = ''
   minScore.value = minCap.value = maxPE.value = maxVol.value = ''
   check.value = profit.value = watched.value = clear.value = false
+}
+function resetFilters() {
+  const keep = periods.value
+  reset()
+  if (keep) showView('周期对照')
 }
 function order(field: Field) {
   direction.value = sort.value === field ? !direction.value : true
@@ -541,7 +573,20 @@ function download() {
 }
 </script>
 <template>
-  <section class="card filter-card">
+  <section class="card filter-card" :class="{ 'period-filter': periods, folded: compactFilters }">
+    <div v-if="periods" class="between wrap filter-caption">
+      <span class="ellipsis">
+        {{ scopes.find((p) => p.id === scope)?.t }}
+        <b>{{ num(matches.rows.length, 0) }}</b> 只
+        <template v-if="industry || group || query || criteria || sentence || chartRules || depth || exclusion">
+          · 已筛选
+        </template>
+      </span>
+      <button class="btn sm" @click="filtersOpen = !filtersOpen" :aria-expanded="filtersOpen">
+        <SlidersHorizontal />
+        {{ filtersOpen ? '收起筛选' : '展开筛选' }}
+      </button>
+    </div>
     <div class="between wrap filter-top">
       <div class="segment scope" aria-label="股票范围">
         <button v-for="p in scopes" :key="p.id" @click="chooseScope(p.id)" :class="{ on: scope === p.id }">
@@ -602,7 +647,8 @@ function download() {
         保存到{{ active.name }}
       </button>
       <button class="icon sm" type="button" aria-label="取消保存方案" @click="editing = false"><X /></button>
-      <small>保留范围、条件、表格视图和排序。打开时使用最新数据。</small>
+      <small v-if="periods">保留范围、条件和周期对照页签。名次口径、分组和排序会重置。</small>
+      <small v-else>保留范围、条件、表格视图和排序。打开时使用最新数据。</small>
     </form>
     <div class="hint scope-hint" v-if="scope === 'extended' || scope === 'core'">
       <ShieldCheck />
@@ -643,7 +689,7 @@ function download() {
         <SlidersHorizontal />
         更多筛选 {{ criteria || '' }}
       </button>
-      <button class="btn" @click="reset">
+      <button class="btn" @click="resetFilters">
         <RefreshCcw />
         重置
       </button>
@@ -749,7 +795,7 @@ function download() {
     <div class="between wrap card-heading">
       <div class="tabs">
         <button
-          v-for="t in ['总览', '基本面', '趋势风险', '技术选股', '历史覆盖']"
+          v-for="t in ['总览', '周期对照', '基本面', '趋势风险', '技术选股', '历史覆盖']"
           :key="t"
           :class="{ on: view === t }"
           @click="showView(t)"
@@ -757,7 +803,7 @@ function download() {
           {{ t }}
         </button>
       </div>
-      <div class="rows wrap catalog-actions">
+      <div v-if="!periods" class="rows wrap catalog-actions">
         <small>{{ num(filtered.length, 0) }} 只</small>
         <button
           class="btn sm"
@@ -849,6 +895,15 @@ function download() {
       {{ error }}
       <button class="btn" @click="retry">重试</button>
     </div>
+    <HorizonBoard
+      v-else-if="periods && book"
+      :key="book.market + ':' + book.id + ':' + comparisonReset"
+      :book="book"
+      :rows="matches.rows"
+      :plans-only="fromPlans"
+      @reset="resetFilters"
+      @choose="fromPlans = $event === 'plans'"
+    />
     <div class="empty" v-else-if="!filtered.length">
       <ScanSearch />
       <h3>没有符合条件的股票</h3>
@@ -977,7 +1032,7 @@ function download() {
         </tbody>
       </table>
     </div>
-    <Pager v-model:page="page" v-model:size="size" :count="count" :total="filtered.length" />
+    <Pager v-if="!periods" v-model:page="page" v-model:size="size" :count="count" :total="filtered.length" />
     <WatchImport ref="importer" />
   </section>
   <div class="rows catalog-note">
@@ -1040,6 +1095,30 @@ function download() {
 }
 .filter-card {
   padding: 18px 21px;
+}
+.filter-caption {
+  display: none;
+}
+@media (max-width: 1240px) {
+  .period-filter.filter-card {
+    padding-block: 10px;
+  }
+  .period-filter .filter-caption {
+    display: flex;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--sub);
+  }
+  .filter-caption b {
+    color: var(--ink);
+    margin-left: 4px;
+  }
+  .period-filter .filter-top {
+    margin-top: 10px;
+  }
+  .period-filter.folded > :not(.filter-caption) {
+    display: none;
+  }
 }
 .filter-top {
   margin-bottom: 17px;
@@ -1301,6 +1380,14 @@ tr:hover .fixed-col {
   }
   .tabs {
     gap: 13px;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .tabs > button {
+    flex-shrink: 0;
   }
   .tabs > button {
     font-size: 13px;

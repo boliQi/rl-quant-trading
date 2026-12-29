@@ -79,6 +79,7 @@ export function viewQuote(m: Market, symbol: string, mark?: import('./types').Fi
 type CatalogFilter = {
   depth?: string
   exclusion?: string
+  periods?: boolean
   news?: 'clear' | 'empty' | 'partial' | 'unchecked'
 }
 export const catalogLink = ref<CatalogFilter & { group: string }>()

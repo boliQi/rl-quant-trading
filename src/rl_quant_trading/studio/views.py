@@ -63,6 +63,46 @@ def event_fields(snapshot, symbol):
     return fields
 
 
+def paired_ranks(state):
+    """Expose comparable relative places only for a complete, dated pool."""
+    if state.get("coverage", {}).get("provisional"):
+        return {}
+    grades = state.get("ratings", {})
+    a, b = (grades.get(str(h), {}) for h in HORIZONS)
+    n = len(a)
+    if not n or a.keys() != b.keys() or state.get("coverage", {}).get("rated") != n:
+        return {}
+    date = state.get("asOf")
+    if not date or any(
+        (state.get("rows", {}).get(s, {}).get("quote") or {}).get("date") != date for s in a
+    ):
+        return {}
+
+    def positions(ratings, source):
+        if source == "composite":
+            raw = {s: v.get("rank") for s, v in ratings.items()}
+        else:
+            raw = {
+                s: ((v.get("comparison") or {}).get("places") or {}).get("blend")
+                for s, v in ratings.items()
+            }
+        if any(type(x) is not int or x <= 0 for x in raw.values()) or len(set(raw.values())) != n:
+            return {}
+        if source == "composite":
+            return raw if max(raw.values()) == n else {}
+        return {s: i for i, s in enumerate(sorted(raw, key=raw.get), 1)}
+
+    first = positions(a, "composite")
+    second = positions(b, "composite")
+    if not first or not second:
+        return {}
+    short = positions(a, "blend")
+    long = positions(b, "blend")
+    if not short or not long:
+        return {s: [first[s], second[s]] for s in a}
+    return {s: [first[s], second[s], short[s], long[s]] for s in a}
+
+
 def compact(snapshot, symbol):
     row = snapshot["rows"][symbol]
     q, rpt = row["quote"], row["report"]
@@ -500,7 +540,12 @@ class Workspace:
         with self.lock:
             data = self.state(m)
             if m not in self.lists:
-                self.lists[m] = [compact(data, s) for s in data["rows"]]
+                rows = [compact(data, s) for s in data["rows"]]
+                paired = paired_ranks(data)
+                for row in rows:
+                    if row["symbol"] in paired:
+                        row["periodRanks"] = paired[row["symbol"]]
+                self.lists[m] = rows
             return {"market": m, "id": data["id"], "asOf": data["asOf"], "items": self.lists[m]}
 
     def search(self, query, preferred="cn"):

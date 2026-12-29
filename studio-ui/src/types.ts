@@ -634,6 +634,7 @@ export interface Plan {
   member?: boolean
 }
 export interface Stock {
+  periodRanks?: [number, number] | [number, number, number, number]
   patterns?: string[]
   gap5?: number
   gap20?: number
