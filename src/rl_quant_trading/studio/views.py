@@ -280,10 +280,11 @@ def preview_closes(db: Store, data, symbols):
         bars, _ = _price_window(db, data, symbol, full=False)
         if bars is None or not len(bars) or bars[-1, 0] != through:
             continue
-        recent = bars[-120:]
+        # N close-to-close moves need N + 1 observations, including the anchor.
+        recent = bars[-121:]
         if not (np.isfinite(recent[:, [4, 6]]) & (recent[:, [4, 6]] > 0)).all():
             continue
-        closes = np.round(recent[:, 6] * (recent[-1, 4] / recent[-1, 6]), 4)
+        closes = recent[:, 6] * (recent[-1, 4] / recent[-1, 6])
         series[symbol] = [[iso(d), float(price)] for d, price in zip(recent[:, 0], closes)]
         if len(calendar) and calendar[-1] == through:
             known = bars[np.isin(bars[:, 0], calendar)]

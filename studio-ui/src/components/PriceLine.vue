@@ -16,7 +16,20 @@ const gradient = 'stock' + useId().replace(/[^a-z0-9]/gi, '')
 const cursor = ref<number | null>(null)
 const area = ref<SVGSVGElement>()
 const compare = ref(!!props.primaryName)
-const bars = computed(() => props.values.slice(-props.days))
+const calendar = computed(() => props.benchmark.slice(-props.days - 1))
+const bars = computed(() => {
+  const prices = props.values.slice(-props.days - 1)
+  if (!calendar.value.length || props.primaryName) return prices
+  const first = calendar.value[0][0]
+  const aligned = prices.filter(([day]) => day >= first)
+  return aligned.length >= 2 ? aligned : prices.slice(-2)
+})
+const partial = computed(
+  () =>
+    !props.primaryName &&
+    (bars.value.length !== props.days + 1 ||
+      (calendar.value.length > 0 && bars.value.some((row, i) => row[0] !== calendar.value[i]?.[0]))),
+)
 const index = computed(() => {
   const byDate = new Map(props.benchmark)
   const pairs = bars.value.map(([day]) => byDate.get(day))
@@ -70,6 +83,7 @@ function step(delta: number) {
       <span>
         <i />
         {{ primaryName || '个股' }}
+        <small v-if="partial" title="区间有缺口或上市较晚，按图中实际首末收盘价比较">首尾</small>
         <b>{{ pct(moves[focus]) }}</b>
       </span>
       <button
@@ -219,6 +233,10 @@ function step(delta: number) {
 .legend b {
   font-weight: 600;
   color: var(--text);
+}
+.legend small {
+  font-size: 10.5px;
+  color: var(--gold);
 }
 .legend span,
 .legend button {

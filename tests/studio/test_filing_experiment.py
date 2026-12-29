@@ -180,8 +180,14 @@ def test_batch_preview_matches_detailed_prices_and_rejects_invalid_or_stale_rows
     result = views.preview_closes(store, state, symbols[:5])
     assert result["id"] == 3
     for s, points in result["series"].items():
-        assert len(points) == 120
-        assert points == [[r[0], r[4]] for r in views.chart(store, state, s)[-120:]]
+        assert len(points) == 121
+        expected = views.chart(store, state, s)[-121:]
+        assert [r[0] for r in points] == [r[0] for r in expected]
+        np.testing.assert_allclose(
+            [r[1] for r in points], [r[4] for r in expected], rtol=0, atol=0.00005
+        )
+        tape = store.series("us", s)
+        assert points[-1][1] / points[0][1] == pytest.approx(tape[-1, 6] / tape[-121, 6], abs=1e-10)
     assert (
         views.preview_closes(store, {**state, "asOf": "2026-12-28"}, [code])["series"][code] == []
     )

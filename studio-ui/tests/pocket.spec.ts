@@ -49,13 +49,13 @@ test('pocket preview, six sheets and one-time read-only delivery on loopback', a
         const chart = phone.locator('.phone-chart')
         await expect(chart).toBeVisible()
         await chart.getByRole('button', { name: '20日', exact: true }).tap()
-        await expect(chart.getByRole('slider')).toHaveAttribute('aria-valuemax', '19')
+        await expect(chart.getByRole('slider')).toHaveAttribute('aria-valuemax', '20')
         await chart.locator('.legend button').tap()
         await expect(chart.getByRole('slider')).toHaveAttribute('aria-label', '区间涨跌幅对比')
         await chart.getByRole('slider').tap({ position: { x: 12, y: 28 } })
         await expect(chart.locator('.chart-tip')).toBeVisible()
         await chart.getByRole('button', { name: '120日' }).tap()
-        await expect(chart.getByRole('slider')).toHaveAttribute('aria-valuemax', '119')
+        await expect(chart.getByRole('slider')).toHaveAttribute('aria-valuemax', '120')
         plots++
       }
       for (const width of [320, 375, 430]) {

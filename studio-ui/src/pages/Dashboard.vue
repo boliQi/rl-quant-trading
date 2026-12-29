@@ -32,6 +32,7 @@ import PlanCard from '../components/PlanCard.vue'
 import OpeningReview from '../components/OpeningReview.vue'
 import { useBoardOpening } from '../boardOpening'
 import PairReview from '../components/PairReview.vue'
+import MoveReview from '../components/MoveReview.vue'
 import Sparkline from '../components/Sparkline.vue'
 import { usePlanTrends } from '../trends'
 import MarketCards from '../components/MarketCards.vue'
@@ -259,20 +260,31 @@ function select(index: number) {
               <b>{{ num(basket.remaining, 0) }}</b>
             </span>
           </div>
-          <button class="link sort-shortcut" @click="inspectSorting(market, horizon)">
-            排序对照
-            <ChevronRight />
-          </button>
-          <PairReview
-            v-if="association && basket.items.length > 1"
-            :association="association"
-            :items="basket.items"
-            :strips="strips"
-          />
-          <button class="link" @click="go('screener')">
-            全部 {{ num(active.coverage.rated, 0) }} 只
-            <ChevronRight />
-          </button>
+          <div class="board-links">
+            <button class="link sort-shortcut" @click="inspectSorting(market, horizon)">
+              排序对照
+              <ChevronRight />
+            </button>
+            <MoveReview
+              v-if="plan"
+              :m="market"
+              :h="horizon"
+              :version="version"
+              :as-of="active.asOf"
+              :symbols="basket.items.map((p) => p.symbol)"
+              :selected="plan.symbol"
+            />
+            <PairReview
+              v-if="association && basket.items.length > 1"
+              :association="association"
+              :items="basket.items"
+              :strips="strips"
+            />
+            <button class="link" @click="go('screener')">
+              全部 {{ num(active.coverage.rated, 0) }} 只
+              <ChevronRight />
+            </button>
+          </div>
         </footer>
         <button
           v-if="test"
@@ -649,8 +661,17 @@ function select(index: number) {
 .board-foot .link {
   font-size: 12px;
 }
-.sort-shortcut {
+.board-links {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.board-links :deep(.link) {
+  font-size: 12px;
+  gap: 2px;
+  white-space: nowrap;
 }
 .test-note {
   display: flex;
@@ -1023,6 +1044,27 @@ function select(index: number) {
   }
 }
 @media (max-width: 510px) {
+  .board-links {
+    flex: 1 0 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .board-links :deep(.link) {
+    font-size: 11.5px;
+    min-height: 28px;
+  }
+  .board-foot {
+    row-gap: 3px;
+  }
+  .board-foot .rows:not(.open-summary) span:nth-child(3),
+  .board-foot .rows .split-line {
+    display: inline-block;
+  }
+  .board-foot .rows {
+    width: 100%;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
   .budget-name > span {
     display: none;
   }
@@ -1070,13 +1112,6 @@ function select(index: number) {
   }
   .board-foot .link svg {
     width: 12px;
-  }
-  .board-foot .rows {
-    gap: 2px;
-  }
-  .board-foot .rows b {
-    display: block;
-    margin: 0;
   }
   .plan-board .card-heading h2 .lucide {
     display: none;

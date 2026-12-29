@@ -52,6 +52,7 @@ import type { Detail, Horizon } from '../types'
 import NewsList from './NewsList.vue'
 import PlanDetail from './PlanDetail.vue'
 import PriceChart from './PriceChart.vue'
+import MoveReview from './MoveReview.vue'
 import HoldingWindows from './HoldingWindows.vue'
 import WatchButton from './WatchButton.vue'
 import CloseBell from './CloseBell.vue'
@@ -320,7 +321,16 @@ const facts = computed(() => {
           </template>
           <template v-if="tab === 'chart'">
             <div class="between wrap replay-link">
-              <small>按观察日期查看当时的 K 线和后续表现</small>
+              <MoveReview
+                v-if="detail.chart.length > 1"
+                :m="m"
+                :h="h"
+                :symbols="[options.symbol]"
+                :selected="options.symbol"
+                :version="detail.id"
+                :as-of="data.asOf"
+              />
+              <small v-else>按观察日期查看当时的 K 线和后续表现</small>
               <button class="link" @click="openReplay(m, detail.row.symbol)">
                 历史回放
                 <ChevronRight />

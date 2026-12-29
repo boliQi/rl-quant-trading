@@ -179,6 +179,12 @@ export const api = {
     request<Stock[]>('search?m=' + m + '&q=' + encodeURIComponent(q), undefined, signal),
   stock: (m: Market, symbol: string, signal?: AbortSignal) =>
     request<Detail>('stock?m=' + m + '&symbol=' + encodeURIComponent(symbol), undefined, signal),
+  sessionMoves: (m: Market, symbols: string[], version: number, signal: AbortSignal) =>
+    request<import('./sessionMoves').SessionData>(
+      'session_moves?' + new URLSearchParams({ m, symbols: symbols.join(','), version: String(version) }),
+      undefined,
+      signal,
+    ),
   previewCloses: (m: Market, symbols: string[], signal: AbortSignal) =>
     request<{
       id: number
@@ -217,6 +223,12 @@ export const api = {
   sortingReports: (m: Market, signal?: AbortSignal) =>
     request<{ report: import('./sorting').FilingResults | null }>(
       'sorting_reports?m=' + m,
+      undefined,
+      signal,
+    ).then((r) => r.report),
+  sortingSessions: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./sessionStudy').SessionReport | null }>(
+      'sorting_sessions?m=' + m,
       undefined,
       signal,
     ).then((r) => r.report),

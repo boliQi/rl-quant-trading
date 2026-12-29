@@ -63,11 +63,11 @@ def _trail(view, data, plan):
         return []
     if not _agrees(seq[-1, 4], plan["price"]):
         return []
-    last = seq[-120:]
+    last = seq[-121:]  # Include the prior close for a full 120-session change.
     if not all(math.isfinite(v) and v > 0 for v in last[:, 6]):
         return []
     factor = last[-1, 4] / last[-1, 6]
-    return [[iso(day), round(float(adjusted * factor), 4)] for day, adjusted in last[:, [0, 6]]]
+    return [[iso(day), float(adjusted * factor)] for day, adjusted in last[:, [0, 6]]]
 
 
 def _places(data, plan):

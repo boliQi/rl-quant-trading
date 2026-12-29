@@ -60,7 +60,7 @@ def test_public_projection_and_expiration(store, monkeypatch):
     cards = [p for group in market["groups"].values() for p in group["items"]]
     assert 1 <= len(cards) <= 10 and all(len(p["spark"]) == 40 for p in cards)
     assert secret not in raw
-    assert all(len(p["closes"]) == 120 and p["closes"][-1][0] == data["asOf"] for p in cards)
+    assert all(len(p["closes"]) == 121 and p["closes"][-1][0] == data["asOf"] for p in cards)
     assert all(p["comparison"]["places"]["blend"] == 5 for p in cards)
     assert market["index"]["series"][-1][0] == data["asOf"]
     stale = pocket.snapshot(view, NOW + timedelta(days=7))["markets"][0]

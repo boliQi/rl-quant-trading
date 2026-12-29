@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 UTC = timezone.utc
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HORIZONS = (5, 63)
-VERSION = "1.6"
+VERSION = "1.7"
 CALENDAR_YEARS = {2026, 2027}
 
 

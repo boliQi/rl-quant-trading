@@ -37,7 +37,7 @@ const chart = computed(() => {
   const first = props.strips[a] || [],
     second = props.strips[b] || []
   const map = new Map(second)
-  const points = first.filter((x) => map.has(x[0])).slice(-span.value)
+  const points = first.filter((x) => map.has(x[0])).slice(-span.value - 1)
   return { first: points, second: points.map(([d]) => [d, map.get(d)!] as Close) }
 })
 const key = computed(() => chosen.value?.a + '|' + chosen.value?.b)

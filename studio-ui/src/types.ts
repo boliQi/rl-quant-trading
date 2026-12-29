@@ -35,7 +35,15 @@ export type Num = number | null
 export type KeyMap<T> = Record<string, T>
 export type LibraryStudy = 'study' | 'joint' | 'events' | 'filing_study'
 export type LibraryAction =
-  'notices' | 'archive' | 'indices' | 'activity' | 'rates' | 'sorting' | 'sorting_reports' | LibraryStudy
+  | 'notices'
+  | 'archive'
+  | 'indices'
+  | 'activity'
+  | 'rates'
+  | 'sorting'
+  | 'sorting_reports'
+  | 'sorting_sessions'
+  | LibraryStudy
 export interface InventoryReport {
   id: number
   market: Market

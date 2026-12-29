@@ -255,7 +255,7 @@ test('pair matrix and comparison share one price preview and keep the watch list
   else await cells.first().click()
   await expect(table.locator('button[aria-pressed="true"]')).toHaveCount(2)
   await sheet.getByRole('button', { name: '20日', exact: true }).click()
-  await expect(sheet.getByRole('slider')).toHaveAttribute('aria-valuemax', '19')
+  await expect(sheet.getByRole('slider')).toHaveAttribute('aria-valuemax', '20')
   await page.setViewportSize({ width: 320, height: 688 })
   expect(await sheet.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)
   await page.keyboard.press('Escape')

@@ -3,8 +3,17 @@ import { computed } from 'vue'
 import { Clock3 } from '@lucide/vue'
 import { home, go, market } from '../state'
 import { markets, benchmarks, num, pct, shortDate, tone } from '../format'
+import type { MarketData } from '../types'
 import Sparkline from './Sparkline.vue'
 const items = computed(() => markets.map((m) => home.value!.markets[m]))
+function phase(d: MarketData) {
+  return d.stale ? '待更新' : d.coverage?.provisional ? '待核对' : d.clock.state
+}
+function hint(d: MarketData) {
+  const local = d.clock.local
+  const clock = '当地 ' + shortDate(local) + ' ' + local.slice(11, 16) + ' · ' + d.clock.state
+  return clock + (d.id ? '。指数与涨跌家数为 ' + d.asOf + ' 收盘数据。' : '')
+}
 </script>
 <template>
   <section class="markets" aria-label="切换研究市场">
@@ -13,6 +22,7 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
       :key="d.market"
       :aria-pressed="d.market === market"
       :class="['market-card card', { chosen: d.market === market }]"
+      :title="hint(d)"
       @click="go('home', d.market)"
     >
       <div class="between">
@@ -23,12 +33,13 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
         </div>
         <div
           class="rows idx-session"
-          :class="{ warn: d.stale || d.coverage?.provisional }"
-          :title="d.clock.local"
+          :class="{ warn: d.stale || d.coverage?.provisional, live: phase(d) === '交易中' }"
         >
-          <span v-if="d.id">{{ shortDate(d.asOf) }}</span>
-          <span class="dot"></span>
-          {{ d.stale ? '待更新' : d.coverage?.provisional ? '待核对' : d.clock.state }}
+          <time v-if="d.id" :datetime="d.asOf">{{ shortDate(d.asOf) }} 收盘</time>
+          <span v-if="phase(d) !== '已收盘' || !d.id" class="state">
+            <i />
+            {{ phase(d) }}
+          </span>
         </div>
       </div>
       <div v-if="d.id" class="idx-body">
@@ -75,9 +86,13 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
         </div>
         <span class="down">跌 {{ num(d.breadth.down, 0) }}</span>
       </div>
-      <div v-if="d.id" class="mobile-session" :class="{ warn: d.stale || d.coverage?.provisional }">
-        <span>{{ shortDate(d.asOf) }}</span>
-        <span>{{ d.stale ? '待更新' : d.coverage?.provisional ? '待核对' : d.clock.state }}</span>
+      <div
+        v-if="d.id"
+        class="mobile-session"
+        :class="{ warn: d.stale || d.coverage?.provisional, live: phase(d) === '交易中' }"
+      >
+        <time :datetime="d.asOf">{{ shortDate(d.asOf) }} 收</time>
+        <span v-if="phase(d) !== '已收盘'">{{ phase(d) === '午间休市' ? '午休' : phase(d) }}</span>
       </div>
     </button>
   </section>
@@ -159,13 +174,32 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
 }
 .idx-session {
   font-size: 11.5px;
-  color: var(--muted);
-  gap: 6px;
+  color: var(--sub);
+  gap: 9px;
   white-space: nowrap;
 }
-.idx-session .dot {
-  width: 3px;
-  height: 3px;
+.idx-session .state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 540;
+}
+.state i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.live .state,
+.mobile-session.live span {
+  color: var(--brand);
+  font-weight: 620;
+}
+.live .state i {
+  box-shadow: 0 0 0 3px var(--brand-bg);
+}
+.idx-session.warn {
+  color: var(--gold);
 }
 .mobile-session {
   display: none;
@@ -255,6 +289,16 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
     font-size: 15px;
   }
 }
+@media (max-width: 960px) and (min-width: 701px) {
+  .idx-session {
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    line-height: 1.32;
+    gap: 2px;
+    min-height: 32px;
+  }
+}
 @media (max-width: 880px) {
   .idx-breadth {
     font-size: 11px;
@@ -262,9 +306,6 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   }
   .market-card {
     padding: 13px;
-  }
-  .idx-session span {
-    display: none;
   }
   .idx-chart {
     width: 35%;
@@ -334,6 +375,13 @@ const items = computed(() => markets.map((m) => home.value!.markets[m]))
   .idx-pct {
     font-size: 11.5px;
     gap: 3px;
+  }
+}
+@media (max-width: 359px) {
+  .mobile-session {
+    flex-wrap: wrap;
+    font-size: 9.5px;
+    gap: 2px;
   }
 }
 </style>

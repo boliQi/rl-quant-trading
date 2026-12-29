@@ -57,7 +57,11 @@ export function usePlanTrends(basket: ComputedRef<Basket>) {
   const recent = computed(() =>
     Object.fromEntries(
       Object.entries(strips.value).map(([s, v]) => {
-        const points = v.slice(-20).map((x) => x[1])
+        const floor = active.value?.index?.series?.at(-21)?.[0]
+        const points = v
+          .slice(-21)
+          .filter(([day]) => !floor || day >= floor)
+          .map((x) => x[1])
         const change = points.length > 1 && points[0] > 0 ? points.at(-1)! / points[0] - 1 : null
         return [s, { points, change }]
       }),

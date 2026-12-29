@@ -64,6 +64,7 @@ const names: Record<LibraryAction, string> = {
   filing_study: '公告分类对照',
   sorting: '量价排序对照',
   sorting_reports: '财报增量对照',
+  sorting_sessions: '隔夜与日内对照',
 }
 const groups = ['archive', 'notices', 'indices', 'activity', 'rates'] as const
 const studies: LibraryStudy[] = ['study', 'joint', 'events', 'filing_study']
@@ -77,6 +78,7 @@ const feed = computed(() => ({ cn: '融资融券', hk: '申报淡仓', us: '场�
 const descriptions = computed<Record<LibraryAction, string>>(() => ({
   sorting: '按三个股票范围比较各方法，离线重算两个持有期及短期换手。',
   sorting_reports: '按实际披露日期比较盈利质量、增长和两者合用对排名的影响。',
+  sorting_sessions: '比较隔夜和日内信号，分开核算下单前的跳空与持有期涨跌。',
   rates:
     '联网更新三地共用的利率、国债收益率和参考汇率。更新后，前台每日刷新会一并核对，按北京时间每天最多自动检查一次。查看历史环境对照还需要本机的指数行情。',
   notices:
