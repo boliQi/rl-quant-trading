@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
@@ -116,6 +116,54 @@ def test_dual_horizon_allocation_is_cash_bounded_and_diverse():
 def test_risk_preference_rejects_invalid_numbers(bad):
     with pytest.raises(ValueError):
         preferences(bad)
+
+
+def test_opening_retires_amounts_without_promoting_observations_or_swapping_horizons():
+    candidates = {
+        str(h): [plan(f"{600000 + i}.SH", h=h, sector=f"行业{i}") for i in range(15)]
+        for h in (5, 63)
+    }
+    # An unaffordable first slot and a long-only block used to replace
+    # funded names as soon as the entire market opened.
+    candidates["63"][0]["lot"] = 1_000_000
+    candidates["63"][1]["blockers"] = ["观察"]
+    snapshot = {"market": "cn", "candidates": candidates, "diagnostics": {"5": {}, "63": {}}}
+    backup = deepcopy(snapshot)
+    opening = datetime.fromisoformat(candidates["63"][0]["opening"])
+    prefs = defaults()
+    before = allocate(snapshot, prefs, opening - timedelta(microseconds=1))
+    assert before["63"]["items"][0]["symbol"] == "600002.SH"
+    assert before["63"]["loss"] > 0 and before["63"]["remaining"] < before["63"]["budget"]
+    for now in (opening, opening + timedelta(hours=4), opening + timedelta(days=1)):
+        after = allocate(snapshot, prefs, now)
+        for h in ("63", "5"):
+            group = after[h]
+            old = before[h]["items"]
+            assert [p["symbol"] for p in group["items"]] == [p["symbol"] for p in old]
+            assert group["remaining"] == group["budget"] and group["loss"] == 0
+            for p in group["items"]:
+                info = p["sizing"]
+                assert info["limitLabel"] == "已过期"
+                assert all(
+                    info[k] == 0 for k in ("shares", "loss", "cost", "exposure", "riskBudget")
+                )
+    assert snapshot == backup
+    prefs["skipSectors"] = ["行业2"]
+    assert all(p["sector"] != "行业2" for p in allocate(snapshot, prefs, opening)["63"]["items"])
+
+
+def test_mixed_dates_do_not_restore_expired_slots():
+    old = plan("600002.SH", h=63)
+    fresh = dict(plan(h=5), opening="2026-12-29T09:30:00+08:00")
+    snapshot = {
+        "market": "cn",
+        "candidates": {"63": [old], "5": [fresh]},
+        "diagnostics": {"5": {}, "63": {}},
+    }
+    at = datetime.fromisoformat(old["opening"])
+    result = allocate(snapshot, defaults(), at)
+    assert result["5"]["items"][0]["sizing"]["shares"] > 0
+    assert result["63"]["items"][0]["sizing"]["shares"] == 0
 
 
 def test_adverse_diagnostics_reduce_simulation_risk():

@@ -12,7 +12,7 @@ import {
 } from '@lucide/vue'
 import { api } from '../api'
 import { csv } from '../data'
-import { dt, horizonName, num, pct, price, tone } from '../format'
+import { dt, horizonName, pct, price, tone } from '../format'
 import { active, horizon, market, time, version, inspectSorting } from '../state'
 import {
   outcomes,
@@ -20,13 +20,15 @@ import {
   sources,
   counts,
   evidenceLabel,
+  openingPrice,
   exportRows,
   marker,
   type Review,
   type EditionKey,
 } from '../opening'
 
-defineProps<{ compact?: boolean }>()
+const props = defineProps<{ compact?: boolean; edition?: EditionKey }>()
+const emit = defineEmits<{ reviewed: [value: Review] }>()
 const title = useId()
 const dialog = ref<HTMLDialogElement>()
 const shown = ref(false)
@@ -53,11 +55,6 @@ const cross = computed(() => {
 })
 const checkAt = computed(() => result.value?.checkAgain || result.value?.checkFrom)
 const checkPaused = computed(() => !!checkAt.value && Date.parse(checkAt.value) > time.value.getTime())
-function openingPrice(x: number | null) {
-  return market.value === 'us' && x != null && Math.abs(x * 100 - Math.round(x * 100)) > 1e-6
-    ? num(x, 4)
-    : price(x, market.value)
-}
 const cooldown = computed(
   () => !!result.value?.retryAt && Date.parse(result.value.retryAt) > time.value.getTime(),
 )
@@ -81,7 +78,7 @@ const detail = computed(() => {
   return parts.join('，') + '。区间内也不能保证成交。'
 })
 let pending: AbortController | undefined
-async function load(day = '', live: boolean | 'verify' = false) {
+async function load(day = '', live: boolean | 'verify' = false, preferred: EditionKey = 'first') {
   pending?.abort()
   const req = new AbortController()
   pending = req
@@ -92,7 +89,7 @@ async function load(day = '', live: boolean | 'verify' = false) {
   if (!live) {
     sourcesOpen.value = false
     result.value = undefined
-    tab.value = 'first'
+    tab.value = preferred
   }
   try {
     const response = await api.opening(market.value, horizon.value, version.value, day, live, req.signal)
@@ -100,6 +97,7 @@ async function load(day = '', live: boolean | 'verify' = false) {
     if (response.id !== version.value) throw Error('数据已变更，请重新打开')
     if ('lists' in response) {
       result.value = response
+      emit('reviewed', response)
       if (live === 'verify') sourcesOpen.value = true
       if (!response.lists[tab.value]) tab.value = 'first'
     } else result.value = undefined
@@ -116,8 +114,9 @@ async function show() {
   shown.value = true
   await nextTick()
   dialog.value?.showModal()
-  void load()
+  void load('', false, props.edition)
 }
+defineExpose({ show })
 function dismiss() {
   dialog.value?.close()
 }
@@ -366,15 +365,15 @@ onBeforeUnmount(clear)
               <template v-if="reviewing">
                 <div class="price evidence">
                   <small>{{ result.source === 'daily' ? '快照' : '腾讯快照' }}</small>
-                  <b v-if="p.evidence?.quote != null">{{ openingPrice(p.evidence.quote) }}</b>
+                  <b v-if="p.evidence?.quote != null">{{ openingPrice(p.evidence.quote, market) }}</b>
                   <span v-else>
                     {{ p.evidence?.quoteIssue ? outcomes[p.evidence.quoteIssue] : '缺报价' }}
                   </span>
                 </div>
                 <div class="range evidence">
                   <small>{{ result.source === 'daily' ? '本机日线' : 'Yahoo 日线' }}</small>
-                  <b v-if="p.evidence?.daily != null">{{ openingPrice(p.evidence.daily) }}</b>
-                  <b v-else-if="!p.evidence && p.open != null">{{ openingPrice(p.open) }}</b>
+                  <b v-if="p.evidence?.daily != null">{{ openingPrice(p.evidence.daily, market) }}</b>
+                  <b v-else-if="!p.evidence && p.open != null">{{ openingPrice(p.open, market) }}</b>
                   <span v-else>
                     {{ p.evidence?.dailyIssue ? outcomes[p.evidence.dailyIssue] : '缺日线' }}
                   </span>
@@ -383,7 +382,7 @@ onBeforeUnmount(clear)
               <template v-else>
                 <div class="price">
                   <b>
-                    {{ openingPrice(p.open) }}
+                    {{ openingPrice(p.open, market) }}
                   </b>
                   <small :class="tone(p.gap && Math.abs(p.gap) >= 0.00005 ? p.gap : 0)" v-if="p.open != null">
                     {{ pct(p.gap) }}

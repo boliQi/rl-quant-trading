@@ -195,7 +195,17 @@ async function poll() {
       !home.value ||
       status.revision !== home.value.revision ||
       markets.some((m) => status.versions[m] !== home.value?.markets[m].id)
-    if ((updated || Date.now() - lastLoaded > 60_000 || offline.value) && !isLoading.value) await load(true)
+    const sinceLoad = Date.now() - lastLoaded
+    // Use the server's clock plus elapsed time. An unchanged version also
+    // needs a fresh basket when its first opening window has elapsed.
+    const asOf = Date.parse(home.value?.now || '')
+    const opened = markets.some((m) => {
+      const check = home.value?.markets[m]?.preopen
+      if (check?.status !== 'ready') return false
+      const at = Date.parse(check.opening)
+      return asOf < at && at <= asOf + sinceLoad
+    })
+    if ((updated || opened || sinceLoad > 60_000 || offline.value) && !isLoading.value) await load(true)
     if (old?.running && !status.job.running && old.id === status.job.id) {
       if (Object.keys(status.job.errors).length) expandedJob.value = true
       else {

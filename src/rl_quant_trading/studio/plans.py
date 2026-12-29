@@ -375,7 +375,7 @@ def size(
         "cost": round(unit * shares, 2),
         "loss": round(loss * shares, 2),
         "exposure": rounded(unit * shares / total if total else 0),
-        "riskBudget": round(risk, 2),
+        "riskBudget": 0.0 if expired else round(risk, 2),
         "oneLot": round(unit * lot, 2),
         "step": step,
         "reason": reason,
@@ -390,6 +390,12 @@ def expired(plan, now: datetime):
 def allocate(snapshot: dict, prefs: dict, now: datetime, *, inventory=None):
     """Single-market plan. Respect a common cash pool and avoid dual-horizon overlap."""
     market = snapshot["market"]
+    # At the first open, all slots in a dated plan expire together. Select
+    # with the same cash and issuer priority as just before that instant.
+    # Zeroing shares before selection would reshuffle watch-only and funded
+    # names. Mixed-date inputs keep the individual per-plan guard below.
+    openings = {p["opening"] for h in ("63", "5") for p in snapshot["candidates"].get(h, [])}
+    closed = len(openings) == 1 and now >= datetime.fromisoformat(next(iter(openings)))
     used, sectors = {v["issuer"] for v in inventory["items"]} if inventory else set(), Counter()
     sector_cost = Counter()
     total = prefs["budget"][market]
@@ -415,7 +421,7 @@ def allocate(snapshot: dict, prefs: dict, now: datetime, *, inventory=None):
                 plan,
                 prefs,
                 remaining,
-                expired=expired(plan, now),
+                expired=not closed and expired(plan, now),
                 risk_left=risk_left,
                 sector_left=sector_limit - sector_cost[plan["sector"]],
                 inventory=inventory,
@@ -452,4 +458,10 @@ def allocate(snapshot: dict, prefs: dict, now: datetime, *, inventory=None):
             used.add(item["issuer"])
             sectors[item["sector"]] += 1
             plans.append(item)
+    if closed:
+        for basket in output.values():
+            basket["remaining"] = basket["budget"]
+            basket["loss"] = 0.0
+            for item in basket["items"]:
+                item["sizing"] = size(item, prefs, expired=True, inventory=inventory)
     return output

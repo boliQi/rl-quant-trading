@@ -30,6 +30,7 @@ import { armNames } from '../long'
 import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
 import OpeningReview from '../components/OpeningReview.vue'
+import { useBoardOpening } from '../boardOpening'
 import PairReview from '../components/PairReview.vue'
 import Sparkline from '../components/Sparkline.vue'
 import { usePlanTrends } from '../trends'
@@ -60,9 +61,11 @@ const expired = computed(
   () =>
     !!basket.value?.items.length && basket.value.items.every((item) => item.sizing.limitLabel === '已过期'),
 )
+const review = ref<InstanceType<typeof OpeningReview>>()
+const { board, notice, reviewed } = useBoardOpening(basket, expired)
 const guidance = computed(() => {
   const diag = basket.value.diagnostic
-  if (expired.value) return '首次开盘窗口已过，保留原名单供复盘'
+  if (expired.value) return notice.value
   if (active.value.stale) return '行情待补齐，保留上一期观察名单'
   if (!diag.scale) return (diag.notes[0] || '完整周期较少') + '，暂停模拟建仓'
   if (!funded.value) return plan.value?.sizing?.reason || '本期没有可安排的模拟仓位'
@@ -125,7 +128,7 @@ function select(index: number) {
             <ArrowRight />
             <span>{{ planDate(plan.expires, plan.asOf) }} 复盘</span>
           </div>
-          <OpeningReview compact v-if="plan" />
+          <OpeningReview ref="review" compact v-if="plan" :edition="board?.edition" @reviewed="reviewed" />
           <button class="budget-link" @click="go('settings')" title="调整模拟资金和风险预算">
             <span class="budget-name">
               <span>周期</span>
@@ -138,8 +141,10 @@ function select(index: number) {
         <button
           class="test-note"
           :class="{ caution: !funded || basket.diagnostic.notes.length }"
-          @click="go('validation')"
-          :title="basket.diagnostic.notes.join('、')"
+          @click="expired ? review?.show() : go('validation')"
+          :title="
+            expired ? '查看盘前名单和首日开盘价，不能据此推断实际成交' : basket.diagnostic.notes.join('、')
+          "
         >
           <TriangleAlert v-if="!funded || basket.diagnostic.notes.length" />
           <ShieldCheck v-else />
@@ -148,7 +153,7 @@ function select(index: number) {
             {{ guidance }}
           </span>
           <span class="rows push">
-            验证详情
+            {{ expired ? '核对详情' : '验证详情' }}
             <ChevronRight />
           </span>
         </button>
@@ -159,7 +164,7 @@ function select(index: number) {
             <span>综合分</span>
             <span>开盘观察区间</span>
             <span class="mini-series">20 日走势</span>
-            <span>模拟股数</span>
+            <span>{{ board ? '开盘核对' : expired ? '计划状态' : '模拟股数' }}</span>
             <span></span>
           </div>
           <button
@@ -212,7 +217,16 @@ function select(index: number) {
               />
               <span v-else>—</span>
             </span>
-            <span v-if="item.sizing.shares" class="quantity">
+            <span
+              v-if="board"
+              class="quantity checked-open"
+              :class="{ warn: board.cells[i].warning }"
+              :title="board.cells[i].tip"
+            >
+              <b>{{ board.cells[i].value || board.cells[i].label }}</b>
+              <small>{{ board.cells[i].value ? board.cells[i].label : board.cells[i].role }}</small>
+            </span>
+            <span v-else-if="item.sizing.shares" class="quantity">
               <b>{{ num(item.sizing.shares, 0) }}</b>
               <small>{{ pct(item.sizing.exposure, 1, false, false) }}</small>
             </span>
@@ -229,7 +243,12 @@ function select(index: number) {
           <button class="btn" @click="go('screener')">浏览候选池</button>
         </div>
         <footer class="board-foot">
-          <div class="rows">
+          <div class="rows open-summary" v-if="expired">
+            <span v-if="board?.known">{{ board.summary }}</span>
+            <i v-if="board?.known" class="split-line"></i>
+            <span>仅供复盘，不代表成交</span>
+          </div>
+          <div v-else class="rows">
             <span>
               模拟占用
               <b>{{ num(basket.budget - basket.remaining, 0) }}</b>
@@ -562,6 +581,26 @@ function select(index: number) {
 }
 .quantity small {
   color: var(--muted);
+}
+.checked-open b {
+  font-size: 12px;
+  font-weight: 600;
+}
+.checked-open {
+  min-width: 0;
+}
+.checked-open b,
+.checked-open small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.checked-open.warn b {
+  color: var(--gold);
+}
+.board-foot .open-summary {
+  flex-wrap: wrap;
+  gap: 3px 7px;
 }
 .quote b,
 .quantity b {
@@ -978,7 +1017,7 @@ function select(index: number) {
     margin-inline: 12px;
     font-size: 11px;
   }
-  .board-foot .rows span:nth-child(3),
+  .board-foot .rows:not(.open-summary) span:nth-child(3),
   .board-foot .split-line {
     display: none;
   }
@@ -1011,6 +1050,10 @@ function select(index: number) {
   .quantity .pill {
     padding-inline: 4px;
     font-size: 11px;
+  }
+  .quantity.checked-open b,
+  .quantity.checked-open small {
+    font-size: 10.75px;
   }
   .quote b,
   .quantity b {

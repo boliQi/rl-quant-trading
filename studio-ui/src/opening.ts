@@ -1,4 +1,5 @@
-import type { Market } from './types'
+import type { Market, Plan } from './types'
+import { num, price } from './format'
 
 export const entryLabels = {
   direct: '首日开盘',
@@ -129,6 +130,37 @@ export interface Review {
   lists: { first: OpeningList; latest?: OpeningList }
 }
 export type OpeningResponse = Review | { id: number; dates: [] }
+
+export function openingPrice(x: number | null, market: Market) {
+  return market === 'us' && x != null && Math.abs(x * 100 - Math.round(x * 100)) > 1e-6
+    ? num(x, 4)
+    : price(x, market)
+}
+
+// Never borrow a more favourable edition for one row. Only map a whole
+// published list if the sequence, dates, close and both limits still match.
+export function boardEdition(data: Review, items: Plan[]): EditionKey | undefined {
+  if (!items.length || data.source === 'pending') return
+  const edition: EditionKey = data.lists.latest ? 'latest' : 'first'
+  const group = data.lists[edition]
+  if (!group || group.items.length !== items.length) return
+  if (
+    items.every((p, i) => {
+      const row = group.items[i]
+      return (
+        p.asOf === data.day &&
+        p.entry === data.entry &&
+        p.expires === data.expires &&
+        Date.parse(p.opening) === Date.parse(data.opening) &&
+        p.symbol === row.symbol &&
+        p.price === row.price &&
+        p.levels.low === row.low &&
+        p.levels.high === row.high
+      )
+    })
+  )
+    return edition
+}
 
 export function marker(p: OpeningRow) {
   const x = p.open ?? p.price
