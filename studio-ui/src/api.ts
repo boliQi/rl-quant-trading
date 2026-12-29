@@ -253,6 +253,12 @@ export const api = {
       if (r.report && r.report.market !== m) throw new Error('市场已切换，请重试')
       return r.report
     }),
+  rankChanges: (m: Market, h: Horizon, day: string, signal?: AbortSignal) =>
+    request<import('./rankChanges').RankChanges>(
+      'rank_changes?' + new URLSearchParams({ m, h, day }),
+      undefined,
+      signal,
+    ),
   rankGroups: (m: Market, h: Horizon, day: string, signal?: AbortSignal) =>
     request<{ id: number; report: import('./rankGroups').RankReport | null }>(
       'rank_groups?' + new URLSearchParams({ m, h, day }),

@@ -219,6 +219,10 @@ class Service(ThreadingHTTPServer):
                 data.get("symbols", "").split(","),
                 int(data.get("version", "0")),
             )
+        if route == "rank_changes":
+            from .rank_changes import read
+
+            return read(view.db, view.state(m), int(data.get("h", 0)), data.get("day", ""))
         if route == "rank_groups":
             from .rank_groups import track
 

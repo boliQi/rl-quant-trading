@@ -207,7 +207,7 @@ function select(index: number) {
           <ShieldCheck v-else />
           <span class="risk-copy">
             <b>{{ expired ? '已过期' : funded ? '近期验证' : '仅观察' }}</b>
-            {{ guidance }}
+            <span class="risk-text">{{ guidance }}</span>
           </span>
           <span class="rows push">
             {{ expired ? '核对详情' : '验证详情' }}
@@ -414,6 +414,14 @@ function select(index: number) {
               title="查看本期候选在 5 日与 63 日排名中的位置"
             >
               周期对照
+              <ChevronRight />
+            </button>
+            <button
+              class="link"
+              @click="openGroup('rated', { changes: true })"
+              title="查看本期候选相对前期的名次变化"
+            >
+              排名变化
               <ChevronRight />
             </button>
             <button
@@ -1380,12 +1388,35 @@ function select(index: number) {
 @media (max-width: 510px) {
   .board-links {
     flex: 1 0 100%;
-    justify-content: space-between;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-block: 4px;
   }
   .board-links :deep(.link) {
+    justify-content: center;
     font-size: 11.5px;
-    min-height: 28px;
+    min-height: 33px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .board-links :deep(.link svg) {
+    display: none;
+  }
+  .test-note {
+    display: grid;
+    grid-template-columns: 16px 1fr auto;
+    gap: 4px 6px;
+    padding: 9px 11px;
+    font-size: 12px;
+  }
+  .risk-copy {
+    display: contents;
+  }
+  .test-note .risk-text {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    line-height: 1.55;
   }
   .board-foot {
     row-gap: 3px;

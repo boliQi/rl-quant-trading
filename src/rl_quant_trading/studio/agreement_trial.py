@@ -2,17 +2,11 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-from hashlib import sha256
-from pathlib import Path
-
 import numpy as np
 
-from . import rank_agreement as match, session_trial as trial
+from . import rank_agreement as match, rank_trial_cli, session_trial as trial
 from .external_trial import _identity
-from .markets import HORIZONS, MARKETS, iso
-from .store import Store
+from .markets import HORIZONS, iso
 
 
 def histories(p, ranks, *, check=None):
@@ -169,27 +163,7 @@ def evaluate(p, member, *, funds=None, receipts=None, progress=None, check=None)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="比较两个持有期的同日排名，不改写推荐")
-    parser.add_argument("--root", type=Path, default=Path("data/studio"))
-    parser.add_argument("--market", choices=MARKETS, required=True)
-    parser.add_argument("--wide", action="store_true", help="使用当前股票池，默认按各期历史成分")
-    parser.add_argument("--chart", type=Path, help="基准基金的原始 JSON 文件")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args(argv)
-    if args.output.exists():
-        parser.error("请指定新的结果文件")
-    p, member = trial.rt.inputs(args.root, args.market, args.wide)
-    funds = trial.rank_controls.fund_bars(p, args.chart)
-    books = {"base": None}
-    if args.market == "us" and not args.wide:
-        books["lag5"] = trial.exchange_exits.schedule(p, member, 5, Store(args.root / "history"))[0]
-    result = evaluate(p, member, funds=funds, receipts=books, progress=print)
-    if args.chart:
-        result["fundSha256"] = sha256(args.chart.read_bytes()).hexdigest()
-    buf = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x", encoding="utf8") as stream:
-        stream.write(buf)
+    rank_trial_cli.run(argv, "比较两个持有期的同日排名，不改写推荐", evaluate)
 
 
 if __name__ == "__main__":

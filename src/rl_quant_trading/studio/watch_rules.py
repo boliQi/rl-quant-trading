@@ -21,7 +21,7 @@ THRESHOLDS = ("above", "below", "gain", "loss")
 
 CHOICES = {
     "scope": ("all", "traded", "core", "extended", "rated", "unrated"),
-    "view": ("总览", "基本面", "趋势风险", "历史覆盖", "技术选股", "周期对照"),
+    "view": ("总览", "基本面", "趋势风险", "历史覆盖", "技术选股", "周期对照", "排名变化"),
     "depth": ("", "empty", "short", "126", "252", "756", "1260", "2520", "old"),
     "sort": (
         "price",

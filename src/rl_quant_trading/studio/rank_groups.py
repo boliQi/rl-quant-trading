@@ -198,7 +198,7 @@ def _window(market, h, day, recorded):
     }
 
 
-def _select(db, market, h, now, through, selected):
+def _select(db, market, h, now, through, selected, *, latest=False):
     valid = []
     with db.db() as con:
         rows = con.execute(
@@ -215,11 +215,12 @@ def _select(db, market, h, now, through, selected):
                 valid.append({**w, "created": updated})
         if not valid:
             return None, []
-        current = (
-            next((x for x in valid if x["day"] == selected), None)
-            if selected
-            else next((x for x in valid if x["entry"] <= through), valid[0])
-        )
+        if selected:
+            current = next((x for x in valid if x["day"] == selected), None)
+        elif latest:
+            current = valid[0]
+        else:
+            current = next((x for x in valid if x["entry"] <= through), valid[0])
         if not current:
             raise ValueError("找不到这期全池名次")
         row = con.execute(

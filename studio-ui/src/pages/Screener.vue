@@ -46,7 +46,9 @@ import WatchButton from '../components/WatchButton.vue'
 import Pager from '../components/Pager.vue'
 
 const HorizonBoard = defineAsyncComponent(() => import('../components/HorizonBoard.vue'))
-const periods = computed(() => view.value === '周期对照')
+const RankChanges = defineAsyncComponent(() => import('../components/RankChanges.vue'))
+const shifts = computed(() => view.value === '排名变化')
+const periods = computed(() => view.value === '周期对照' || shifts.value)
 const fromPlans = ref(false)
 const filtersOpen = ref(false)
 const comparisonReset = ref(0)
@@ -393,11 +395,11 @@ function starPage() {
 }
 watch([page, filtered], () => table.value?.scrollTo(0, 0))
 watch(market, () => {
-  const keepMap = periods.value
+  const keepMap = periods.value ? view.value : ''
   const plans = fromPlans.value
   reset()
   if (keepMap) {
-    showView('周期对照')
+    showView(keepMap)
     fromPlans.value = plans
   }
 })
@@ -413,9 +415,9 @@ watch(
       const target = catalogLink.value
       if (target.news) reset()
       chooseScope(target.group)
-      if (target.periods) {
+      if (target.periods || target.changes) {
         reset()
-        showView('周期对照')
+        showView(target.changes ? '排名变化' : '周期对照')
         fromPlans.value = true
       }
       if (target.news) {
@@ -455,9 +457,9 @@ function reset() {
   check.value = profit.value = watched.value = clear.value = false
 }
 function resetFilters() {
-  const keep = periods.value
+  const keep = periods.value ? view.value : ''
   reset()
-  if (keep) showView('周期对照')
+  if (keep) showView(keep)
 }
 function order(field: Field) {
   direction.value = sort.value === field ? !direction.value : true
@@ -647,7 +649,8 @@ function download() {
         保存到{{ active.name }}
       </button>
       <button class="icon sm" type="button" aria-label="取消保存方案" @click="editing = false"><X /></button>
-      <small v-if="periods">保留范围、条件和周期对照页签。名次口径、分组和排序会重置。</small>
+      <small v-if="shifts">保留范围、筛选条件和排名变化页签。比较日期、口径和异动筛选会重置。</small>
+      <small v-else-if="periods">保留范围、条件和周期对照页签。名次口径、分组和排序会重置。</small>
       <small v-else>保留范围、条件、表格视图和排序。打开时使用最新数据。</small>
     </form>
     <div class="hint scope-hint" v-if="scope === 'extended' || scope === 'core'">
@@ -795,7 +798,7 @@ function download() {
     <div class="between wrap card-heading">
       <div class="tabs">
         <button
-          v-for="t in ['总览', '周期对照', '基本面', '趋势风险', '技术选股', '历史覆盖']"
+          v-for="t in ['总览', '周期对照', '排名变化', '基本面', '趋势风险', '技术选股', '历史覆盖']"
           :key="t"
           :class="{ on: view === t }"
           @click="showView(t)"
@@ -895,6 +898,17 @@ function download() {
       {{ error }}
       <button class="btn" @click="retry">重试</button>
     </div>
+    <RankChanges
+      v-else-if="shifts && book"
+      :key="book.market + ':move:' + book.id + ':' + comparisonReset"
+      :book="book"
+      :rows="matches.rows"
+      :scope="scope"
+      :plans-only="fromPlans"
+      @reset="resetFilters"
+      @include-all="chooseScope('all')"
+      @choose="fromPlans = $event === 'plans'"
+    />
     <HorizonBoard
       v-else-if="periods && book"
       :key="book.market + ':' + book.id + ':' + comparisonReset"

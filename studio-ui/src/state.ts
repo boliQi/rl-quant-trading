@@ -80,6 +80,7 @@ type CatalogFilter = {
   depth?: string
   exclusion?: string
   periods?: boolean
+  changes?: boolean
   news?: 'clear' | 'empty' | 'partial' | 'unchecked'
 }
 export const catalogLink = ref<CatalogFilter & { group: string }>()
