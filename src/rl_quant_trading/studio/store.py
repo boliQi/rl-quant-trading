@@ -317,6 +317,18 @@ class Store:
                     "INSERT OR IGNORE INTO editions VALUES (?,?,?,?,?,?)",
                     (key, day, entry["horizon"], when, cursor.lastrowid, pack(entry)),
                 )
+                # Keep one separate, quantity-free version for the opening review.
+                # A last-minute rerun must never rewrite the first edition.
+                if snapshot.get("mode") != "inspect" and not snapshot.get("coverage", {}).get(
+                    "provisional"
+                ):
+                    from . import opening_review
+
+                    latest = opening_review.brief(entry, when, cursor.lastrowid)
+                    con.execute(
+                        "INSERT OR REPLACE INTO records VALUES (?,?,?,?,?)",
+                        (opening_review.LATEST, key, opening_review.key(entry), when, pack(latest)),
+                    )
             if (
                 (rankings or comparisons)
                 and not snapshot.get("coverage", {}).get("provisional")

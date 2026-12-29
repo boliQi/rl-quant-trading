@@ -181,6 +181,7 @@ export type ExitStudy = {
   >
 }
 export type Tape = {
+  entryReview?: Record<Horizon, import('./opening').EntryStudy>
   exitReview?: Record<Horizon, ExitStudy>
   holding?: Record<Horizon, Record<'five' | 'ten', IntervalTest>>
   holdingNote?: string

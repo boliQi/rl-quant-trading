@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import RankingLog from './RankingLog.vue'
 import HoldingTest from './HoldingTest.vue'
 import ExitTest from './ExitTest.vue'
+import EntryTest from './EntryTest.vue'
 import EarningsTest from './EarningsTest.vue'
 import {
   ArrowDownToLine,
@@ -29,7 +30,7 @@ import {
 } from '../sorting'
 
 const { value, loading, error, retry } = resource(api.sorting)
-const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit'>('price')
+const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry'>('price')
 watch(
   sortingRequest,
   (request) => {
@@ -184,13 +185,14 @@ function exportResults() {
   <div class="between wrap trial-switch">
     <div class="trial-toggle" role="group" aria-label="排序研究内容">
       <button :aria-pressed="mode === 'price'" @click="mode = 'price'">量价排序</button>
+      <button :aria-pressed="mode === 'entry'" @click="mode = 'entry'">入场与名次</button>
       <button :aria-pressed="mode === 'duration'" @click="mode = 'duration'">换股间隔</button>
       <button :aria-pressed="mode === 'exit'" @click="mode = 'exit'">失效线</button>
       <button :aria-pressed="mode === 'reports'" @click="mode = 'reports'">财报增量</button>
       <button :aria-pressed="mode === 'forward'" @click="track()">发布后跟踪</button>
     </div>
     <small>
-      {{ mode === 'forward' ? '首次开盘前记录 · 按原名单核算' : '统一成交条件 · 不改变本期评分' }}
+      {{ mode === 'forward' ? '首次开盘前记录 · 按原名单核算' : '历史比较 · 不改变本期评分' }}
     </small>
   </div>
   <RankingLog v-if="mode === 'forward'" :initial-days="daysToWatch" />
@@ -202,11 +204,13 @@ function exportResults() {
           <h2 class="title-icon">
             <FlaskConical />
             {{
-              mode === 'duration'
-                ? '换股间隔对照'
-                : mode === 'exit'
-                  ? '跌破失效线后要提前退出吗？'
-                  : '量价排序对照'
+              mode === 'entry'
+                ? '入场时间与量价名次'
+                : mode === 'duration'
+                  ? '换股间隔对照'
+                  : mode === 'exit'
+                    ? '跌破失效线后要提前退出吗？'
+                    : '量价排序对照'
             }}
           </h2>
           <p v-if="value && mode === 'duration'">
@@ -214,6 +218,9 @@ function exportResults() {
           </p>
           <p v-else-if="value && mode === 'exit'">
             {{ value.index }} · {{ horizon }} 日 · 同一批前五名，比较两种退出时间
+          </p>
+          <p v-else-if="value && mode === 'entry'">
+            {{ value.index }} · {{ horizon }} 日 · 量价融合前 20 名，沿用信号日确定的到期日
           </p>
           <p v-else-if="value">{{ value.index }} · 持有 {{ horizon }} 个交易日 · 仅用当时可见的量价</p>
           <p v-else>离线比较不同排名，在相同日期和费用下重放每一组候选。</p>
@@ -254,6 +261,7 @@ function exportResults() {
           </span>
         </div>
         <HoldingTest v-if="mode === 'duration'" :report="value" @observe="track" />
+        <EntryTest v-else-if="mode === 'entry'" :report="value" />
         <ExitTest v-else-if="mode === 'exit'" :report="value" />
         <template v-else>
           <div class="sort-controls between wrap">
@@ -591,6 +599,8 @@ function exportResults() {
   }
   .trial-toggle {
     width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .trial-toggle button {
     padding: 8px 2px;

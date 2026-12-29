@@ -53,7 +53,7 @@ def test_new_forecasts_preserve_reference_and_do_not_look_into_future():
     orig = lr.forecast(p, member, alternatives=True)
     for h in (5, 63):
         assert set(ref[h].top) == set(lr.METHODS)
-        assert ref[h].reserve is None and orig[63].reserve is None
+        assert ref[h].reserve is None and orig[h].reserve is not None
         assert set(orig[h].top) == set(lr.METHODS) | (
             {"equal", "defensive", "pullback"} if h == 5 else {"equal", "defensive"}
         )
@@ -72,7 +72,9 @@ def test_new_forecasts_preserve_reference_and_do_not_look_into_future():
             assert not np.any(top[valid] == 0)
             np.testing.assert_array_equal(top[valid], changed[h].top[key][valid])
         assert all(item["lastLabel"] < item["split"] for item in orig[h].fits)
-    np.testing.assert_array_equal(orig[5].reserve[: split + 1], changed[5].reserve[: split + 1])
+        np.testing.assert_array_equal(orig[h].reserve[: split + 1], changed[h].reserve[: split + 1])
+        twenty = np.column_stack([orig[h].top["blend"][valid], orig[h].reserve[valid]])
+        assert np.all(np.diff(np.sort(twenty, axis=1), axis=1) > 0)
 
 
 def test_five_names_fund_the_whole_book_without_reassigning_a_failed_slot():
@@ -183,6 +185,11 @@ def test_report_from_current_pool_cannot_change_recommendations_or_be_passed_off
     first = ex.read(store, state)
     for h, tests in first["scopes"]["wide"]["tests"].items():
         assert set(tests) == {"ten", "five", "window"}
+        review = first["scopes"]["wide"]["entryReview"][h]
+        assert review["n"] == int(h) and review["annualized"]
+        assert review["arms"]["direct"]["stress"] == pytest.approx(
+            tests["five"]["methods"]["blend"]["stress"]
+        )
         for case, trial in tests.items():
             offsets = trial["offsets"]
             assert len(offsets) == int(h)

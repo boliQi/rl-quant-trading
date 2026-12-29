@@ -87,7 +87,7 @@ def _diversified(ordered):
 
 def stages(data, rankings, plans):
     """Four lists from ONE publication. Only retain identifiers and market data."""
-    from .validation import cn_limit
+    from .markets import cn_limit
 
     results = []
     for ranking in rankings:

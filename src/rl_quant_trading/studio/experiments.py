@@ -71,7 +71,7 @@ def _current_signals(p, f, h, *, observe_scores=None):
     for name, values in scores.items():
         if not np.all(np.isfinite(values[valid])):
             raise ValueError("候选量价分异常")
-        if h == 5 and name == REFERENCE:
+        if name == REFERENCE:
             order = _leaders(values, valid, 2 * PICKS)
             top = order[:, :PICKS]
             out.reserve = np.full_like(out.top[REFERENCE], -1)
@@ -241,10 +241,10 @@ def read(db, state):
 
 
 def _run_scope(p, signals, key, client, tick, start, stop):
-    from . import exit_review, holding_periods
+    from . import entry_review, exit_review, holding_periods
     from .retention import turnover
 
-    total = len(HORIZONS) * (len(SCENARIOS) + 3) + 1
+    total = len(HORIZONS) * (len(SCENARIOS) + 4) + 1
     i = 0
 
     def advance(label):
@@ -275,6 +275,10 @@ def _run_scope(p, signals, key, client, tick, start, stop):
         p, signals, [key], lambda _, h, item: advance(f"{h} 日失效线"), check=client.check
     )[key]
     scope["exitReview"] = {h: exit_review.summarize(rows) for h, rows in exits.items()}
+    entries = entry_review.compare(
+        p, signals, key, lambda _, h: advance(f"{h} 日入场与名次"), check=client.check
+    )
+    scope["entryReview"] = {h: entry_review.summarize(rows) for h, rows in entries.items()}
     return scope
 
 

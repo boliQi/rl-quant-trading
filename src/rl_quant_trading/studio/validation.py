@@ -12,7 +12,7 @@ from .challengers import latest_ranks
 from .factors import Factors, Panel, ranks, training_dates
 from .learning import rolling_scores
 from .timing import sample_rows, select, sensitivity, STRESS, sufficient
-from .markets import iso
+from .markets import cn_limit, iso
 
 VALID_START = 20240101
 TEST_START = 20250101
@@ -25,10 +25,6 @@ class Study:
     score: np.ndarray
     ml: np.ndarray | None
     current: dict | None = None
-
-
-def cn_limit(symbol):
-    return 0.299 if symbol.endswith(".BJ") else 0.199 if symbol.startswith(("30", "688")) else 0.099
 
 
 def limits(p):

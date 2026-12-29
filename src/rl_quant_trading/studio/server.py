@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .jobs import Jobs
 from .intraday import Reader
-from . import handoff, pocket
+from . import handoff, opening_review, pocket
 from .analyst import Reviews
 from .markets import MARKETS
 from .store import Store, dump
@@ -44,6 +44,7 @@ class Service(ThreadingHTTPServer):
         self.view = Workspace(db)
         self.jobs = Jobs(self.view)
         self.intraday = Reader(self.view)
+        self.openings = opening_review.Reader(self.view)
         self.delivery = handoff.Delivery()
         self.reviews = Reviews(self.view)
         self.last_active = time.monotonic()
@@ -63,6 +64,10 @@ class Service(ThreadingHTTPServer):
             }
         if route == "home":
             return view.home()
+        if route == "opening_review":
+            return self.openings.read(
+                m, int(data.get("h", "0")), int(data.get("version", "0")), data.get("day", "")
+            )
         if route == "pressure":
             return view.pressure(data)
         if route == "library":
@@ -270,6 +275,15 @@ class Service(ThreadingHTTPServer):
         raise ValueError("读取请求无效")
 
     def dispatch_post(self, route, data):
+        if route == "opening_quote":
+            return self.openings.read(
+                data.get("market"),
+                data.get("h"),
+                data.get("version"),
+                data.get("day", ""),
+                refresh=True,
+                busy=self.jobs.status()["running"],
+            )
         if route == "watch_preview":
             from .watchlists import preview
 

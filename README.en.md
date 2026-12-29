@@ -27,6 +27,8 @@ The [archive guide](docs/studio_history.md) covers reproducible multi-decade stu
 
 The screenshot uses synthetic companies, prices and index levels. The desktop compares up to four stocks on the same exchange calendar. It also tracks changes to the first published plan and lists upcoming events, disclosure checks and local opening times.
 
+Use **开盘核对** to check the original plan and its last pre-open publication. An optional quote lookup sends only the published tickers to the market data provider. The [experiment guide](docs/studio_experiments.md) covers rank groups, delayed entry, fund distributions and the distinction between simulated fills and observed opening prices.
+
 ## Repository Layout
 
 - `configs/portfolio/`: portfolio research configs for the new default workflow

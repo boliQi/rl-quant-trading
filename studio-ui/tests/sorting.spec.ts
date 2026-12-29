@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import type { FilingResults, Log, Metric, Results, Tape } from '../src/sorting'
 import type { Home, Horizon } from '../src/types'
+import { entryLabels, type EntryStudy } from '../src/opening'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const failures: string[] = []
@@ -433,6 +434,69 @@ test('opening scenarios respect the frozen share cap, costs, blocked orders, and
     await button(page, '关闭试算').click()
   }
   expect(posted).toBe(0)
+})
+
+test('opening history separates timing, rank concentration and same-count controls', async ({ page }) => {
+  const sample = report()
+  const build = (n: number): EntryStudy => ({
+    annualized: true,
+    start: first,
+    end,
+    hold: 0.03,
+    n,
+    cycles: 12,
+    arms: Object.fromEntries(
+      Object.keys(entryLabels).map((name, i) => [
+        name,
+        {
+          regular: 0.05,
+          stress: 0.05 - i * 0.012,
+          hard: 0.01,
+          worst: i === 5 ? -0.8 : -0.3,
+          count: 400,
+          offered: 500,
+          fill: 0.8,
+          locked: 1,
+          edge: -i * 0.012,
+          better: 1,
+          beats: 2,
+        },
+      ]),
+    ) as EntryStudy['arms'],
+    confirmation: 0.001,
+    confirmWins: 3,
+    matched: -0.003,
+    matchedWins: 2,
+    ordered: 1,
+  })
+  sample.scopes.full!.entryReview = { '5': build(5), '63': build(63) }
+  await page.route('**/api/sorting?*', (r) => r.fulfill({ json: { report: sample } }))
+  await page.goto('/')
+  await page.locator('.period button').last().click()
+  await button(page, '开盘核对').click()
+  await button(page, '历史入场对照').click()
+  const area = page.locator('.entry-study')
+  await expect(area.getByText('入场时间', { exact: true })).toBeVisible()
+  await expect(area.locator('.insights')).toContainText('-0.30 个百分点')
+  await expect(area.locator('.insights')).toContainText('2 / 63 组改善')
+  await expect(area.getByRole('button', { name: '当前股票池' })).toBeDisabled()
+  await area.getByText('只设上限').click()
+  await expect(area.locator('.facts')).toContainText('低于下沿也纳入')
+  await button(page, '名次分组').click()
+  await expect(area.locator('.facts')).toContainText('-80.00%')
+  await expect(area.locator('.insights')).toContainText('1 / 63 组')
+  await page.locator('.period button').first().click()
+  await expect(area.locator('.insights')).toContainText('1 / 5 组')
+  for (const width of [320, 390, 900, 1200]) {
+    await page.setViewportSize({ width, height: 810 })
+    expect(await area.evaluate((d) => d.clientWidth + 1 >= d.scrollWidth)).toBeTruthy()
+  }
+  const download = page.waitForEvent('download')
+  await button(page, '导出本组对照').click()
+  const path = await (await download).path()
+  const content = await readFile(path!, 'utf8')
+  expect(content).toContain('确认位置后移 4 位')
+  expect(content.trim().split('\n')).toHaveLength(14)
 })
 
 test('scenario link goes to the matching horizon with paired exits and narrow layout', async ({ page }) => {

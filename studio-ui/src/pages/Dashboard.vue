@@ -29,6 +29,7 @@ import {
 import { armNames } from '../long'
 import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
 import PlanCard from '../components/PlanCard.vue'
+import OpeningReview from '../components/OpeningReview.vue'
 import PairReview from '../components/PairReview.vue'
 import Sparkline from '../components/Sparkline.vue'
 import { usePlanTrends } from '../trends'
@@ -112,7 +113,7 @@ function select(index: number) {
               :class="['pill', { caution: !funded }]"
               :title="basket.diagnostic.notes.join('、') || '模拟计划，不连接交易系统'"
             >
-              {{ active.currency }} · {{ funded ? '模拟 ' + funded + ' 只' : '仅观察' }}
+              {{ active.currency }} · {{ expired ? '已开盘' : funded ? '模拟 ' + funded + ' 只' : '仅观察' }}
             </span>
           </div>
           <PeriodToggle />
@@ -124,8 +125,12 @@ function select(index: number) {
             <ArrowRight />
             <span>{{ planDate(plan.expires, plan.asOf) }} 复盘</span>
           </div>
-          <button @click="go('settings')" title="调整模拟资金和风险预算">
-            周期预算
+          <OpeningReview compact v-if="plan" />
+          <button class="budget-link" @click="go('settings')" title="调整模拟资金和风险预算">
+            <span class="budget-name">
+              <span>周期</span>
+              预算
+            </span>
             <b>{{ num(basket.budget, 0) }}</b>
             <ChevronDown />
           </button>
@@ -428,6 +433,7 @@ function select(index: number) {
 }
 .board-strip {
   padding-bottom: 14px;
+  flex-wrap: wrap;
 }
 .board-strip .lucide {
   height: 15px;
@@ -445,6 +451,9 @@ function select(index: number) {
 }
 .board-strip button:hover b {
   color: var(--brand);
+}
+.board-strip .budget-link {
+  margin-left: auto;
 }
 .board-strip b,
 .board-foot b {
@@ -974,13 +983,18 @@ function select(index: number) {
     display: none;
   }
 }
+@media (max-width: 510px) {
+  .budget-name > span {
+    display: none;
+  }
+}
 @media (max-width: 420px) {
   .board-foot :deep(.link svg) {
     display: none;
   }
   .board-strip {
     flex-wrap: wrap;
-    gap: 6px 14px;
+    gap: 6px 5px;
   }
   .board-strip button {
     white-space: nowrap;
@@ -1077,10 +1091,29 @@ function select(index: number) {
   }
 }
 @media (max-width: 640px) {
+  .board-strip .budget-link {
+    min-height: 24px;
+  }
   .ticker em {
     font-size: 9px;
     padding: 1px 3px;
     margin-left: 3px;
+  }
+}
+@media (max-width: 385px) {
+  .board-strip .rows {
+    flex-basis: 100%;
+  }
+  .board-strip .budget-link {
+    order: 1;
+    margin-left: 0;
+  }
+  .board-strip :deep(.launch) {
+    order: 2;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--brand-bg);
+    border: 0;
   }
 }
 </style>

@@ -62,6 +62,15 @@ def clean_bars(rows, through: date, *, index=False, full=False) -> np.ndarray:
     return x if full else x[-LIMIT:]
 
 
+def opening_price(value, market: str) -> float:
+    """Undo float32 storage noise at a quoted decimal, preserving finer prices."""
+    price = float(value)
+    if not 0 < price < 100_000_000:
+        return price
+    decimal = round(price, {"cn": 2, "hk": 3, "us": 4}[market])
+    return decimal if float(np.float32(decimal)) == price else price
+
+
 def _agrees(a, b, tolerance=PRICE_EPS):
     return bool(a and b and a > 0 and b > 0 and abs(a / b - 1) <= tolerance)
 

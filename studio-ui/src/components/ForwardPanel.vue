@@ -9,6 +9,7 @@ import MarketToggle from './MarketToggle.vue'
 import PeriodToggle from './PeriodToggle.vue'
 import Pager from './Pager.vue'
 import CandidateReview from './CandidateReview.vue'
+import OpeningReview from './OpeningReview.vue'
 defineProps<{ candidates: boolean }>()
 const { value: result, error, loading, retry } = resource((m, abort) => api.forward(m, horizon.value, abort))
 const opened = ref<number>(),
@@ -93,10 +94,13 @@ function save() {
           <History />
           每日首次生成的组合
         </h2>
-        <button class="btn sm" :disabled="!result.count" @click="save">
-          <Download />
-          导出首版记录
-        </button>
+        <div class="rows wrap">
+          <OpeningReview v-if="result.count" />
+          <button class="btn sm" :disabled="!result.count" @click="save">
+            <Download />
+            导出首版记录
+          </button>
+        </div>
       </header>
       <p>
         记录每个收盘日第一份在次日开盘前生成的完整方案。保留当时的预算、模拟限制与零股观察，不受后续重算和个人收藏影响。

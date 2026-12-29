@@ -7,6 +7,7 @@ from datetime import date, datetime
 import numpy as np
 
 from .markets import MARKETS, date_id, iso
+from .prices import opening_price
 from .ranking import rounded
 from .timing import STRESS
 
@@ -44,7 +45,7 @@ def observe(
     path = prices[(prices[:, 0] >= start) & (prices[:, 0] <= limit)]
     if not len(path) or path[0, 0] != start:
         return {"state": "missing", "label": "未取得首日开盘"}
-    entry = float(path[0, 1])
+    entry = opening_price(path[0, 1], market.code)
     levels = plan["levels"]
     inside = bool(levels["low"] <= entry <= levels["high"])
     closes = path[:, [4, 6]]

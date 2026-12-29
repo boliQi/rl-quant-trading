@@ -9,8 +9,13 @@ from zoneinfo import ZoneInfo
 UTC = timezone.utc
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HORIZONS = (5, 63)
-VERSION = "1.2"
+VERSION = "1.3"
 CALENDAR_YEARS = {2026, 2027}
+
+
+def cn_limit(symbol):
+    """Approximate mainland board threshold when a dated exchange limit is unavailable."""
+    return 0.299 if symbol.endswith(".BJ") else 0.199 if symbol.startswith(("30", "688")) else 0.099
 
 
 def _days(year: int, spec: str) -> set[date]:

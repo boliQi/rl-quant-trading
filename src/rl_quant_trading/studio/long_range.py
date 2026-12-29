@@ -254,7 +254,7 @@ def fit_block(
             ):
                 if not np.all(np.isfinite(scores[valid])):
                     raise ValueError("无效历史排序")
-                if alternatives and h == 5 and method == "blend":
+                if alternatives and method == "blend":
                     if out.reserve is None:
                         out.reserve = np.full_like(out.top["blend"], -1)
                     order = _leaders(scores, valid, 2 * PICKS)
@@ -499,6 +499,11 @@ class Account:
                         prices = prices.copy()
                         missing = np.isnan(prices)
                         self.stale += int(missing.sum())
+                        # If a valid fill has no first close, the fill is the
+                        # last known mark. The original close still controls
+                        # sale eligibility. Never backfill from a later quote.
+                        if missing[0].any():
+                            prices[0, missing[0]] = op[good][missing[0]]
                         ids = np.where(~missing, np.arange(h)[:, None], 0)
                         prices = prices[np.maximum.accumulate(ids, axis=0), np.arange(len(chosen))]
                     values = units * prices[-1]

@@ -64,6 +64,7 @@ def main():
         patch("rl_quant_trading.studio.notice_history.datetime", Clock),
         patch("rl_quant_trading.studio.notice_study.datetime", Clock),
         patch("rl_quant_trading.studio.intraday.datetime", Clock),
+        patch("rl_quant_trading.studio.opening_review.datetime", Clock),
         patch("rl_quant_trading.studio.pocket.datetime", Clock),
         patch("rl_quant_trading.studio.handoff.interfaces", return_value=["127.0.0.1"]),
         patch("rl_quant_trading.studio.handoff.private", side_effect=lambda ip: ip == "127.0.0.1"),

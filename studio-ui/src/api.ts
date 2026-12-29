@@ -60,6 +60,14 @@ async function request<T>(route: string, body?: object, signal?: AbortSignal, re
   return value as T
 }
 export const api = {
+  opening: (m: Market, h: Horizon, version: number, day: string, live: boolean, signal: AbortSignal) => {
+    const params = new URLSearchParams({ m, h, version: String(version), day })
+    return request<import('./opening').OpeningResponse>(
+      live ? 'opening_quote' : 'opening_review?' + params,
+      live ? { market: m, h: Number(h), version, day } : undefined,
+      signal,
+    )
+  },
   filingStudy: (m: Market, signal: AbortSignal) =>
     request<import('./filingStudy').FilingStudyResponse>('filing_study?m=' + m, undefined, signal),
   filingPath: (m: Market, symbol: string, number: string, signal: AbortSignal) =>
