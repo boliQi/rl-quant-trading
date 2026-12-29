@@ -171,16 +171,14 @@ def append_session(existing: np.ndarray, quote_row: dict, previous_day: date, th
     return result if result[-1, 0] == date_id(through) else None
 
 
-def _yahoo(
+def yahoo_chart(
     client: Client,
     market: Market,
     symbol: str,
-    quote_row: dict,
     day: date,
     *,
     since: date | None = None,
-    index=False,
-) -> np.ndarray:
+) -> dict:
     ticker = yahoo_symbol(market.code, symbol)
     period = {"range": "5y"}
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -199,12 +197,19 @@ def _yahoo(
                 ).total_seconds()
             ),
         }
-    raw = client.json(
+    return client.json(
         YAHOO + quote(ticker, safe=""),
         params={"interval": "1d", **period, "events": "div,splits"},
         gap=1.6 if since else 1.35,
         timeout=24 if since else 12,
     )
+
+
+def parse_chart(
+    raw, market: Market, symbol: str, quote_row: dict, day: date, *, since=None, index=False
+):
+    ticker = yahoo_symbol(market.code, symbol)
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     data = raw["chart"]["result"][0]
     meta = data["meta"]
     if meta["symbol"].upper() != ticker.upper() or meta.get("currency") != market.currency:
@@ -235,6 +240,20 @@ def _yahoo(
         x = x[x[:, 0] >= date_id(since)]
     bars = clean_bars(x, day, index=index or symbol == market.benchmark, full=bool(since))
     return reconcile_cents(bars, quote_row, day) if market.code == "us" and not index else bars
+
+
+def _yahoo(
+    client: Client,
+    market: Market,
+    symbol: str,
+    quote_row: dict,
+    day: date,
+    *,
+    since: date | None = None,
+    index=False,
+) -> np.ndarray:
+    raw = yahoo_chart(client, market, symbol, day, since=since)
+    return parse_chart(raw, market, symbol, quote_row, day, since=since, index=index)
 
 
 def _em(client: Client, market: Market, symbol: str, quote_row: dict, day: date) -> np.ndarray:
