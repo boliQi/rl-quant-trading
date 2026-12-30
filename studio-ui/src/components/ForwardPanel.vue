@@ -10,7 +10,8 @@ import PeriodToggle from './PeriodToggle.vue'
 import Pager from './Pager.vue'
 import CandidateReview from './CandidateReview.vue'
 import OpeningReview from './OpeningReview.vue'
-defineProps<{ candidates: boolean }>()
+import BatchPanel from './BatchPanel.vue'
+defineProps<{ candidates: boolean; path?: boolean; day?: string }>()
 const { value: result, error, loading, retry } = resource((m, abort) => api.forward(m, horizon.value, abort))
 const opened = ref<number>(),
   onlyGrid = ref(false)
@@ -86,6 +87,7 @@ function save() {
     {{ error }}
     <button class="btn" @click="retry">重试</button>
   </div>
+  <BatchPanel v-else-if="result && path" :result="result" :day="day" />
   <CandidateReview v-else-if="result && candidates" :result="result" />
   <template v-else-if="result">
     <section class="card card-pad">

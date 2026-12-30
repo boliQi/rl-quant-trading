@@ -7,7 +7,7 @@ from datetime import date, datetime
 import numpy as np
 
 from .markets import MARKETS, date_id, iso
-from .prices import opening_price
+from .prices import opening_price, same_entry_basis
 from .ranking import rounded
 from .timing import STRESS
 
@@ -35,16 +35,18 @@ def observe(
     if prices is None or not len(prices) or prices[-1, 0] < start:
         return {"state": "missing", "label": "待更新行情"}
     original = prices[prices[:, 0] == date_id(date.fromisoformat(plan["asOf"]))]
-    if (
-        not len(original)
-        or not np.isfinite(original[0, 4])
-        or not plan["price"]
-        or abs(original[0, 4] / plan["price"] - 1) > 0.003
-    ):
-        return {"state": "adjusted", "label": "价格口径变化，待复核"}
+    if len(original) != 1:
+        return {"state": "adjusted", "label": "原收盘价待复核"}
     path = prices[(prices[:, 0] >= start) & (prices[:, 0] <= limit)]
     if not len(path) or path[0, 0] != start:
         return {"state": "missing", "label": "未取得首日开盘"}
+    if not same_entry_basis(original[0], path[0], plan["price"]):
+        return {"state": "adjusted", "label": "前收或复权比例变化，待复核"}
+    if any(
+        e.get("kind") == "exDate" and e.get("day") == str(opened.date())
+        for e in plan.get("events", [])
+    ):
+        return {"state": "adjusted", "label": "首日有除权除息线索，待复核"}
     entry = opening_price(path[0, 1], market.code)
     levels = plan["levels"]
     inside = bool(levels["low"] <= entry <= levels["high"])

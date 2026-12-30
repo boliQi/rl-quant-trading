@@ -13,14 +13,20 @@ import {
   Check,
   CircleHelp,
 } from '@lucide/vue'
-import { change, saved, go, openStock } from '../state'
+import { change, saved, go, openStock, batchRequest, market, horizon } from '../state'
 import { labels, markets, num, pct, price, planDate, dt, horizonName } from '../format'
 import type { Saved, Market } from '../types'
 import { csv } from '../data'
 import PlanDetail from '../components/PlanDetail.vue'
 import FollowUp from '../components/FollowUp.vue'
 import ForwardPanel from '../components/ForwardPanel.vue'
-const view = ref<'personal' | 'system' | 'candidates'>('personal')
+const request = batchRequest.value
+batchRequest.value = undefined
+const fromDay = ref(request?.m === market.value && request.h === horizon.value ? request.day : undefined)
+const view = ref<'personal' | 'system' | 'candidates' | 'path'>(fromDay.value ? 'path' : 'personal')
+watch([market, horizon, view], () => {
+  fromDay.value = undefined
+})
 const filter = ref<Market | 'all'>('all')
 const current = ref('tracking')
 const editing = ref<number>(),
@@ -139,7 +145,7 @@ function download() {
 </script>
 <template>
   <div class="between wrap">
-    <div class="segment">
+    <div class="segment journal-tabs" aria-label="复盘视图">
       <button
         :class="{ on: view === 'personal' }"
         :aria-pressed="view === 'personal'"
@@ -157,10 +163,18 @@ function download() {
       >
         候选检验
       </button>
+      <button :class="{ on: view === 'path' }" :aria-pressed="view === 'path'" @click="view = 'path'">
+        逐日复盘
+      </button>
     </div>
     <small>以收盘后取得的实际报价复核</small>
   </div>
-  <ForwardPanel v-if="view !== 'personal'" :candidates="view === 'candidates'" />
+  <ForwardPanel
+    v-if="view !== 'personal'"
+    :candidates="view === 'candidates'"
+    :path="view === 'path'"
+    :day="fromDay"
+  />
   <template v-else>
     <div class="between wrap">
       <div class="segment">
@@ -367,6 +381,16 @@ function download() {
   </template>
 </template>
 <style scoped>
+@media (max-width: 580px) {
+  .journal-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .journal-tabs button {
+    min-height: 36px;
+  }
+}
 .summary,
 .metrics {
   display: grid;

@@ -51,6 +51,58 @@ def first(r):
     return r["lists"]["first"]["items"][0]
 
 
+def test_ex_date_notices_use_the_original_plan_and_skip_late_data(store, monkeypatch):
+    monkeypatch.setattr(storage, "stamp", lambda: NOW.isoformat())
+    data, groups = origin(), slate()
+    plan = groups["5"]["items"][0]
+    at = (NOW - timedelta(minutes=1)).isoformat()
+    specimen = {
+        "kind": "exDate",
+        "day": "2026-12-28",
+        "observed": at,
+        "source": "公开日程",
+        "symbol": CODE,
+    }
+    plan["events"] = [
+        dict(specimen, day="2026-12-29"),
+        dict(specimen, symbol="600002.SH"),
+        dict(specimen, observed=ENTRY.isoformat()),
+        dict(specimen, observed=at[:16]),
+        dict(specimen, observed=""),
+        specimen,
+    ]
+    version = store.publish(data, [], editions=freeze(data, groups))
+    store.write_bars("cn", CODE, "fixture", _prices())
+    monkeypatch.setattr(opening, "quotes", lambda *args: {CODE: quote()})
+    reader = opening.Reader(Workspace(store))
+    x = first(reader.read("cn", 5, version, now=ENTRY, refresh=True))
+    assert x["exDate"] == dict(source="公开日程", observed=at, estimated=False)
+    assert x["result"] == "adjusted" and x["open"] is None
+    groups["5"]["items"][0]["events"] = []
+    updated = store.publish(data, [], editions=freeze(data, groups))
+    pair = reader.read("cn", 5, updated, now=ENTRY)
+    assert first(pair)["exDate"] == x["exDate"]
+    assert "exDate" not in pair["lists"]["latest"]["items"][0]
+
+
+def test_legacy_schedule_recovery_is_bound_to_one_version(store, monkeypatch):
+    monkeypatch.setattr(storage, "stamp", lambda: NOW.isoformat())
+    data = origin()
+    r = freeze(data, slate())
+    store.publish(data, [], editions=r)
+    data["schedule"] = {
+        CODE: [dict(kind="exDate", day="2026-12-28", observed=NOW.isoformat(), estimated=True)]
+    }
+    updated = store.publish(data, [], editions=r)
+    reader = opening.Reader(Workspace(store))
+    pair = reader.read("cn", 5, updated, now=ENTRY)
+    assert "exDate" not in first(pair)
+    assert pair["lists"]["latest"]["items"][0]["exDate"]["estimated"]
+    next_version = store.publish(data, [])
+    changed = reader.read("cn", 5, next_version, now=ENTRY)
+    assert "exDate" not in changed["lists"]["latest"]["items"][0]
+
+
 def test_first_and_last_locked_slots_are_separate_and_no_account_fields(store, monkeypatch):
     reader, v = publish(store, monkeypatch, True)
 

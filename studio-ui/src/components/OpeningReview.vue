@@ -20,6 +20,7 @@ import {
   sources,
   counts,
   evidenceLabel,
+  priceIssue,
   openingPrice,
   exportRows,
   marker,
@@ -27,7 +28,7 @@ import {
   type EditionKey,
 } from '../opening'
 
-const props = defineProps<{ compact?: boolean; edition?: EditionKey }>()
+const props = defineProps<{ compact?: boolean; edition?: EditionKey; day?: string }>()
 const emit = defineEmits<{ reviewed: [value: Review] }>()
 const title = useId()
 const dialog = ref<HTMLDialogElement>()
@@ -42,6 +43,7 @@ const tab = ref<EditionKey>('first')
 const list = computed(() => result.value?.lists[tab.value])
 const items = computed(() => list.value?.items || [])
 const count = computed(() => counts(items.value))
+const explanations = computed(() => items.value.filter((v) => priceIssue(v)))
 const waiting = computed(() => result.value?.source === 'pending')
 const showSources = computed(() => items.value.some((p) => !!p.evidence))
 const reviewing = computed(() => sourcesOpen.value && showSources.value)
@@ -114,7 +116,7 @@ async function show() {
   shown.value = true
   await nextTick()
   dialog.value?.showModal()
-  void load('', false, props.edition)
+  void load(props.day || '', false, props.edition)
 }
 defineExpose({ show })
 function dismiss() {
@@ -166,6 +168,10 @@ function save() {
       '日线开盘价',
       '日线异常',
       '日线复核时间',
+      '核价说明',
+      '开盘日除权线索来源',
+      '当时采集时间',
+      '日期类型',
     ],
     exportRows(r, market.value, horizon.value),
   )
@@ -420,6 +426,13 @@ onBeforeUnmount(clear)
             </div>
           </div>
           <p v-else class="banner">这版没有符合条件的候选。</p>
+          <section class="diagnosis" aria-label="核价说明" v-if="explanations.length">
+            <div v-for="p in explanations" :key="p.symbol">
+              <b>{{ p.name }}</b>
+              <span>{{ priceIssue(p) }}</span>
+              <small v-if="p.exDate">{{ p.exDate.source }} · {{ dt(p.exDate.observed, true) }} 采集</small>
+            </div>
+          </section>
           <p class="explain" v-if="items.length" aria-live="polite">{{ detail }}</p>
           <footer>
             <div class="foot-line">
@@ -466,6 +479,29 @@ onBeforeUnmount(clear)
 </template>
 
 <style scoped>
+.diagnosis {
+  margin-block: 12px 4px;
+  background: var(--flat);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--sub);
+}
+.diagnosis div + div {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+.diagnosis b {
+  color: var(--gold);
+  margin-right: 7px;
+}
+.diagnosis small {
+  margin-left: 7px;
+  font-size: 11px;
+  display: inline-block;
+}
 .launch {
   margin-left: 6px;
   color: var(--brand);

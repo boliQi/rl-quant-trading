@@ -67,7 +67,7 @@ export const outcomes = {
   absent: '缺当日报价',
   inactive: '无有效成交',
   bad: '报价异常',
-  adjusted: '除权待核',
+  adjusted: '口径待核',
   conflict: '报价冲突',
   inside: '区间内',
   above: '高于上沿',
@@ -83,6 +83,7 @@ export interface OpeningRow {
   low: number
   high: number
   result: keyof typeof outcomes
+  exDate?: { observed: string; source: string; estimated: boolean }
   open: number | null
   inside: boolean | null
   gap: number | null
@@ -181,6 +182,15 @@ export function evidenceLabel(p: OpeningRow, kind: Review['source']) {
   return e.quote != null ? '仅快照' : '仅日线'
 }
 
+export function priceIssue(p: OpeningRow) {
+  if (p.result === 'conflict') return '快照与日线或不同时点读数有分歧，暂停判断开盘区间。'
+  if (p.exDate)
+    return '开盘日有' + (p.exDate.estimated ? '预估' : '') + '除权除息线索，先核对实施公告及前收口径。'
+  if (p.result === 'adjusted') return '需核实信号日收盘价、复权比例和公司行动。仅凭价差无法确定原因。'
+  if (p.result === 'bad') return '开盘或当时报价超出高低价范围，或日线字段无效。'
+  return ''
+}
+
 export function counts(rows: OpeningRow[]) {
   const priced = rows.filter((r) => r.open != null)
   const funded = rows.filter((r) => r.funded)
@@ -227,6 +237,10 @@ export function exportRows(data: Review, market: Market, horizon: string) {
       p.evidence?.daily,
       p.evidence?.dailyIssue ? outcomes[p.evidence.dailyIssue] : '',
       data.checkedAt,
+      priceIssue(p),
+      p.exDate?.source,
+      p.exDate?.observed,
+      p.exDate ? (p.exDate.estimated ? '预估' : '日程') : '',
     ])
   })
 }

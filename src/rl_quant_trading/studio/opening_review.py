@@ -16,7 +16,7 @@ import numpy as np
 
 from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, cn_limit, date_id
 from .net import Client, FeedError
-from .prices import opening_price
+from .prices import opening_price, same_entry_basis
 from .universe import quotes
 
 LATEST = "before_open"
@@ -35,6 +35,31 @@ def key(record):
     return f"{record['horizon']}|{record['day']}"
 
 
+def _entry_notice(events, symbol, day, created):
+    """Show only dated ex-day clues available at publication."""
+    for event in events:
+        if (
+            event.get("kind") != "exDate"
+            or event.get("day") != day
+            or event.get("symbol", symbol) != symbol
+        ):
+            continue
+        try:
+            observed = datetime.fromisoformat(event["observed"])
+            if observed.tzinfo is None or observed > datetime.fromisoformat(created):
+                continue
+        except (TypeError, ValueError, KeyError):
+            continue
+        return {
+            "exDate": {
+                "observed": observed.isoformat(timespec="seconds"),
+                "source": str(event.get("source") or "公司日程")[:48],
+                "estimated": bool(event.get("estimated")),
+            }
+        }
+    return {}
+
+
 def brief(record, created, version):
     """Keep the comparison reproducible without copying private budgets and quantities."""
     return {
@@ -49,6 +74,7 @@ def brief(record, created, version):
                 "low": p["levels"]["low"],
                 "high": p["levels"]["high"],
                 "funded": bool(p["sizing"]["shares"] > 0 and not p.get("blockers")),
+                **_entry_notice(p.get("events", []), p["symbol"], record["entry"], created),
             }
             for p in record["items"]
         ],
@@ -115,16 +141,14 @@ def from_daily(bars, signal, entry, reference):
     prior, current = bars[i], bars[j]
     if not _positive(*current[1:7]) or not (current[3] <= current[1] <= current[2]):
         return None, "bad"
-    if (
-        not _positive(prior[4], prior[6], reference)
-        or abs(prior[4] / reference - 1) > 0.003
-        or abs((prior[6] / prior[4]) / (current[6] / current[4]) - 1) > 0.003
-    ):
+    if not same_entry_basis(prior, current, reference):
         return None, "adjusted"
     return float(current[1]), None
 
 
 def position(plan, market, opening, issue):
+    if plan.get("exDate") and not issue:
+        issue = "adjusted"
     if issue:
         return {**plan, "result": issue, "open": None, "gap": None, "inside": None}
     opening = opening_price(opening, market)
@@ -340,6 +364,19 @@ class Reader:
         if not record:
             raise ValueError("找不到这期盘前首版")
         lists = _lists(db, record, now)
+        # Earlier summaries omitted schedules. Only use the very same pre-open snapshot.
+        for group in lists.values():
+            if group["version"] == state["id"] and record["day"] == state["asOf"]:
+                for plan in group["items"]:
+                    if "exDate" not in plan:
+                        plan.update(
+                            _entry_notice(
+                                state.get("schedule", {}).get(plan["symbol"], []),
+                                plan["symbol"],
+                                record["entry"],
+                                group["created"],
+                            )
+                        )
         codes = {p["symbol"] for group in lists.values() for p in group["items"]}
         if len(codes) > 10 or any(not CODE[code].fullmatch(x) for x in codes):
             raise ValueError("盘前名单包含无法核实的证券代码")

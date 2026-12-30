@@ -30,6 +30,12 @@ export const drawer = shallowRef<{
   activityDay?: string
   frozenActivity?: boolean
 }>()
+export const batchRequest = shallowRef<{ m: Market; h: Horizon; day: string }>()
+export function inspectBatch(m: Market, h: Horizon, day: string) {
+  batchRequest.value = { m, h, day }
+  horizon.value = h
+  go('journal', m)
+}
 export const industryFocus = ref('')
 export const sectorView = ref<'sectors' | 'rotation' | 'materials'>('sectors')
 export function openRotation() {

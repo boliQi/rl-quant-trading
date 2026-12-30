@@ -71,6 +71,16 @@ def opening_price(value, market: str) -> float:
     return decimal if float(np.float32(decimal)) == price else price
 
 
+def same_entry_basis(prior, current, reference):
+    """An unchanged previous close alone cannot rule out a split or dividend at entry."""
+    values = np.array([prior[4], prior[6], current[4], current[6], reference], dtype=float)
+    return bool(
+        np.all(np.isfinite(values) & (values > 0))
+        and abs(prior[4] / reference - 1) <= 0.003
+        and abs((prior[6] / prior[4]) / (current[6] / current[4]) - 1) <= 0.003
+    )
+
+
 def _agrees(a, b, tolerance=PRICE_EPS):
     return bool(a and b and a > 0 and b > 0 and abs(a / b - 1) <= tolerance)
 

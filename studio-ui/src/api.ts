@@ -284,6 +284,12 @@ export const api = {
       signal,
     ).then((r) => r.report),
   journal: () => request<Saved[]>('journal'),
+  batchPath: (m: Market, h: Horizon, version: number, day: string, edition: number, signal?: AbortSignal) =>
+    request<import('./batchPath').BatchPath>(
+      'batch_path?' + new URLSearchParams({ m, h, version: String(version), day, edition: String(edition) }),
+      undefined,
+      signal,
+    ),
   forward: (m: Market, h: Horizon, signal?: AbortSignal) =>
     request<Forward>('forward?m=' + m + '&h=' + h, undefined, signal),
   refresh: (market: Market | 'all', mode: Mode, symbol?: string) =>

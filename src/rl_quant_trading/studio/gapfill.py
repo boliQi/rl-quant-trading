@@ -31,6 +31,7 @@ WIDTH = 3
 # Periods with clusters of short sessions or absent domestic data. The raw
 # source must show a real trade, including volume, for every added observation.
 SEGMENTS = (
+    ("recent", "2026-03-26", "2026-12-31"),
     ("post", "2024-01-03", "2026-03-25"),
     ("turn", "2022-03-22", "2024-01-02"),
     ("mid", "2020-11-18", "2022-03-21"),
@@ -118,7 +119,15 @@ def reconcile(primary, witness, wanted):
     }
 
 
+def _append_missing(bars, more):
+    if not len(more):
+        return bars
+    filled = np.vstack((bars, more))
+    return filled[np.argsort(filled[:, 0])]
+
+
 def recheck(bars, proof, *, full=False):
+    """When some certified dates are still present, never use them as new anchors."""
     if (
         not proof
         or not len(bars)
@@ -126,7 +135,19 @@ def recheck(bars, proof, *, full=False):
         or min(proof["dates"]) >= bars[-1, 0]
     ):
         return bars
-    restored, _ = reconcile(bars, np.asarray(proof["reference"], dtype=float), proof["dates"])
+    known = np.isin(bars[:, 0], proof["dates"])
+    if known.sum() == len(proof["dates"]):
+        restored = bars
+    else:
+        primary = bars[~known] if known.any() else bars
+        restored, verified = reconcile(
+            primary, np.asarray(proof["reference"], dtype=float), proof["dates"]
+        )
+        if known.any():
+            # A primary source can resume printing some of the previously absent dates.
+            # Keep those rows, even if this check could not reproduce their old fills.
+            extra = restored[~np.isin(restored[:, 0], bars[:, 0])] if verified else restored[:0]
+            restored = _append_missing(bars, extra)
     return restored if full or len(restored) <= LIMIT else restored[-LIMIT:]
 
 
@@ -225,6 +246,38 @@ def combine(a, b):
     }
 
 
+def extend(bars, witness, wanted, old=None):
+    """Check new evidence independently, retaining earlier observations and their proofs."""
+    if not old:
+        filled, proof = reconcile(bars, witness, wanted)
+        return filled, proof, proof["dates"] if proof else []
+
+    primary = bars[~np.isin(bars[:, 0], old["dates"])]
+    missing = np.setdiff1d(wanted, old["dates"])
+    extra, proof = reconcile(primary, witness, missing)
+    if not proof:
+        return bars, old, []
+
+    previous = {int(row[0]): row for row in old["reference"]}
+    for row in proof["reference"]:
+        if int(row[0]) in previous and not np.allclose(
+            row, previous[int(row[0])], rtol=1e-10, atol=1e-10
+        ):
+            return bars, old, []
+
+    added = extra[np.isin(extra[:, 0], proof["dates"])]
+    merged = combine(proof, old)
+    # Replaying the combined proof must reproduce every new row while leaving the
+    # earlier replay unchanged, including any old dates lost to a shorter window.
+    check = recheck(primary, merged, full=True)
+    current = np.isin(check[:, 0], proof["dates"])
+    if not np.array_equal(check[current], added) or not np.array_equal(
+        check[~current], recheck(primary, old, full=True)
+    ):
+        return bars, old, []
+    return _append_missing(bars, added), merged, proof["dates"]
+
+
 def candidates(tape, state, limit=None):
     if not state:
         raise FeedError("请先更新本机工作区")
@@ -273,29 +326,17 @@ def repair(workspace, tape, m, *, folder=None, write=False, limit=None, report=p
             listed = data["rows"][s].get("listed")
             floor = int(listed.replace("-", "")) if listed else 0
             available = dates[dates >= floor]
-            old = tape.get(KEY, m, s) if s in book["items"] else None
-            # A previously supplemented day must not become a primary confirmation
-            # for a second repair. Rebuild proof from the same independent observations.
-            primary = bars[~np.isin(bars[:, 0], old["dates"])] if old else bars
-            filled, proof = reconcile(primary, other, available)
-            if not proof:
+            old = tape.get(KEY, m, s)
+            if (old["dates"] if old else None) != book["items"].get(s):
+                raise FeedError("已核对的日期与档案不一致，请重新核对")
+            filled, proof, inserted = extend(bars, other, available, old)
+            if not inserted:
                 continue
-            if old:
-                if not set(old["dates"]).issubset(proof["dates"]):
-                    counts["incomplete"] += 1
-                    continue
-                inserted = sorted(set(proof["dates"]) - set(old["dates"]))
-                if not inserted:
-                    continue
-                filled = np.vstack([bars, filled[np.isin(filled[:, 0], inserted)]])
-                filled = filled[np.argsort(filled[:, 0])]
-            else:
-                inserted = proof["dates"]
             added.update(inserted)
             counts["expanded"] += 1
             counts["observations"] += len(inserted)
             if write:
-                reference[s] = combine(old, proof)
+                reference[s] = proof
                 book["items"][s] = reference[s]["dates"]
                 updates.append((s, "yahoo", filled))
         if updates:
@@ -307,12 +348,16 @@ def repair(workspace, tape, m, *, folder=None, write=False, limit=None, report=p
     return {"market": m, **counts, "dates": len(added), "largest": added.most_common(30)}
 
 
-def persist(db, m, proofs, bars, *, book=None):
+def persist(db, m, proofs, bars, *, book=None, guard=None):
     from .store import pack
 
     when = stamp()
     rows = [db._bar_row(m, s, source, values) for s, source, values in bars]
     with db.db() as con:
+        if guard is not None:
+            con.execute("BEGIN IMMEDIATE")
+            if _library(con, m) != guard:
+                raise FeedError("日线核对记录已变更，请重试")
         con.executemany(
             "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
             [(KEY, m, s, when, pack(proof)) for s, proof in proofs],
@@ -342,45 +387,75 @@ def persist(db, m, proofs, bars, *, book=None):
             )
 
 
-def install(workspace, tape, m):
-    """Copy only small neighboring observations and re-validate in the daily window."""
+def _library(con, m):
+    proofs = {
+        s: payload
+        for s, payload in con.execute(
+            "SELECT item,payload FROM records WHERE kind=? AND market=?", (KEY, m)
+        )
+    }
+    row = con.execute(
+        "SELECT payload FROM records WHERE kind=? AND market=? AND item=''", (BOOK, m)
+    ).fetchone()
+    return (row[0] if row else None), proofs
+
+
+def _snapshot(db, m):
     from .store import unpack
 
-    info = workspace.bar_info(m)
-    book = tape.get(BOOK, m)
+    with db.db() as con:
+        con.execute("BEGIN")
+        payload, proofs = _library(con, m)
+    book = unpack(payload) if payload else {}
+    if set(proofs) != book.get("items", {}).keys():
+        raise FeedError("档案核对信息不完整")
+    return book, (payload, proofs)
+
+
+def install(workspace, tape, m):
+    """Recheck the complete archive and atomically add compatible proofs to the daily window."""
+    from .store import unpack
+
+    book, (_, library) = _snapshot(tape, m)
     if not book:
         return {}
-    keys = sorted(book["items"])
-    counters = Counter()
+    current, guard = _snapshot(workspace, m)
+    if (
+        current.get("through", "") > book["through"]
+        or not guard[1].keys() <= library.keys()
+        or (current.get("source") and current["source"] != book.get("source"))
+    ):
+        raise FeedError("已核对的日期或来源与当前档案不一致")
+    info = workspace.bar_info(m)
+    keys = sorted(library)
+    counters = {"daily": 0, "stocks": 0}
+    updates = []
+    proofs = []
     for i in range(0, len(keys), 128):
         subset = keys[i : i + 128]
-        names = ",".join("?" for _ in subset)
-        with tape.db() as con:
-            entries = [
-                (k, unpack(v))
-                for k, v in con.execute(
-                    f"SELECT item,payload FROM records WHERE kind=? AND market=? AND item IN ({names})",
-                    (KEY, m, *subset),
-                )
-            ]
-        if len(entries) != len(subset):
-            raise FeedError("档案核对信息不完整")
-        codes = {
-            s for s, _ in entries if info.get(s, {}).get("source", "").split("+")[0] == "yahoo"
-        }
+        codes = {s for s in subset if info.get(s, {}).get("source", "").split("+")[0] == "yahoo"}
         bars = workspace.read_market(m, codes)
-        updates = []
-        for s, proof in entries:
+        for s in subset:
+            proof = unpack(library[s])
+            if proof["dates"] != book["items"][s]:
+                raise FeedError("档案中的核对日期不一致")
+            previous = guard[1].get(s)
+            if previous:
+                prior = unpack(previous)
+                if prior["dates"] != current["items"][s] or combine(proof, prior) != proof:
+                    raise FeedError("不能覆盖原有核对记录，请先复查历史资料")
+            if previous != library[s]:
+                proofs.append((s, proof))
             if s not in bars:
                 continue
             patched = recheck(bars[s], proof, full=True)
             if len(patched) > len(bars[s]):
                 updates.append((s, "yahoo", patched))
                 counters["daily"] += len(patched) - len(bars[s])
-        persist(workspace, m, entries, updates)
-        counters["stocks"] += len(updates)
-    workspace.put(BOOK, m, book)
-    return dict(counters)
+    if proofs or updates or current != book:
+        persist(workspace, m, proofs, updates, book=book, guard=guard)
+    counters["stocks"] = len(updates)
+    return counters
 
 
 def on_refresh(db, m, code, source, bars, *, full=False):

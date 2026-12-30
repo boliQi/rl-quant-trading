@@ -175,6 +175,17 @@ class Service(ThreadingHTTPServer):
             }
         if route == "journal":
             return view.journal()
+        if route == "batch_path":
+            from .batch_path import read
+
+            return read(
+                view.db,
+                m,
+                int(data.get("h", 0)),
+                int(data.get("version", 0)),
+                data.get("day", ""),
+                int(data.get("edition", 0)),
+            )
         if route == "forward":
             from .forward import track
 

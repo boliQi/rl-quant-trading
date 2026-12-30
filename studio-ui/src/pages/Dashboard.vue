@@ -28,6 +28,7 @@ import {
   version,
   inspectHistory,
   inspectSorting,
+  inspectBatch,
 } from '../state'
 import { armNames } from '../long'
 import { num, planDate, shortDate, price, pct, tone, amount, safeLink } from '../format'
@@ -183,7 +184,14 @@ function select(index: number) {
             <CalendarRange />
             <span>{{ planDate(plan.entry, plan.asOf) }} {{ expired ? '已开盘' : '开盘' }}</span>
             <ArrowRight />
-            <span>{{ planDate(plan.expires, plan.asOf) }} 复盘</span>
+            <button
+              class="link batch-link"
+              :title="'查看 ' + plan.asOf + ' 盘前首版的逐日估值'"
+              aria-label="查看本期逐日复盘"
+              @click="inspectBatch(market, horizon, plan.asOf)"
+            >
+              {{ planDate(plan.expires, plan.asOf) }} 复盘
+            </button>
           </div>
           <OpeningReview ref="review" compact v-if="plan" :edition="board?.edition" @reviewed="reviewed" />
           <button class="budget-link" @click="go('settings')" title="调整模拟资金和风险预算">

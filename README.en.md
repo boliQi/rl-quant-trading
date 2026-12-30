@@ -33,6 +33,8 @@ Use **开盘核对** to check the original plan and its last pre-open publicatio
 
 **排名稳定性** reruns both horizons on the same data and compares five fixed seeds for the tree model. Switch between the experimental blend and the selected composite. A stock's appearance count measures sensitivity to feature sampling. The published plan stays unchanged. **当期日线待补** separates pending close checks, missing quote fields, conflicting price ranges and outstanding daily bars. Each group links to the stock screener and CSV export.
 
+**计划复盘 → 逐日复盘** follows the first published list at each market close. Compare all picks, positions that opened inside the original price bands, and the original paper budget. Scrub the timeline or export the daily observations. The view separates overnight gaps from subsequent returns and flags prices affected by entry-day corporate action clues or changes in the adjustment factor. Marks before expiry are interim estimates.
+
 ## Repository Layout
 
 - `configs/portfolio/`: portfolio research configs for the new default workflow

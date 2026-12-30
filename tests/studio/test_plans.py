@@ -220,6 +220,24 @@ def test_late_save_missing_bar_or_price_gap_never_counted():
     assert review(p, NOW.isoformat(), series, after)["state"] == "adjusted"
 
 
+def test_changed_ratio_at_open_and_known_ex_date_require_review():
+    data = _prices()
+    p = plan()
+    clock = NOW + timedelta(days=14)
+    data[0, 6] *= 0.98
+    changed = review(p, NOW.isoformat(), data, clock)
+    assert changed["state"] == "adjusted" and "gain" not in changed
+    data[1, 6] *= 0.98
+    # A later corporate action is already reflected in the adjusted series.
+    assert review(p, NOW.isoformat(), data, clock)["return"] == pytest.approx(
+        11.5 / 0.98 / 10 * 0.997 - 1
+    )
+    p["events"] = [{"kind": "exDate", "day": "2026-12-29"}]
+    assert review(p, NOW.isoformat(), _prices(), clock)["state"] == "complete"
+    p["events"][0]["day"] = "2026-12-28"
+    assert review(p, NOW.isoformat(), _prices(), clock)["state"] == "adjusted"
+
+
 def test_saved_plan_and_first_signal_are_immutable(store):
     before = plan()
     after = deepcopy(before)
