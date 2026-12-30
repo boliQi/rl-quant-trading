@@ -524,3 +524,5 @@ npm test
 ```
 
 Windows 浏览器测试默认使用已安装的 Edge。其他平台需先运行 `npx playwright install --with-deps chromium`。如 Python 解释器不在 PATH，可将环境变量 `STUDIO_PYTHON` 设为其可执行路径。
+
+测试通过后，pytest 自动清理本次临时样例。浏览器测试在独立的临时目录生成模拟库，测试进程正常退出时清理。默认关闭截图和操作轨迹。需要排查界面失败用例时，可在运行 `npm test` 前设置环境变量 `STUDIO_TEST_DIAGNOSTICS=1`，仅保留失败用例的截图和轨迹。
