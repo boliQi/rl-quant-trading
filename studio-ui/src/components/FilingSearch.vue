@@ -26,7 +26,7 @@ const pathKey = (v: FilingHistory['items'][number]) => v.symbol + '+' + v.number
 defineEmits<{ back: [] }>()
 const result = shallowRef<FilingHistory>()
 const archive = computed(() => result.value?.archive)
-const loading = ref(false),
+const pending = ref(''),
   error = ref(''),
   q = ref(''),
   focus = ref(''),
@@ -46,26 +46,28 @@ const filters = computed(() => ({
   end: end.value,
 }))
 const applied = ref('')
-const dirty = computed(() => applied.value !== JSON.stringify(filters.value))
+const signature = computed(() => JSON.stringify(filters.value))
+const loading = computed(() => !!pending.value)
+const dirty = computed(() => applied.value !== signature.value)
 let task: AbortController | undefined
 async function find(n = 1, jump = false) {
   showPath.value = ''
   task?.abort()
   const current = (task = new AbortController())
-  loading.value = true
+  pending.value = signature.value
   error.value = ''
   const request = filters.value
   try {
     const response = await api.filingHistory({ ...request, page: String(n) }, current.signal)
     if (!current.signal.aborted) {
       result.value = response
-      applied.value = JSON.stringify(request)
+      applied.value = pending.value
     }
   } catch (e) {
     if (!current.signal.aborted) error.value = message(e)
   } finally {
     if (!current.signal.aborted) {
-      loading.value = false
+      pending.value = ''
       if (jump) {
         await nextTick()
         top.value?.scrollIntoView({ block: 'start' })
@@ -192,7 +194,7 @@ function download() {
         <option value="hold">重点核对</option>
         <option value="watch" v-if="!symbol">仅自选股</option>
       </select>
-      <button type="submit" class="btn primary sm" :disabled="loading">查询</button>
+      <button type="submit" class="btn primary sm" :disabled="pending === signature">查询</button>
       <button type="button" class="btn sm" @click="reset">重置</button>
     </form>
     <div class="period">

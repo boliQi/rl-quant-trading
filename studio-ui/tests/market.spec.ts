@@ -192,10 +192,32 @@ test('search archived filings by time, title and issuer and keep like-titled rec
   await list.getByLabel('公告展示结束日').fill('2026-12-21')
   await list.getByRole('button', { name: '查询', exact: true }).click()
   await expect(list).toContainText('当前条件没有匹配')
-  await list.getByRole('button', { name: '重置' }).click()
-  await list.getByLabel('检索公告', { exact: true }).fill('调查测试')
-  await list.getByLabel('检索公告', { exact: true }).press('Enter')
-  await expect(list.locator('article')).toHaveCount(1)
+  // A slow reset must not swallow Enter for new criteria. Hold only its request.
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => (release = resolve))
+  await page.route(
+    '**/api/filing_history?*',
+    async (route) => {
+      await pending
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  const resetStarted = page.waitForRequest('**/api/filing_history?*')
+  const submit = list.getByRole('button', { name: '查询', exact: true })
+  const query = list.getByLabel('检索公告', { exact: true })
+  try {
+    await list.getByRole('button', { name: '重置' }).click()
+    await resetStarted
+    await expect(submit).toBeDisabled()
+    await query.fill('调查测试')
+    await expect(submit).toBeEnabled()
+    await query.press('Enter')
+    await expect(list.locator('article')).toHaveCount(1)
+  } finally {
+    release()
+  }
+  await expect(list.locator('article')).toContainText('调查测试')
   const download = page.waitForEvent('download')
   await list.getByRole('button', { name: '导出本页' }).click()
   expect((await download).suggestedFilename()).toContain('历史公告')

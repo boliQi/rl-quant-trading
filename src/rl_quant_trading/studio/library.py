@@ -243,6 +243,32 @@ def _index_extension(market, original, cached, through):
     return True
 
 
+def _hsi_append_only(prior, bars, daily):
+    """Verify late HSI volume reports without replacing any archived observation."""
+    if prior is None or bars is None or daily is None or not len(prior) or len(bars) <= len(prior):
+        return None
+    overlap = bars[: len(prior)]
+    changed = np.flatnonzero(prior[:, 5] != overlap[:, 5])
+    if not len(changed):
+        return bars
+    # Yahoo can report zero at the close and fill in volume the following day.
+    # Every date and price must still match. Non-zero volume revisions are not eligible.
+    if (
+        not np.array_equal(prior[:, :5], overlap[:, :5])
+        or not np.array_equal(prior[:, 6], overlap[:, 6])
+        or np.any(prior[changed, 5] != 0)
+        or not np.isfinite(overlap[changed, 5]).all()
+        or np.any(overlap[changed, 5] <= 0)
+    ):
+        return None
+    # Cross-check both the late reports and each new session against the daily cache.
+    verify = np.concatenate((overlap[changed], bars[len(prior) :]))
+    matches = daily[np.isin(daily[:, 0], verify[:, 0])]
+    if not np.array_equal(matches, verify):
+        return None
+    return np.concatenate((prior, bars[len(prior) :]))
+
+
 def reuse_indices(db, tape, state, client):
     """Reuse already validated index-board data without seeding a new archive."""
     m = state["market"]
@@ -266,12 +292,22 @@ def reuse_indices(db, tape, state, client):
         client.check()
         prior = tape.series(bucket, key, expected=before)
         bars = db.series(indices.key(m), key, expected=now)
+        reference = None
+        if key == market.benchmark:
+            if m == "hk" and key == "^HSI" and spec.source == "yahoo":
+                daily = db.bar_info(m).get(key)
+                if not daily or daily["source"] != spec.source or daily["last_day"] != day:
+                    continue
+                reference = db.series(m, key, expected=daily)
+                bars = _hsi_append_only(prior, bars, reference)
+            else:
+                reference = db.series(m, key)
         if not _index_extension(market, prior, bars, day):
             continue
         if key == market.benchmark:
-            reference = db.series(m, key)
             if (
                 reference is None
+                or not len(reference)
                 or reference[-1, 0] != day
                 or not _agrees(bars[-1, 4], reference[-1, 4], 0.0005)
             ):

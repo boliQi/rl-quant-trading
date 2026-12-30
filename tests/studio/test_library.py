@@ -180,6 +180,60 @@ def test_index_reuse_checks_every_expected_close_and_daily_reference(store):
     np.testing.assert_array_equal(tape.series("bench_cn", "000001.SH"), bars)
 
 
+def test_hsi_delayed_volume_allows_new_dates_but_never_rewrites_old_rows(store):
+    tape = Store(store.root / "history")
+    key = MARKETS["hk"].benchmark
+    bars = daily()[:5]
+    bars[:, 0] = [20240304, 20240305, 20240306, 20240307, 20240308]
+    archived = bars[:3].copy()
+    archived[-1, 5] = 0
+    tape.write_bars("bench_hk", key, "yahoo", archived)
+    for length in (4, 5):
+        incoming = bars[:length].copy()
+        incoming[-1, 5] = 0
+        store.publish({"market": "hk", "asOf": iso(incoming[-1, 0]), "rows": {}}, [])
+        state = store.latest("hk")
+        store.write_bars("index_hk", key, "yahoo", incoming)
+        store.write_bars("hk", key, "tencent", incoming)
+        assert library.reuse_indices(store, tape, state, Client()) == 0
+        store.write_bars("hk", key, "yahoo", incoming)
+        assert library.reuse_indices(store, tape, state, Client()) == 1
+        assert library.reuse_indices(store, tape, state, Client()) == 0
+        archived = np.vstack([archived, incoming[-1]])
+        assert tape.series("bench_hk", key).tobytes() == archived.tobytes()
+        np.testing.assert_array_equal(store.series("index_hk", key), incoming)
+        np.testing.assert_array_equal(store.series("hk", key), incoming)
+        assert store.latest("hk") == state
+
+
+def test_hsi_late_report_needs_identical_prices_dates_and_daily_confirmation():
+    bars = daily()
+    old = bars[:-2].copy()
+    old[-1, 5] = 0
+    confirm = library._hsi_append_only
+    assert confirm(old, bars, bars[-2:]) is None
+    assert confirm(old, bars, bars[:-1]) is None
+    assert confirm(old, bars, None) is None
+    for column in range(7):
+        modified = bars.copy()
+        modified[-4, column] += 1
+        assert confirm(old, modified, modified) is None
+        modified = bars.copy()
+        modified[-3, column] += 1
+        assert confirm(old, bars, modified) is None
+        modified = bars.copy()
+        modified[-1, column] += 1
+        assert confirm(old, bars, modified) is None
+    for bad_volume in (-1, np.inf, np.nan):
+        modified = bars.copy()
+        modified[-3, 5] = bad_volume
+        assert confirm(old, modified, modified) is None
+    changed = bars.copy()
+    changed[-3, 1] += 0.01
+    assert confirm(old, changed, changed) is None
+    assert not library._index_extension(MARKETS["cn"], old, bars, bars[-1, 0])
+
+
 def test_interrupted_local_extension_can_resume_without_rewriting_indices(store):
     state, tape, bars = archived_data(store)
     client = Client()
