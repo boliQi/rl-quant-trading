@@ -81,7 +81,119 @@ def test_inventory_never_creates_tape_or_overstates_completed_days(store):
     tape.write_bars("bench_cn", "000001.SH", "tencent", daily()[:-1])
     summary = library.inventory(store, data)["archive"]
     assert summary["current"] == 1 and summary["bars"] == 150 and not summary["aligned"]
+    assert summary["recorded"] == 1 and summary["recordedBars"] == 150
     assert summary["through"] == iso(daily()[-2, 0])
+
+
+def archived_data(store):
+    state = seed(store)
+    tape = Store(store.root / "history")
+    bars = daily()
+    for key in ("000001.SH", "000300.SH"):
+        tape.write_bars("bench_cn", key, "tencent", bars[:-1])
+        store.write_bars("index_cn", key, "tencent", bars)
+    store.write_bars("cn", "000300.SH", "csi_checked", bars[-10:])
+    tape.write_bars("cn", "600000.SH", "yahoo", bars[:-1])
+    store.write_bars("cn", "600000.SH", "yahoo+qt", bars[50:])
+    return state, tape, bars
+
+
+def test_offline_archive_job_reports_additions_and_preserves_prices(store):
+    data, tape, bars = archived_data(store)
+    original = library.inventory(store, data)["archive"]
+    assert original["recordedBars"] == 149 and original["recorded"] == 1
+    assert original["current"] == original["bars"] == 0
+    # Existing archive retained its own adjustment scale after a supplier revision.
+    recent = bars[50:].copy()
+    recent[:, 6] *= 0.5
+    store.write_bars("cn", "600000.SH", "yahoo+qt", recent)
+    worker = Jobs(Workspace(store))
+    for n in (1, 0):
+        worker.maintain("cn", "archive_local", 0, data["id"])
+        worker.thread.join(5)
+        job = worker.status()
+        assert not job["running"] and not job["errors"]
+        assert job["archiveUpdate"] == {"indices": 2 * n, "stocks": n}
+        assert job["done"] == [{"market": "cn", "id": data["id"]}]
+        np.testing.assert_array_equal(tape.series("cn", "600000.SH"), bars)
+        np.testing.assert_array_equal(store.series("cn", "600000.SH"), recent)
+        for key in ("000001.SH", "000300.SH"):
+            np.testing.assert_array_equal(tape.series("bench_cn", key), bars)
+        assert store.latest("cn") == data
+        assert library.inventory(store, data)["archive"]["aligned"]
+
+
+def test_local_archive_requires_existing_tape_completed_close_and_same_version(store):
+    data = seed(store)
+    with pytest.raises(FeedError, match="联网建立"):
+        library.run(store, data, "archive_local", 0, Client(), lambda *_: None)
+    assert not (store.root / "history").exists()
+    data, tape, bars = archived_data(store)
+    with pytest.raises(FeedError, match="收盘"):
+        library.run(
+            store, dict(data, coverage={"provisional": True}), "archive_local", 0, Client(), print
+        )
+    with pytest.raises(FeedError, match="变化"):
+        library.run(store, dict(data, id=-1), "archive_local", 0, Client(), print)
+    with pytest.raises(ValueError):
+        library.run(store, data, "archive_local", 1, Client(), print)
+    np.testing.assert_array_equal(tape.series("bench_cn", "000300.SH"), bars[:-1])
+
+
+def test_local_archive_skips_inconsistent_histories_and_preserves_other_scopes(store):
+    data, tape, bars = archived_data(store)
+    revised = bars.copy()
+    revised[8, 5] += 1
+    store.write_bars("index_cn", "000300.SH", "tencent", revised)
+    store.write_bars("index_cn", "000001.SH", "yahoo", bars)
+    store.write_bars("cn", "600000.SH", "tencent", bars)
+    tape.write_bars("us", "A", "yahoo", bars[:-1])
+    report = library.run(store, data, "archive_local", 0, Client(), lambda *_: None)
+    assert report == {"indices": 0, "stocks": 0}
+    assert not library.inventory(store, data)["archive"]["aligned"]
+    for bucket, key in (
+        ("cn", "600000.SH"),
+        ("bench_cn", "000300.SH"),
+        ("bench_cn", "000001.SH"),
+        ("us", "A"),
+    ):
+        np.testing.assert_array_equal(tape.series(bucket, key), bars[:-1])
+
+
+def test_index_reuse_checks_every_expected_close_and_daily_reference(store):
+    data, tape, bars = archived_data(store)
+    end = int(bars[-1, 0])
+    market = MARKETS["cn"]
+    verify = library._index_extension
+    assert verify(market, bars[:-2], bars, end)
+    assert not verify(market, bars[:-2], np.delete(bars, -2, axis=0), end)
+    assert not verify(market, bars[:-2], bars, end - 1)
+    for column, value in ((0, end), (1, 0), (2, 8), (3, 12), (4, np.nan), (5, -1), (6, 9)):
+        invalid = bars.copy()
+        invalid[-2, column] = value
+        assert not verify(market, bars[:-2], invalid, end)
+    daily_series = bars[-10:].copy()
+    daily_series[-1, 4] = 9
+    store.write_bars("cn", market.benchmark, "csi_checked", daily_series)
+    assert library.reuse_indices(store, tape, data, Client()) == 1
+    np.testing.assert_array_equal(tape.series("bench_cn", market.benchmark), bars[:-1])
+    np.testing.assert_array_equal(tape.series("bench_cn", "000001.SH"), bars)
+
+
+def test_interrupted_local_extension_can_resume_without_rewriting_indices(store):
+    state, tape, bars = archived_data(store)
+    client = Client()
+
+    def stop_after_index(*args):
+        client.stop.set()
+
+    with pytest.raises(Cancelled):
+        library.run(store, state, "archive_local", 0, client, stop_after_index)
+    assert not library.inventory(store, state)["archive"]["aligned"]
+    assert library.reuse_indices(store, tape, state, Client()) == 2
+    np.testing.assert_array_equal(tape.series("cn", "600000.SH"), bars[:-1])
+    result = library.run(store, state, "archive_local", 0, Client(), lambda *_: None)
+    assert result == {"indices": 0, "stocks": 1}
 
 
 def test_strict_service_inputs_and_snapshot_version(store):

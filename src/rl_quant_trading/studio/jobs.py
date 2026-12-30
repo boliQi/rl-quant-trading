@@ -199,7 +199,10 @@ class Jobs:
                 )
 
         try:
-            run(self.workspace.db, state, action, span, client, tick)
+            result = run(self.workspace.db, state, action, span, client, tick)
+            if action == "archive_local" and result is not None:
+                with self.lock:
+                    self.current["archiveUpdate"] = result
         finally:
             # Partial transfers are resumable. Readers can re-open completed
             # partitions even if a later step failed or the user stopped.

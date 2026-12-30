@@ -19,6 +19,7 @@ ACTIONS = {
     "notices": (30, 90, 180, 365),
     "rates": (0,),
     "archive": (0,),
+    "archive_local": (0,),
     "indices": (0,),
     "activity": (20, 60, 120, 260, 750),
     "study": (0,),
@@ -74,7 +75,8 @@ def inventory(db, state):
                     (m, "bench_" + m),
                 )
             }
-    fresh = [tape[m, s][1] for s in selected if tape.get((m, s), (0,))[0] == today]
+    recorded = [tape[m, s] for s in selected if (m, s) in tape]
+    fresh = [n for last, n in recorded if last == today]
     bench = [tape.get(("bench_" + m, s), (0,))[0] for s in keys]
     files = activity.catalog(db, m, day)
     index_records = db.bar_info(indices.key(m))
@@ -117,10 +119,14 @@ def inventory(db, state):
         },
         "archive": {
             "total": len(selected),
+            "recorded": len(recorded),
+            "recordedBars": sum(n for _, n in recorded),
             "current": len(fresh),
             "bars": sum(fresh),
             "through": iso(min(bench)) if all(bench) else None,
             "aligned": all(d == today for d in bench),
+            "available": bool(tape),
+            "provisional": bool(state.get("coverage", {}).get("provisional")),
         },
         "reports": reports,
         "free": disk_usage(db.root).free,
@@ -157,7 +163,7 @@ def rollover(prior, origin, current, source, quote, through):
     return np.vstack((earlier, current))
 
 
-def advance(db, tape, state, client, notify):
+def advance(db, tape, state, client, notify, *, append_only=False):
     from .tail_verify import extend
 
     m = state["market"]
@@ -178,7 +184,7 @@ def advance(db, tape, state, client, notify):
         updates = []
         for s in keys:
             source = short[s]["source"]
-            result = rollover(
+            args = (
                 prior.get(s),
                 long[s]["source"],
                 current.get(s),
@@ -186,24 +192,115 @@ def advance(db, tape, state, client, notify):
                 state["rows"][s]["quote"],
                 day,
             )
+            if append_only:
+                # Preserve old OHLC, volume and adjustment scale, even on a revised feed.
+                tail = extend(*args)
+                if tail is not None:
+                    updates.append((s, source, tail))
+                continue
+            result = rollover(*args)
             if result is not None:
                 updates.append((s, source.split("+")[0], result))
             else:
-                extra = extend(
-                    prior.get(s),
-                    long[s]["source"],
-                    current.get(s),
-                    source,
-                    state["rows"][s]["quote"],
-                    day,
-                )
+                extra = extend(*args)
                 if extra is not None:
                     updates.append((s, source, extra))
         client.check()
+        if append_only and db.latest(m, version_only=True) != state["id"]:
+            raise FeedError("行情版本已变化，已停止接续")
         tape.write_bars_many(m, updates)
         count += len(updates)
         notify(i + len(keys), len(symbols))
     return count
+
+
+def _index_extension(market, original, cached, through):
+    """A local benchmark must reproduce every archived row and add complete sessions."""
+    if (
+        original is None
+        or cached is None
+        or not len(original)
+        or len(cached) <= len(original)
+        or cached[-1, 0] != through
+        or not np.array_equal(original, cached[: len(original)])
+    ):
+        return False
+    tail = cached[len(original) :]
+    if (
+        not np.isfinite(tail).all()
+        or np.any(tail[:, 1:5] <= 0)
+        or np.any(tail[:, 5] < 0)
+        or not np.allclose(tail[:, 4], tail[:, 6], atol=0, rtol=1e-6)
+        or np.any(tail[:, 3] > np.minimum(tail[:, 1], tail[:, 4]))
+        or np.any(tail[:, 2] < np.maximum(tail[:, 1], tail[:, 4]))
+    ):
+        return False
+    day = date.fromisoformat(iso(original[-1, 0]))
+    for value in tail[:, 0]:
+        day = market.shift(day, 1)
+        if value != date_id(day):
+            return False
+    return True
+
+
+def reuse_indices(db, tape, state, client):
+    """Reuse already validated index-board data without seeding a new archive."""
+    m = state["market"]
+    market = MARKETS[m]
+    day = int(state["asOf"].replace("-", ""))
+    bucket = "bench_" + m
+    old, local = tape.bar_info(bucket), db.bar_info(indices.key(m))
+    updates = []
+    for spec in indices.BOOK[m]:
+        key = spec.key
+        before, now = old.get(key), local.get(key)
+        if (
+            not before
+            or not now
+            or before["source"] != spec.source
+            or now["source"] != spec.source
+            or before["last_day"] >= day
+            or now["last_day"] != day
+        ):
+            continue
+        client.check()
+        prior = tape.series(bucket, key, expected=before)
+        bars = db.series(indices.key(m), key, expected=now)
+        if not _index_extension(market, prior, bars, day):
+            continue
+        if key == market.benchmark:
+            reference = db.series(m, key)
+            if (
+                reference is None
+                or reference[-1, 0] != day
+                or not _agrees(bars[-1, 4], reference[-1, 4], 0.0005)
+            ):
+                continue
+        updates.append((key, spec.source, bars))
+    client.check()
+    if db.latest(m, version_only=True) != state["id"]:
+        raise FeedError("行情版本已变化，已停止接续")
+    tape.write_bars_many(bucket, updates)
+    return len(updates)
+
+
+def local_archive(db, state, client, tick):
+    """No source requests, new archive, constituent changes or rewritten observations."""
+    root = db.root / "history"
+    if not (root / "workspace.db").is_file():
+        raise FeedError("请先联网建立个股长历史，再用本机行情接续")
+    tape = Store(root)
+    tick("核对本机历史基准", 0, 1, 2)
+    count = reuse_indices(db, tape, state, client)
+    added = advance(
+        db,
+        tape,
+        state,
+        client,
+        lambda i, n: tick("核对同源行情并接续日线", i, n, 5 + 93 * i / n),
+        append_only=True,
+    )
+    return {"indices": count, "stocks": added}
 
 
 def update_archive(db, tape, state, client, tick):
@@ -212,6 +309,7 @@ def update_archive(db, tape, state, client, tick):
     m = state["market"]
     day = date.fromisoformat(state["asOf"])
     tick("更新历史基准", 0, 1, 2)
+    reuse_indices(db, tape, state, client)
     history.indexes(tape, client, m, day, incremental=True)
     tick("核对历史成分", 0, 1, 6)
     history.fetch_members(db, tape, client, m, incremental=True)
@@ -390,6 +488,10 @@ def run(db, state, action, span, client, tick):
         result = indices.refresh(db, client, m, today, full=True, report=index_progress)
         if result["issues"]:
             raise FeedError(f"有 {len(result['issues'])} 个指数仍有缺项，已保留可用版本")
+    elif action == "archive_local":
+        if state.get("coverage", {}).get("provisional") or today.isoformat() != state["asOf"]:
+            raise FeedError("请先核对完整收盘行情")
+        return local_archive(db, state, client, tick)
     elif action == "archive":
         tick("准备历史资料", 0, 1, 1)
         client.report = lambda *args: client.check()

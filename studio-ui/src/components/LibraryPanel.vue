@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   Archive,
+  HardDrive,
   RefreshCw,
   X,
   ChevronRight,
@@ -38,6 +39,15 @@ const view = computed(() =>
 )
 const tab = ref<'资料更新' | '本机回测'>('资料更新')
 const selected = ref<LibraryAction>()
+const archiveMode = ref<'archive' | 'archive_local'>('archive')
+const canExtend = computed(() => view.value?.archive.available && !view.value.archive.provisional)
+const action = computed(() => (selected.value === 'archive' ? archiveMode.value : selected.value))
+const lastExtension = computed(() => {
+  const current = job.value
+  if (current?.running || current?.cancelled || current?.action !== 'archive_local') return
+  if (current.done.some((entry) => entry.market === market.value && entry.id === view.value?.id))
+    return current.archiveUpdate
+})
 const periods = ref(180)
 const spans = computed(() =>
   selected.value === 'notices'
@@ -52,9 +62,22 @@ const unit = computed(() => (market.value === 'hk' ? '周' : '日'))
 const running = computed(() =>
   job.value?.mode === 'library' && job.value.market === market.value && job.value.running ? job.value : null,
 )
+const activeRow = computed(() =>
+  running.value?.action === 'archive_local' ? 'archive' : running.value?.action,
+)
+const coverage = computed(() => {
+  const a = view.value?.archive
+  if (!a || !a.total) return []
+  return [
+    { label: '已对齐', count: a.current },
+    { label: '待更新', count: a.recorded - a.current },
+    { label: '未建档', count: a.total - a.recorded },
+  ]
+})
 const names: Record<LibraryAction, string> = {
   notices: '历史公告',
   archive: '个股长历史',
+  archive_local: '本机接续',
   indices: '指数行情',
   activity: '交易统计',
   rates: '利率与汇率',
@@ -87,9 +110,9 @@ const descriptions = computed<Record<LibraryAction, string>>(() => ({
     '联网更新三地共用的利率、国债收益率和参考汇率。更新后，前台每日刷新会一并核对，按北京时间每天最多自动检查一次。查看历史环境对照还需要本机的指数行情。',
   notices:
     '按北京时间往前补齐公告标题和链接。复用已核对日期，重试不完整页。不会把今天下载的材料当成过去已知的消息。',
-  archive:
-    '核对历史基准与成分股，按同一来源的复权记录接续个股日线。仍有缺口时按股票联网补查。资料分批保存，可停止后续传。完成后可在「本机回测」使用。',
-  indices: '按指数单独核对长期日线，保留较长版本。个股回测用的历史基准在「个股长历史」内单独维护。',
+  archive: '优先复用已核对的本机指数和日线，联网核对历史成分，逐股补查缺口。资料分批保存，可停止后续传。',
+  archive_local: '核对本机同源指数、股价和复权记录。保留旧日线，跳过存疑项，不联网，不更新成分名单。',
+  indices: '按指数单独核对长期日线，保留较长版本。随后可在「个股长历史」用本机行情接续基准。',
   activity:
     '复用可用期次，再向来源补查' +
     feed.value +
@@ -131,15 +154,15 @@ const lines = computed(() => {
       title: d.rates?.fetched ? '最近完整更新 ' + dt(d.rates.fetched, true) : '',
     },
     archive: {
-      amount: num(a.current, 0) + ' / ' + num(a.total, 0) + ' 只',
-      detail: '同日有效成交股 · ' + num(a.bars, 0) + ' 根归档日线',
+      amount: '已归档 ' + num(a.recorded, 0) + ' 只',
+      detail: '同日 ' + num(a.current, 0) + ' / ' + num(a.total, 0) + ' 只 · 基准 ' + (a.through || '待补'),
       warn: !a.aligned || a.current !== a.total,
       state: !a.aligned
         ? '基准待对齐'
         : a.total !== a.current
-          ? '待补 ' + (a.total - a.current) + ' 只'
+          ? '待补 ' + num(a.total - a.current, 0) + ' 只'
           : '同日已对齐',
-      title: '只统计通过收盘核对的长历史库记录，图表还可能显示本期无成交股票的历史。',
+      title: '按本期有有效成交的股票统计。已归档含旧日期，只有档案末日与行情日一致才记为同日。',
     },
     notices: {
       amount: num(d.indexed, 0) + ' 条',
@@ -190,11 +213,12 @@ function inspect(k: LibraryAction) {
   }
 }
 function choose(k: LibraryAction) {
-  if (running.value?.action === k) {
+  if (activeRow.value === k) {
     expandedJob.value = true
     return
   }
   selected.value = selected.value === k ? undefined : k
+  if (k === 'archive') archiveMode.value = canExtend.value ? 'archive_local' : 'archive'
   periods.value = k === 'notices' ? 180 : k === 'activity' ? 60 : 0
 }
 watch([market, version, tab], () => (selected.value = undefined))
@@ -205,15 +229,16 @@ watch(
   },
 )
 async function run() {
-  if (!selected.value || !view.value || working.value || job.value?.running) return
-  const action = selected.value,
+  if (!action.value || !view.value || working.value || job.value?.running) return
+  const task = action.value,
     span = periods.value,
     m = market.value,
     id = view.value.id
   working.value = true
   try {
-    await startTask(() => api.maintain(m, action, span, id))
+    await startTask(() => api.maintain(m, task, span, id))
     if (job.value?.running) selected.value = undefined
+    else if (job.value?.action === 'archive_local') retry()
   } finally {
     working.value = false
   }
@@ -262,6 +287,17 @@ async function run() {
       <button class="link" @click="retry">重试</button>
     </div>
     <template v-else-if="view">
+      <div class="summary extension" v-if="lastExtension" role="status">
+        <HardDrive />
+        <span>
+          本机接续完成 · {{ labels[market] }} · {{ num(lastExtension.stocks, 0) }} 只股票 ·
+          {{ lastExtension.indices }} 个基准
+        </span>
+        <span v-if="!view.archive.aligned" class="bad">基准未对齐，可联网补查</span>
+        <span v-else-if="view.archive.current < view.archive.total">
+          仍有 {{ num(view.archive.total - view.archive.current, 0) }} 只待补
+        </span>
+      </div>
       <div
         class="summary bad"
         v-if="local && (!view.archive.aligned || view.archive.current < view.archive.total)"
@@ -294,27 +330,65 @@ async function run() {
               :aria-expanded="selected === row.key"
             >
               {{
-                running?.action === row.key
-                  ? '查看进度'
-                  : selected === row.key
-                    ? '收起'
-                    : local
-                      ? '重算'
-                      : '更新'
+                activeRow === row.key ? '查看进度' : selected === row.key ? '收起' : local ? '重算' : '更新'
               }}
               <ChevronRight :class="{ rotated: selected === row.key }" />
             </button>
           </div>
-          <div class="form" v-if="selected === row.key">
+          <div
+            v-if="selected === row.key && row.key === 'archive' && coverage.length"
+            class="archive-coverage"
+          >
+            <div>
+              <strong>本期成交股 · {{ num(view.archive.total, 0) }} 只</strong>
+              <span>已归档 {{ num(view.archive.recordedBars, 0) }} 根日线</span>
+            </div>
+            <div class="segments" aria-hidden="true">
+              <i v-for="part in coverage" :key="part.label" :style="{ flexGrow: part.count }" />
+            </div>
+            <div>
+              <span v-for="part in coverage" :key="part.label">
+                <i />
+                {{ part.label }}
+                <b>{{ num(part.count, 0) }}</b>
+              </span>
+            </div>
+          </div>
+          <div class="form" v-if="selected === row.key && action">
             <div class="instruction">
-              <strong>
+              <div
+                v-if="selected === 'archive'"
+                class="choices archive-modes"
+                role="group"
+                aria-label="长历史更新方式"
+              >
+                <button
+                  :aria-pressed="archiveMode === 'archive_local'"
+                  :disabled="!canExtend"
+                  @click="archiveMode = 'archive_local'"
+                >
+                  <HardDrive />
+                  仅用本机
+                </button>
+                <button :aria-pressed="archiveMode === 'archive'" @click="archiveMode = 'archive'">
+                  <CloudDownload />
+                  联网补查
+                </button>
+              </div>
+              <strong v-else>
                 {{ local ? '离线检验' : '联网补充' }} · {{ labels[market] }} · {{ names[selected] }}
               </strong>
-              <p>{{ descriptions[selected] }}</p>
+              <p>{{ descriptions[action] }}</p>
               <small v-if="local">
                 完成并核对行情版本后才替换对应报告。中途停止保留旧报告，重新运行需从头计算。
               </small>
-              <small v-else-if="selected === 'archive' || selected === 'notices'">
+              <small v-else-if="action === 'archive_local'">
+                数据按批保存。可到「历史验证」重算。已发布的计划保持原样。
+              </small>
+              <small v-else-if="action === 'archive' || selected === 'notices'">
+                <template v-if="action === 'archive' && !canExtend">
+                  {{ view.archive.provisional ? '收盘核对完成后可用本机接续。' : '首次建库需要联网。' }}
+                </template>
                 初次补齐可能需要数小时。已下载的分段可以复用。本机所在磁盘剩余
                 {{ num(view.free / 1024 ** 3, 1) }} GB。
               </small>
@@ -325,10 +399,23 @@ async function run() {
                   {{ n === 750 ? '最多' : '近' }} {{ n }} {{ selected === 'notices' ? '天' : unit }}
                 </option>
               </select>
-              <button class="btn primary sm" @click="run" :disabled="working || job?.running">
+              <button
+                class="btn primary sm"
+                @click="run"
+                :disabled="working || job?.running || (action === 'archive_local' && !canExtend)"
+              >
                 <Play v-if="local" />
+                <HardDrive v-else-if="action === 'archive_local'" />
                 <CloudDownload v-else />
-                {{ job?.running ? '已有任务运行中' : local ? '开始回测' : '开始更新' }}
+                {{
+                  job?.running
+                    ? '已有任务运行中'
+                    : local
+                      ? '开始回测'
+                      : action === 'archive_local'
+                        ? '开始接续'
+                        : '开始更新'
+                }}
               </button>
               <button class="icon sm" aria-label="收起历史库配置" @click="selected = undefined"><X /></button>
             </div>

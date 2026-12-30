@@ -35,6 +35,58 @@ test('archive controls are explicit, local to one market and navigable on compac
   await button('查看历史公告').click()
   await expect(page.getByRole('region', { name: '历史公告检索' })).toBeVisible()
 })
+test('local history can be extended without starting an online archive job', async ({ page }) => {
+  const posts: unknown[] = []
+  let completed: Record<string, unknown> | undefined
+  await page.route('**/api/status', async (route) => {
+    if (!completed) return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), job: completed } })
+  })
+  await page.route('**/api/library?m=cn', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.archive.available = true
+    data.archive.provisional = false
+    await route.fulfill({ response, json: data })
+  })
+  await page.route('**/api/maintain', async (route) => {
+    const request = route.request().postDataJSON()
+    posts.push(request)
+    completed = {
+      id: 2701,
+      mode: 'library',
+      action: request.action,
+      market: request.market,
+      running: false,
+      done: [{ market: request.market, id: request.version }],
+      archiveUpdate: { stocks: 125, indices: 2 },
+      errors: {},
+      progress: 100,
+    }
+    await route.fulfill({ json: completed })
+  })
+  await page.goto('/#/sources/cn')
+  const panel = page.getByRole('region', { name: '历史库管理' })
+  const button = (name: string) => panel.getByRole('button', { name, exact: true })
+  await button('配置个股长历史').click()
+  await expect(button('仅用本机')).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel).toContainText('不联网')
+  await button('联网补查').click()
+  await expect(button('开始更新')).toBeVisible()
+  await button('仅用本机').click()
+  for (const width of [1440, 960, 785, 550, 390, 320]) {
+    await page.setViewportSize({ width, height: 850 })
+    for (const part of [panel, panel.locator('.form'), panel.locator('.archive-modes')])
+      expect(await part.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThan(3)
+  }
+  expect(posts).toEqual([])
+  await button('开始接续').click()
+  await expect.poll(() => posts.length).toBe(1)
+  expect(posts[0]).toEqual({ action: 'archive_local', market: 'cn', span: 0, version: expect.any(Number) })
+  await expect(panel).toContainText('125 只股票')
+})
+
 test('maintenance never replaces a report when a local archive is missing', async ({ page }) => {
   await page.goto('/#/sources/hk')
   const button = (name: string) => page.getByRole('button', { name, exact: true })

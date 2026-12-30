@@ -44,6 +44,73 @@ header small {
   box-shadow: var(--shadow);
   color: var(--brand);
 }
+.archive-modes {
+  width: fit-content;
+  margin-bottom: 8px;
+}
+.archive-modes button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.archive-modes svg {
+  width: 14px;
+  height: 14px;
+}
+.extension {
+  font-variant-numeric: tabular-nums;
+}
+.archive-coverage {
+  margin: 0 20px;
+  padding: 12px 0;
+  border-top: 1px dashed var(--brand-edge);
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-coverage div,
+.archive-coverage span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.archive-coverage div:not(.segments) {
+  flex-wrap: wrap;
+  gap: 5px 18px;
+}
+.archive-coverage span {
+  flex: none;
+  white-space: nowrap;
+}
+.archive-coverage :is(strong, b) {
+  color: var(--ink);
+  font-weight: 600;
+}
+.archive-coverage .segments {
+  gap: 0;
+  margin-block: 9px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.archive-coverage i {
+  height: 6px;
+  flex-basis: 0;
+  background: var(--brand);
+}
+.archive-coverage span i {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.segments i:nth-child(2),
+.archive-coverage span:nth-child(2) i {
+  background: var(--gold);
+}
+.segments i:nth-child(3),
+.archive-coverage span:nth-child(3) i {
+  background: var(--sub);
+}
 .summary {
   flex-wrap: wrap;
   gap: 8px 15px;
@@ -236,6 +303,7 @@ footer {
     grid-column: 1/-1;
     font-size: 11px;
   }
+  .archive-coverage,
   .form {
     margin-inline: 12px;
   }

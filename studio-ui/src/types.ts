@@ -37,6 +37,7 @@ export type LibraryStudy = 'study' | 'joint' | 'events' | 'filing_study'
 export type LibraryAction =
   | 'notices'
   | 'archive'
+  | 'archive_local'
   | 'indices'
   | 'activity'
   | 'rates'
@@ -62,7 +63,17 @@ export interface InventoryReport {
   rates?: { attempt: string; failure: boolean; count?: number; total?: number; fetched?: string } | null
   activity: { count: number; partial: number; through: string | null; from: string | null; breaks: number }
   indices: { count: number; total: number }
-  archive: { total: number; current: number; bars: number; through: string | null; aligned: boolean }
+  archive: {
+    total: number
+    current: number
+    recorded: number
+    recordedBars: number
+    bars: number
+    through: string | null
+    aligned: boolean
+    available?: boolean
+    provisional?: boolean
+  }
   reports: Record<LibraryStudy, { asOf: string | null; created: string | null; stale?: boolean }>
   free: number
 }
@@ -79,6 +90,7 @@ export interface Job {
   targets?: string[]
   mode?: Mode | 'library'
   action?: LibraryAction
+  archiveUpdate?: { stocks: number; indices: number }
   errors: KeyMap<string>
   market?: Market
   completed?: number
