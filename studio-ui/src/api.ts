@@ -290,6 +290,8 @@ export const api = {
       undefined,
       signal,
     ),
+  reviewCalendar: (signal?: AbortSignal) =>
+    request<import('./reviewDates').ReviewSchedule>('review_calendar', undefined, signal),
   forward: (m: Market, h: Horizon, signal?: AbortSignal) =>
     request<Forward>('forward?m=' + m + '&h=' + h, undefined, signal),
   refresh: (market: Market | 'all', mode: Mode, symbol?: string) =>

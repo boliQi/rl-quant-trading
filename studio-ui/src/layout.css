@@ -306,6 +306,27 @@
   background: #ffffff40;
   position: absolute;
 }
+.space-link {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: #ffd89c;
+  white-space: nowrap;
+}
+.space-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffd89c;
+}
+.sync-menu small.space-caption {
+  color: var(--gold);
+  line-height: 1.55;
+  white-space: normal;
+}
 .sync-menu {
   position: absolute;
   z-index: 21;

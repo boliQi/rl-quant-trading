@@ -260,6 +260,7 @@ export interface WatchPreview {
   duplicates: number
 }
 export interface Home {
+  freeMiB?: number | null
   watchGroups?: WatchGroup[]
   updates?: Freshness
   markets: Record<Market, MarketData>

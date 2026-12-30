@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   TriangleAlert,
 } from '@lucide/vue'
-import { go, home, openStock, saved, savedPlan, horizon, inspectJoint } from '../state'
+import { go, home, openStock, saved, savedPlan, horizon, inspectJoint, inspectCalendar } from '../state'
 import { dt, horizonName, labels, markets, num, pct, price, planDate, shortDate } from '../format'
 import ExistingPositions from '../components/ExistingPositions.vue'
 import OpeningCheck from '../components/OpeningCheck.vue'
@@ -182,6 +182,10 @@ const printPage = () => window.print()
         <button @click="pocket = true">
           <Smartphone />
           随身简报
+        </button>
+        <button @click="inspectCalendar">
+          <CalendarClock />
+          复核日历
         </button>
       </div>
       <div v-if="reading" class="reading-caption">

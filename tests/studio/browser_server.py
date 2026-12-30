@@ -69,6 +69,7 @@ def main():
         patch("rl_quant_trading.studio.handoff.interfaces", return_value=["127.0.0.1"]),
         patch("rl_quant_trading.studio.handoff.private", side_effect=lambda ip: ip == "127.0.0.1"),
         patch("rl_quant_trading.studio.forward.datetime", Clock),
+        patch("rl_quant_trading.studio.review_calendar.datetime", Clock),
     ):
         db = Store(folder)
         tape = Store(db.root / "history")

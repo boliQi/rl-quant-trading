@@ -8,6 +8,7 @@ import json
 import logging
 from pathlib import Path
 import secrets
+from shutil import disk_usage
 import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -63,7 +64,12 @@ class Service(ThreadingHTTPServer):
                 "revision": view.revision,
             }
         if route == "home":
-            return view.home()
+            home = view.home()
+            try:
+                home["freeMiB"] = disk_usage(view.db.root).free // (1024**2)
+            except OSError:
+                home["freeMiB"] = None
+            return home
         if route == "opening_review":
             return self.openings.read(
                 m, int(data.get("h", "0")), int(data.get("version", "0")), data.get("day", "")
@@ -175,6 +181,10 @@ class Service(ThreadingHTTPServer):
             }
         if route == "journal":
             return view.journal()
+        if route == "review_calendar":
+            from .review_calendar import read
+
+            return read(view)
         if route == "batch_path":
             from .batch_path import read
 

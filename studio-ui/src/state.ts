@@ -30,6 +30,16 @@ export const drawer = shallowRef<{
   activityDay?: string
   frozenActivity?: boolean
 }>()
+export const openCalendar = ref(false)
+export function inspectCalendar() {
+  openCalendar.value = true
+  go('journal')
+}
+export const spaceHint = computed(() => {
+  const mib = home.value?.freeMiB
+  if (mib == null || !Number.isFinite(mib) || mib < 0 || mib >= 3 * 1024 || offline.value) return ''
+  return mib < 1024 ? (mib < 1 ? '不足 1 MiB' : mib + ' MiB') : (mib / 1024).toFixed(1) + ' GiB'
+})
 export const batchRequest = shallowRef<{ m: Market; h: Horizon; day: string }>()
 export function inspectBatch(m: Market, h: Horizon, day: string) {
   batchRequest.value = { m, h, day }

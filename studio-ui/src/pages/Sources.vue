@@ -15,7 +15,7 @@ import {
   Info,
   X,
 } from '@lucide/vue'
-import { market, active, openGroup, refresh, job, home, change } from '../state'
+import { market, active, openGroup, refresh, job, home, change, spaceHint } from '../state'
 import { dt, num, amount, safeLink } from '../format'
 import EmptyMarket from '../components/EmptyMarket.vue'
 import LibraryPanel from '../components/LibraryPanel.vue'
@@ -149,6 +149,11 @@ function run() {
 }
 </script>
 <template>
+  <div v-if="spaceHint" class="hint caution wrap rows" role="status">
+    <TriangleAlert />
+    <b>研究库所在磁盘剩余 {{ spaceHint }}</b>
+    低于 3 GiB 时提示。扩充历史数据前请预留空间，软件不会自动清理文件。
+  </div>
   <EmptyMarket v-if="!active.id" />
   <template v-else>
     <section class="card card-pad">

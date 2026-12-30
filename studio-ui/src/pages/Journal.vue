@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import {
   Archive,
   Bookmark,
@@ -13,20 +13,37 @@ import {
   Check,
   CircleHelp,
 } from '@lucide/vue'
-import { change, saved, go, openStock, batchRequest, market, horizon } from '../state'
+import { change, saved, go, openStock, batchRequest, openCalendar, market, horizon } from '../state'
 import { labels, markets, num, pct, price, planDate, dt, horizonName } from '../format'
 import type { Saved, Market } from '../types'
 import { csv } from '../data'
 import PlanDetail from '../components/PlanDetail.vue'
 import FollowUp from '../components/FollowUp.vue'
 import ForwardPanel from '../components/ForwardPanel.vue'
+import type { FirstPlan } from '../reviewDates'
+const ReviewSchedule = defineAsyncComponent(() => import('../components/ReviewSchedule.vue'))
 const request = batchRequest.value
 batchRequest.value = undefined
 const fromDay = ref(request?.m === market.value && request.h === horizon.value ? request.day : undefined)
-const view = ref<'personal' | 'system' | 'candidates' | 'path'>(fromDay.value ? 'path' : 'personal')
-watch([market, horizon, view], () => {
-  fromDay.value = undefined
-})
+const view = ref<'personal' | 'system' | 'candidates' | 'path' | 'calendar'>(
+  fromDay.value ? 'path' : openCalendar.value ? 'calendar' : 'personal',
+)
+openCalendar.value = false
+const visited = ref(view.value === 'calendar')
+watch(
+  [market, horizon, view],
+  () => {
+    if (view.value === 'calendar') visited.value = true
+    fromDay.value = undefined
+  },
+  { flush: 'sync' },
+)
+function showBatch(batch: FirstPlan) {
+  go('journal', batch.market)
+  horizon.value = batch.h
+  view.value = 'path'
+  fromDay.value = batch.day
+}
 const filter = ref<Market | 'all'>('all')
 const current = ref('tracking')
 const editing = ref<number>(),
@@ -166,16 +183,29 @@ function download() {
       <button :class="{ on: view === 'path' }" :aria-pressed="view === 'path'" @click="view = 'path'">
         逐日复盘
       </button>
+      <button
+        :class="{ on: view === 'calendar' }"
+        :aria-pressed="view === 'calendar'"
+        @click="view = 'calendar'"
+      >
+        复核日历
+      </button>
     </div>
-    <small>以收盘后取得的实际报价复核</small>
+    <small v-if="view !== 'calendar'">以收盘后取得的实际报价复核</small>
   </div>
+  <ReviewSchedule
+    v-if="visited"
+    v-show="view === 'calendar'"
+    :visible="view === 'calendar'"
+    @select="showBatch"
+  />
   <ForwardPanel
-    v-if="view !== 'personal'"
+    v-if="view !== 'personal' && view !== 'calendar'"
     :candidates="view === 'candidates'"
     :path="view === 'path'"
     :day="fromDay"
   />
-  <template v-else>
+  <template v-else-if="view === 'personal'">
     <div class="between wrap">
       <div class="segment">
         <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部市场</button>
@@ -381,11 +411,20 @@ function download() {
   </template>
 </template>
 <style scoped>
-@media (max-width: 580px) {
+@media (max-width: 650px) {
   .journal-tabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     width: 100%;
+  }
+  .journal-tabs button {
+    grid-column: span 2;
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+  .journal-tabs button:first-child,
+  .journal-tabs button:nth-child(2) {
+    grid-column: span 3;
   }
   .journal-tabs button {
     min-height: 36px;

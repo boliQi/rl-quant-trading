@@ -62,6 +62,7 @@ import {
   page,
   refresh,
   refreshMenu,
+  spaceHint,
   release,
   showNav,
   showSearch,
@@ -272,8 +273,19 @@ function showSources(m: Market) {
           <span>偏好设置</span>
         </button>
         <div class="version-row">
-          <ShieldCheck />
-          <span>本机运行</span>
+          <button
+            v-if="spaceHint"
+            class="space-link"
+            @click="go('sources')"
+            title="数据盘剩余空间偏少，查看数据中心"
+          >
+            <TriangleAlert />
+            余 {{ spaceHint }}
+          </button>
+          <template v-else>
+            <ShieldCheck />
+            <span>本机运行</span>
+          </template>
           <small>v{{ home?.version || '1.0' }}</small>
         </div>
       </div>
@@ -414,8 +426,12 @@ function showSources(m: Market) {
               @click="refreshMenu = !refreshMenu"
             >
               <ChevronDown />
+              <i v-if="spaceHint" class="space-dot" title="数据盘可用空间偏少"></i>
             </button>
             <div class="sync-menu card" v-if="refreshMenu">
+              <small v-if="spaceHint" class="space-caption">
+                数据盘剩余 {{ spaceHint }}，扩充前请留足空间。
+              </small>
               <small>更新范围</small>
               <button @click="refresh(market)">
                 <RefreshCw />
