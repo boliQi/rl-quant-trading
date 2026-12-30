@@ -465,6 +465,32 @@ python -m rl_quant_trading.studio.basket_trial --market cn --output artifacts/ba
 python -m rl_quant_trading.studio.basket_trial --market hk --wide --output artifacts/basket-hk-now.json
 ```
 
+## 固定选股，比较分批投入
+
+问题是同一笔钱分几次投入，能否减轻起始日期的影响。沿用原量价融合前五、下一交易日开盘、到期收盘、费用和成交限制。一个子账户有五个等额名额。未买入名额保留现金，卖不掉的仓位继续占用资金。分批时只在期初等分本金，各账户独立复投，不做每日等权调整。不同批次可能选到同一只股票。未模拟整手、跨账户抵消、个人仓位和市场冲击。
+
+- 每个市场分别以 5 或 63 个交易日为一轮，逐一平移起点。单笔只用其中一个起点。短期间隔分批用两个起点，相隔 2 日。长期间隔分批用三个起点，相隔 21 日。对照组用同样笔数的连续交易日。另给全部起点均分作参照。
+- 所有日期在首轮开始前按循环日历固定。长期首轮可以是第 1、22、43 日。以第 62 日为基准平移时，另两笔回绕到第 20、41 日。63 次平移只有 21 种间隔安排，每种出现三次。平移结果不代表独立样本。
+- 每个窗口内所有策略从同一信号日开始计时，到同一资料截止日结束。开始前等待的本金不计息，末尾不开无法到期的周期。到期无法卖出的持仓仍尝试卖到共同截止日。另剔除首尾各 4 或 62 个交易日再比较。中段先合并资金，再以切点收盘净值为 1。
+- 主检验在原费用外多计 20 基点往返成本。按净值的日变化计算最大回撤和最差 5% 交易日均值，后者的天数向上取整。年化跨度为各起点年化收益第 90 和第 10 百分位之差。间隔分批相对单笔、相邻分批都要做到年化中位数不降、跨度缩小、回撤和最差日均的中位数改善。完整窗口和中段都满足才通过。任何一段不足一年时不作年化判断。
+
+下表是 2026 年 12 月 30 日的历史成分全期复算，使用原结算方式。A 股资料截至 12 月 25 日，港股和美股截至 12 月 24 日。各单元格从左至右是单笔、间隔分批，年化与最大回撤均取中位数。统一截止日和等待期会使结果不同于各起点单独截止时的年化。
+
+| 市场 | 交易日 | 起年 | 加压年化 | 年化跨度（百分点） | 最大回撤 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A 股 | 5 | 2007 | −5.40% → −5.01% | 3.86 → 2.29 | −91.34% → −89.50% |
+| 港股 | 5 | 2016 | −20.54% → −20.66% | 3.08 → 1.67 | −92.00% → −92.23% |
+| 美股 | 5 | 1996 | −2.90% → −3.36% | 5.93 → 4.01 | −82.97% → −78.54% |
+| A 股 | 63 | 2008 | 3.81% → 4.45% | 7.25 → 3.38 | −69.29% → −66.02% |
+| 港股 | 63 | 2016 | 8.46% → 9.23% | 7.32 → 3.31 | −41.44% → −36.88% |
+| 美股 | 63 | 1997 | 5.51% → 6.12% | 3.36 → 1.94 | −52.92% → −50.96% |
+
+同时检查历史成分全期、2016 年起、2023 年起，以及 2025 年起按固定股票池回看。固定池基于 12 月 29 日的 A 股和港股、12 月 28 日的美股资料。合并港股重复窗口后，每个周期有 11 个不同窗口。相对单笔，63 日全部缩小了年化跨度并减轻了回撤中位数，只有 5 个通过全部条件。仅看 2023 年起的历史成分，三地均未通过。5 日通过数为零。另算美股已收录并购延后五个交易日结算，63 日三个窗口中仅全期通过，5 日均未通过。
+
+每个日历起点出现次数相同，所以完整窗口内各方案的平均账户净值每天都相同。年化中位数提高可能只是分布变化。样本有重叠，既有单笔结果在追加比较前已经可见，固定池有幸存者偏差。以上为量价模拟，不修改正式计划。
+
+在本地使用下方的 `entry_spacing` 命令可重算。每次仅写指定的一份 JSON 文件。按市场和股票范围选择需要的命令。结果中的 `offsets` 保留单笔原终点，`whole` 使用共同起止，`middle` 剔除等待期，重复窗口用 `sameAs` 指向已有结果。起点编号在 JSON 中从 0 开始，`cash` 表示期末未退出持仓折零后的剩余本金比例。
+
 ## 本地重现
 
 在工作台「历史验证 → 排序对照」执行本机重算。需要本地历史成分、个股日线、基准及对应披露档案。没有历史档案时可单独检查当前池。源站补录、退市资料、历史证券映射和调整因子变化都可能改变结果，仓库不分发原始行情和个人账户。
@@ -477,6 +503,9 @@ python -m rl_quant_trading.studio.annual_selection --market cn --complete-years 
 python -m rl_quant_trading.studio.holding_periods --market hk --output artifacts/hk-intervals.json
 python -m rl_quant_trading.studio.selection_audit --market us --output artifacts/us-selection.json
 python -m rl_quant_trading.studio.diversification --market us --wide --output artifacts/us-pairs.json
+python -m rl_quant_trading.studio.entry_spacing --market cn --output artifacts/cn-spacing.json
+python -m rl_quant_trading.studio.entry_spacing --market hk --wide --output artifacts/hk-spacing-wide.json
+python -m rl_quant_trading.studio.entry_spacing --market us --settlements --output artifacts/us-spacing.json
 python -m rl_quant_trading.studio.exit_review --market cn --output artifacts/cn-exits.json
 python -m rl_quant_trading.studio.entry_review --market cn --output artifacts/cn-entries.json
 python -m rl_quant_trading.studio.filing_experiment --market us --eras --output artifacts/us-filings.json
