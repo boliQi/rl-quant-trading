@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { evidenceLabel, exportRows, type OpeningRow, type Review } from '../src/opening'
+import { counts, evidenceLabel, exportRows, priceIssue, type OpeningRow, type Review } from '../src/opening'
 
 function item(j: number): OpeningRow {
   const values = [
@@ -70,6 +70,54 @@ test('daily comparisons distinguish two readings from two providers', () => {
   expect(rows).toHaveLength(8)
   expect(rows[1]).toContain(23.12)
   expect(rows[1]).toContain('冲突停判')
+})
+
+function guarding(): Review {
+  const v = review(1, true, true)
+  const items = v.lists.first.items
+  const hold = items[3]
+  Object.assign(hold, { funded: true, open: null, result: 'repeated', gap: null, inside: null })
+  hold.evidence!.sameOpenDates = ['2026-12-22', '2026-12-25']
+  items[2].evidence!.dailyIssue = 'range'
+  items[1].evidence!.sameOpenDates = ['2026-12-24']
+  return v
+}
+
+test('historical coincidences stay separate from confirmed prices and are exported', () => {
+  const study = guarding()
+  const items = study.lists.first.items
+  expect(counts(items).known).toBe(2)
+  expect(counts(items).unknown).toBe(3)
+  expect(evidenceLabel(items[3], 'checked')).toBe('缺快照佐证')
+  expect(priceIssue(items[2])).toContain('当前仅按快照判断')
+  expect(priceIssue(items[1])).toContain('暂停判断')
+  expect(priceIssue(items[1])).toContain('2026-12-24')
+  const line = exportRows(study, 'cn', '5')[3]
+  expect(line[15]).toBeNull()
+  expect(line).toContain('同价待核')
+  expect(line).toContain('2026-12-22、2026-12-25')
+})
+
+test('a possible repeated daily price shows its dates without a simulated entry', async ({ page }) => {
+  await page.route('**/api/opening_review?*', (r) =>
+    r.fulfill({
+      json: { ...guarding(), id: Number(new URL(r.request().url()).searchParams.get('version')) },
+    }),
+  )
+  await page.goto('/')
+  await page.getByRole('button', { name: '开盘核对', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: '首日开盘核对' })
+  await modal.getByRole('button', { name: '报价来源' }).click()
+  await expect(modal).toContainText('同价待核')
+  await expect(modal).toContainText('开盘越界')
+  await expect(modal).toContainText('缺快照佐证')
+  await expect(modal.getByRole('region', { name: '核价说明' })).toContainText('2026-12-22、2026-12-25')
+  await modal.getByRole('button', { name: '观察区间' }).click()
+  await expect(modal.locator('.data-row').filter({ hasText: '同价待核' }).locator('.axis')).toHaveCount(0)
+  for (const width of [320, 390, 820, 1180]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => modal.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThan(2)
+  }
 })
 
 test('quote first, then explicit second source, keep both observations on conflict', async ({ page }) => {

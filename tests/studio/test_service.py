@@ -31,6 +31,32 @@ def serving(store, folder):
             worker.join(timeout=2)
 
 
+def test_report_shelf_never_serves_the_local_html_and_actions_require_a_session(
+    store, tmp_path, monkeypatch
+):
+    from rl_quant_trading.studio import report_shelf
+
+    calls = []
+    monkeypatch.setattr(
+        report_shelf,
+        "action",
+        lambda root, request: calls.append((root, request)) or {"opened": True},
+    )
+    payload = {"id": "a" * 64, "operation": "open"}
+    with serving(store, tmp_path / "ui") as (app, session):
+        info = session.get(app.url + "/api/report_shelf", timeout=5)
+        assert info.status_code == 200 and info.json()["reports"] == []
+        assert session.get(app.url + "/output/test.html", timeout=5).status_code == 404
+        route = app.url + "/api/local_report"
+        assert session.post(route, json=payload, timeout=5).status_code == 403
+        session.headers.update({"X-Session": app.secret, "Origin": "https://example.org"})
+        assert session.post(route, json=payload, timeout=5).status_code == 403
+        assert not calls
+        session.headers.update({"Origin": app.url})
+        assert session.post(route, json=payload, timeout=5).json() == {"opened": True}
+    assert calls == [(store.root, payload)]
+
+
 def test_loopback_origin_and_session_guards(store, tmp_path):
     with serving(store, tmp_path / "ui") as (app, session):
         assert app.server_address[0] == "127.0.0.1"

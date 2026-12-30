@@ -57,6 +57,10 @@ class Service(ThreadingHTTPServer):
         view = self.view
         if route == "session":
             return {"token": self.secret, "app": "zhiheng", "server": 1}
+        if route == "report_shelf":
+            from .report_shelf import shelf
+
+            return shelf(view.db.root)
         if route == "status":
             return {
                 "job": self.jobs.status(),
@@ -356,6 +360,10 @@ class Service(ThreadingHTTPServer):
         raise ValueError("读取请求无效")
 
     def dispatch_post(self, route, data):
+        if route == "local_report":
+            from .report_shelf import action
+
+            return action(self.view.db.root, data)
         if route in ("opening_quote", "opening_verify"):
             return self.openings.read(
                 data.get("market"),

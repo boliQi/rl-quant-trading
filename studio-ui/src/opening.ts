@@ -67,6 +67,8 @@ export const outcomes = {
   absent: '缺当日报价',
   inactive: '无有效成交',
   bad: '报价异常',
+  range: '开盘越界',
+  repeated: '同价待核',
   adjusted: '口径待核',
   conflict: '报价冲突',
   inside: '区间内',
@@ -92,6 +94,7 @@ export interface OpeningRow {
     daily: number | null
     quoteIssue: keyof typeof outcomes | null
     dailyIssue: keyof typeof outcomes | null
+    sameOpenDates?: string[]
   }
 }
 
@@ -177,17 +180,29 @@ export function evidenceLabel(p: OpeningRow, kind: Review['source']) {
   if (!e) return ''
   if (p.result === 'conflict') return '冲突停判'
   if (p.result === 'adjusted') return '前收待核'
+  if (p.result === 'repeated') return '缺快照佐证'
+  if (p.result === 'range') return '日线越界'
   if (p.open === null) return '暂不可核'
   if (e.quote != null && e.daily != null) return kind === 'daily' ? '两处相符' : '两源一致'
   return e.quote != null ? '仅快照' : '仅日线'
 }
 
 export function priceIssue(p: OpeningRow) {
-  if (p.result === 'conflict') return '快照与日线或不同时点读数有分歧，暂停判断开盘区间。'
+  const matches = p.evidence?.sameOpenDates ?? []
+  const repeated = matches.length ? '日线开盘与同一来源的 ' + matches.join('、') + ' 相同。' : ''
+  if (p.result === 'conflict') return repeated + '快照与日线或不同时点读数有分歧，暂停判断开盘区间。'
   if (p.exDate)
     return '开盘日有' + (p.exDate.estimated ? '预估' : '') + '除权除息线索，先核对实施公告及前收口径。'
   if (p.result === 'adjusted') return '需核实信号日收盘价、复权比例和公司行动。仅凭价差无法确定原因。'
+  if (p.result === 'repeated') return repeated + '缺少有效快照，暂不判断区间。请补查快照或等待收盘复核。'
+  if (p.evidence?.dailyIssue === 'range') {
+    return (
+      '日线开盘超出当时的最高价或最低价，已排除该日线。' +
+      (p.open == null ? '没有可用的快照开盘价。' : '当前仅按快照判断。')
+    )
+  }
   if (p.result === 'bad') return '开盘或当时报价超出高低价范围，或日线字段无效。'
+  if (repeated) return repeated + '本次快照也报出相同价格。历史同价本身不能证明报价过期。'
   return ''
 }
 
@@ -241,6 +256,7 @@ export function exportRows(data: Review, market: Market, horizon: string) {
       p.exDate?.source,
       p.exDate?.observed,
       p.exDate ? (p.exDate.estimated ? '预估' : '日程') : '',
+      p.evidence?.sameOpenDates?.join('、') ?? '',
     ])
   })
 }

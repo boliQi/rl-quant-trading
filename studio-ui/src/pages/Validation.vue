@@ -24,6 +24,7 @@ const LongHistory = defineAsyncComponent(() => import('../components/LongHistory
 const JointHistory = defineAsyncComponent(() => import('../components/JointHistory.vue'))
 const OrderStudy = defineAsyncComponent(() => import('../components/OrderStudy.vue'))
 const SortingStudy = defineAsyncComponent(() => import('../components/SortingStudy.vue'))
+const ReportShelf = defineAsyncComponent(() => import('../components/ReportShelf.vue'))
 const Chart = defineAsyncComponent(() => import('../components/ChartFrame.vue'))
 const { value: studies, loading, error, retry } = resource(api.studies)
 watch(job, (next, prev) => {
@@ -174,12 +175,16 @@ function exportResults() {
       >
         换手检验
       </button>
+      <button :class="{ on: scope === 'shelf' }" :aria-pressed="scope === 'shelf'" @click="scope = 'shelf'">
+        研究报告
+      </button>
     </div>
     <PeriodToggle v-if="scope === 'long' || scope === 'sorting'" />
   </div>
   <JointHistory v-if="scope === 'joint'" />
   <SortingStudy v-else-if="scope === 'sorting'" />
   <OrderStudy v-else-if="scope === 'orders'" />
+  <ReportShelf v-else-if="scope === 'shelf'" />
   <LongHistory v-else-if="scope === 'long'" />
   <template v-else>
     <section class="card card-pad study-heading">
@@ -440,16 +445,16 @@ function exportResults() {
   </template>
 </template>
 <style scoped>
-@media (max-width: 520px) {
+@media (max-width: 650px) {
   .research-tabs.tabs {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     gap: 0;
-    justify-content: space-between;
-    flex-wrap: wrap;
   }
   .research-tabs.tabs button {
     font-size: 12px;
+    padding-block: 10px;
     padding-inline: 0;
     min-width: 0;
     margin-inline: 0;

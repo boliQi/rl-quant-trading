@@ -42,6 +42,7 @@ pytest-cache-files-*/
 /output/*.ics
 /output/*.csv
 /output/*.html
+/output/report-notes.json
 /output/知衡投研-*.zip
 /tmp/pdfs/
 /data/*

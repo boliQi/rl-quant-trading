@@ -51,7 +51,16 @@ export function useBoardOpening(basket: ComputedRef<Basket>, expired: ComputedRe
     const totals = counts(rows)
     const cells = rows.map((p) => {
       const note = evidenceLabel(p, data.source)
-      const warning = ['conflict', 'adjusted', 'blocked', 'bad', 'inactive', 'absent'].includes(p.result)
+      const warning = [
+        'conflict',
+        'adjusted',
+        'blocked',
+        'bad',
+        'inactive',
+        'absent',
+        'range',
+        'repeated',
+      ].includes(p.result)
       const label = outcomes[p.result]
       const value = p.open == null ? '' : openingPrice(p.open, market.value)
       const role = p.funded ? '原模拟' : '仅观察'

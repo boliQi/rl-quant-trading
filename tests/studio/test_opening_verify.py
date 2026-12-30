@@ -20,6 +20,105 @@ def yahoo_result(ticker, price=10.2, prev=10.0, factor=1.0):
     )
 
 
+def _raw_ohlc(symbol, opening=10.2):
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "symbol": prices.yahoo_symbol("cn", symbol),
+                        "currency": "CNY",
+                        "dataGranularity": "1d",
+                    },
+                    "timestamp": [int((ENTRY - timedelta(days=n)).timestamp()) for n in (4, 3, 0)],
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": [10.2, 10, opening],
+                                "high": [10.4, 10.1, 10.4],
+                                "low": [9.9, 9.8, 9.8],
+                                "close": [10, 10, 10.1],
+                                "volume": [20, 30, 50],
+                            }
+                        ],
+                        "adjclose": [{"adjclose": [10, 10, 10.1]}],
+                    },
+                }
+            ]
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("primary", "expected"),
+    [
+        ({}, "repeated"),
+        (quote(shares=0), "repeated"),
+        (quote(), "inside"),
+        (quote(open=10.21), "conflict"),
+        (quote(prev=9), "adjusted"),
+    ],
+)
+def test_recent_same_daily_open_needs_snapshot_for_intraday_use(
+    store, monkeypatch, primary, expected
+):
+    reader, version = publish(store, monkeypatch)
+    monkeypatch.setattr(op, "quotes", lambda *_: {CODE: primary})
+    monkeypatch.setattr(prices, "yahoo_chart", lambda *a, **kw: _raw_ohlc(CODE))
+    reader.read("cn", 5, version, now=ENTRY, refresh=True)
+    row = first(reader.read("cn", 5, version, now=LATER, verify=True))
+    assert row["result"] == expected
+    assert row["evidence"]["sameOpenDates"] == ["2026-12-24"]
+    assert row["evidence"]["daily"] == 10.2
+    if expected != "inside":
+        assert row["open"] is row["gap"] is row["inside"] is None
+    else:
+        assert row["open"] == 10.2
+    assert not store.read_market("cn", {CODE})
+
+
+@pytest.mark.parametrize(("value", "primary"), [(9.75, {}), (10.41, quote())])
+def test_daily_range_before_bad_row_is_removed(store, monkeypatch, value, primary):
+    reader, version = publish(store, monkeypatch)
+    monkeypatch.setattr(op, "quotes", lambda *_: {CODE: primary})
+    monkeypatch.setattr(prices, "yahoo_chart", lambda *a, **kw: _raw_ohlc(CODE, value))
+    reader.read("cn", 5, version, now=ENTRY, refresh=True)
+    row = first(reader.read("cn", 5, version, now=LATER, verify=True))
+    assert row["evidence"]["dailyIssue"] == "range" and row["evidence"]["daily"] is None
+    assert row["open"] == primary.get("open")
+    assert row["result"] == ("inside" if primary else "range")
+
+
+def test_same_price_is_computed_only_from_earlier_valid_rows(monkeypatch):
+    chart = _raw_ohlc("000001.SZ")
+    data = chart["chart"]["result"][0]
+    data["indicators"]["quote"][0]["volume"][0] = 0
+    monkeypatch.setattr(prices, "yahoo_chart", lambda *a, **kw: chart)
+    args = (None, op.MARKETS["cn"], "000001.SZ", ENTRY.date())
+    assert "sameOpenDates" not in op._second_open(*args)
+    data["indicators"]["quote"][0]["volume"][0] = 30
+    assert op._second_open(*args)["sameOpenDates"] == ["2026-12-24"]
+    data["timestamp"][0] = int((ENTRY - timedelta(days=20)).timestamp())
+    assert "sameOpenDates" not in op._second_open(*args)
+
+
+def test_matching_dates_never_override_conflict_or_existing_official_prices():
+    day = ["2026-12-24"]
+    prior = {"open": 10.2, "prev": 10, "issue": None, "sameOpenDates": day}
+    short = {"open": 10.2, "prev": 10, "issue": None}
+    assert op._merge_check(prior, short) == prior
+    assert op._merge_check(prior, {**short, "open": 10.25})["issue"] == "conflict"
+    plan = {"symbol": CODE, "price": 10.0, "low": 10.1, "high": 10.3}
+    missing, daily = (None, "absent"), (10.2, None)
+    for code, settled in [("us", False), ("hk", False), ("cn", True)]:
+        row = op._checked(plan, code, missing, daily, settled=settled, same_open_dates=day)
+        assert row["result"] == "inside" and "sameOpenDates" not in row["evidence"]
+    ex = op._checked(
+        {**plan, "exDate": {"source": "demo"}}, "cn", missing, daily, same_open_dates=day
+    )
+    assert ex["result"] == "adjusted"
+
+
 def test_allowed_only_on_existing_snapshot_no_holdings_or_symbol_input(store, monkeypatch):
     reader, v = publish(store, monkeypatch, True)
     original = store.editions("cn", 5)

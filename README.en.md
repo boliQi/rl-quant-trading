@@ -6,6 +6,8 @@ The local Chinese-language research desktop covers mainland China, Hong Kong and
 
 ## Local desktop
 
+The [local report shelf](docs/studio.md#研究报告) under 历史验证 → 研究报告 groups registered studies by date, topic, market and horizon. Review findings and limitations together, verify local files, and open the HTML report on Windows. The repository ships without personal reports.
+
 Use Python 3.11 and Node.js 24 from the repository root.
 
 ```sh

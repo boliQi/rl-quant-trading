@@ -172,6 +172,7 @@ function save() {
       '开盘日除权线索来源',
       '当时采集时间',
       '日期类型',
+      '日线开盘相同的早先日期',
     ],
     exportRows(r, market.value, horizon.value),
   )
@@ -460,6 +461,9 @@ onBeforeUnmount(clear)
               }}
               <template v-if="result.source === 'checked'">
                 两源可能共享数据。时间为最近查询时间，来源缺价时保留此前有效读数。
+                <template v-if="market === 'cn'">
+                  沪深日线开盘若与近期同源开盘相同，且没有有效快照，区间暂不判断。
+                </template>
               </template>
               <template v-else-if="result.source === 'daily' && showSources">
                 本机日线可能来自同一份快照。

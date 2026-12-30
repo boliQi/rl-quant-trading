@@ -14,7 +14,7 @@ from time import monotonic
 
 import numpy as np
 
-from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, cn_limit, date_id
+from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, cn_limit, date_id, iso
 from .net import Client, FeedError
 from .prices import opening_price, same_entry_basis
 from .universe import quotes
@@ -160,6 +160,23 @@ def position(plan, market, opening, issue):
     return {**plan, "result": badge, "open": opening, "gap": gap, "inside": inside}
 
 
+def _outside_range(raw, market, entry):
+    """Explain an invalid open even when the daily parser dropped the entire row."""
+    if not isinstance(raw, dict) or "chart" not in raw:
+        return False
+    result = raw["chart"]["result"][0]
+    today = [
+        i
+        for i, stamp in enumerate(result["timestamp"])
+        if datetime.fromtimestamp(stamp, market.tz).date() == entry
+    ]
+    if len(today) != 1:
+        return False
+    row = result["indicators"]["quote"][0]
+    op, hi, lo = (row[key][today[0]] for key in ("open", "high", "low"))
+    return _positive(op, hi, lo) and lo <= hi and not lo <= op <= hi
+
+
 def _second_open(client, market, symbol, entry):
     """Read an independent daily row without repairing it from the quote snapshot."""
     from .prices import parse_chart, yahoo_chart
@@ -171,7 +188,23 @@ def _second_open(client, market, symbol, entry):
     j = np.searchsorted(bars[:, 0], date_id(signal))
     prev = float(bars[j, 4]) if j < len(bars) and bars[j, 0] == date_id(signal) else None
     opening, issue = from_daily(bars, date_id(signal), date_id(entry), prev)
-    return {"open": opening, "prev": prev if opening is not None else None, "issue": issue}
+    check = {"open": opening, "prev": prev if opening is not None else None, "issue": issue}
+    if market.code == "cn" and symbol.endswith((".SH", ".SZ")):
+        if issue in ("absent", "bad") and _outside_range(raw, market, entry):
+            check["issue"] = "range"
+        if opening is not None:
+            # Compare raw opens in the same response only. A repeated price is
+            # common enough that it cannot overrule corroborating evidence.
+            matches = [
+                iso(r[0])
+                for r in bars
+                if date_id(since) <= r[0] < date_id(entry)
+                and r[3] <= r[1] <= r[2]
+                and math.isclose(r[1], opening, rel_tol=1e-6)
+            ]
+            if matches:
+                check["sameOpenDates"] = matches
+    return check
 
 
 def _merge_check(old, new):
@@ -182,6 +215,9 @@ def _merge_check(old, new):
             return old
         if any(not math.isclose(old[k], new[k], rel_tol=1e-6) for k in ("open", "prev")):
             return {"open": None, "prev": None, "issue": "conflict"}
+        if old.get("sameOpenDates"):
+            dates = set(old["sameOpenDates"]).union(new.get("sameOpenDates", []))
+            return {**new, "sameOpenDates": sorted(dates)}
     return new
 
 
@@ -195,16 +231,19 @@ def _match(stored, ref):
     return stored["open"], None
 
 
-def _checked(plan, code, quote, daily, *, settled=False):
+def _checked(plan, code, quote, daily, *, settled=False, same_open_dates=()):
     """Do not reinterpret an invalid official daily observation as a valid fill."""
     q, qi = quote
     d, di = daily
+    repeated = bool(same_open_dates) and code == "cn" and d is not None and not settled
     if "conflict" in (qi, di):
         value, issue = None, "conflict"
     elif "adjusted" in (qi, di):
         value, issue = None, "adjusted"
     elif q is not None and d is not None and not math.isclose(q, d, rel_tol=1e-6):
         value, issue = None, "conflict"
+    elif repeated and q is None and not plan.get("exDate"):
+        value, issue = None, "repeated"
     elif settled or (q is None and (d is not None or qi == "absent")):
         value, issue = daily
     else:
@@ -216,6 +255,8 @@ def _checked(plan, code, quote, daily, *, settled=False):
         "quoteIssue": qi,
         "dailyIssue": di,
     }
+    if repeated:
+        row["evidence"]["sameOpenDates"] = list(same_open_dates)
     return row
 
 
@@ -415,7 +456,14 @@ class Reader:
             if cache:
                 primary = _match(cache[1][symbol], ref)
                 if verified:
-                    return _checked(plan, code, primary, _match(verified[1].get(symbol), ref))
+                    second = verified[1].get(symbol) or {}
+                    return _checked(
+                        plan,
+                        code,
+                        primary,
+                        _match(second, ref),
+                        same_open_dates=second.get("sameOpenDates", ()),
+                    )
                 return position(plan, code, *primary)
             return position(
                 plan, code, None, "waiting" if not opened else "unread" if available else "absent"

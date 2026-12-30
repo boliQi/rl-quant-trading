@@ -60,6 +60,10 @@ async function request<T>(route: string, body?: object, signal?: AbortSignal, re
   return value as T
 }
 export const api = {
+  reportShelf: (signal: AbortSignal) =>
+    request<import('./reportShelf').Shelf>('report_shelf', undefined, signal),
+  localReport: (id: string, operation: import('./reportShelf').Operation) =>
+    request<import('./reportShelf').ReportResult>('local_report', { id, operation }),
   opening: (
     m: Market,
     h: Horizon,
