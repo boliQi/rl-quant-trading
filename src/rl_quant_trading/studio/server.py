@@ -183,6 +183,10 @@ class Service(ThreadingHTTPServer):
             from .experiments import read
 
             return {"report": read(view.db, view.state(m))}
+        if route == "rank_stability":
+            from .rank_stability import read
+
+            return {"report": read(view.db, view.state(m))}
         if route == "sorting_reports":
             from .filing_experiment import read
 

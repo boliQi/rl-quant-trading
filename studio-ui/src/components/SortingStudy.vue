@@ -32,9 +32,10 @@ import {
 const { value, loading, error, retry } = resource(api.sorting)
 const SessionStudy = defineAsyncComponent(() => import('./SessionStudy.vue'))
 const OutcomeStudy = defineAsyncComponent(() => import('./OutcomeStudy.vue'))
-const mode = ref<'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry' | 'sessions' | 'outcomes'>(
-  'price',
-)
+const RankStability = defineAsyncComponent(() => import('./RankStability.vue'))
+const mode = ref<
+  'price' | 'reports' | 'forward' | 'duration' | 'exit' | 'entry' | 'sessions' | 'outcomes' | 'stability'
+>('price')
 const groupDay = ref<string>()
 const daysToWatch = ref<string>()
 watch(
@@ -193,6 +194,7 @@ function exportResults() {
   <div class="between wrap trial-switch">
     <div class="trial-toggle" role="group" aria-label="排序研究内容">
       <button :aria-pressed="mode === 'price'" @click="mode = 'price'">量价排序</button>
+      <button :aria-pressed="mode === 'stability'" @click="mode = 'stability'">排名稳定性</button>
       <button :aria-pressed="mode === 'outcomes'" @click="mode = 'outcomes'">命中与收益</button>
       <button :aria-pressed="mode === 'entry'" @click="mode = 'entry'">入场与名次</button>
       <button :aria-pressed="mode === 'duration'" @click="mode = 'duration'">换股间隔</button>
@@ -202,10 +204,17 @@ function exportResults() {
       <button :aria-pressed="mode === 'forward'" @click="track()">发布后跟踪</button>
     </div>
     <small>
-      {{ mode === 'forward' ? '首次开盘前记录 · 按原名单核算' : '历史比较 · 不改变本期评分' }}
+      {{
+        mode === 'forward'
+          ? '首次开盘前记录 · 按原名单核算'
+          : mode === 'stability'
+            ? '当期复算 · 不改变本期评分'
+            : '历史比较 · 不改变本期评分'
+      }}
     </small>
   </div>
   <RankingLog v-if="mode === 'forward'" :initial-days="daysToWatch" :initial-group-day="groupDay" />
+  <RankStability v-else-if="mode === 'stability'" />
   <EarningsTest v-else-if="mode === 'reports'" />
   <SessionStudy v-else-if="mode === 'sessions'" />
   <OutcomeStudy v-else-if="mode === 'outcomes'" />
@@ -612,11 +621,10 @@ function exportResults() {
   .trial-toggle {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .trial-toggle button {
-    padding: 8px 2px;
-    flex: 1 0 66px;
+    padding: 7px 2px;
     font-size: 12px;
     white-space: nowrap;
   }

@@ -528,6 +528,36 @@ def preserve_history(previous, incoming):
     return np.vstack([retained[: -len(a)], tail])[-LIMIT:]
 
 
+def quote_issue(q):
+    """Missing fields and conflicting prices call for different checks."""
+    try:
+        point = _point(q)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "gapQuote"
+    if point is None or not np.isfinite(point).all():
+        return "gapQuote"
+    if point[2] < max(point[1], point[4]) * 0.9999 or point[3] > min(point[1], point[4]) * 1.0001:
+        return "gapRange"
+    return None
+
+
+def daily_queue(needed, rows, protected, recheck, attempts):
+    """Rank only unresolved daily downloads. Keep the calling order on ties."""
+
+    def order(symbol):
+        if symbol in protected:
+            return (0, 0, False)
+        if symbol in recheck:
+            return (1, 0, False)
+        # Give every other stock a turn before retrying a failed one.
+        # Conflicting ranges still have a reported opening print, so seek
+        # an independent daily bar. Never append the conflicting quote.
+        missing = quote_issue(rows[symbol]["quote"]) == "gapQuote"
+        return (2, attempts.get(symbol, 0), missing)
+
+    return sorted(needed, key=order)
+
+
 def update_panel(
     client: Client,
     db: Store,
@@ -541,6 +571,7 @@ def update_panel(
     network_budget=None,
     renew=(),
     recheck=(),
+    priority=(),
 ) -> dict:
     """All downloads are restartable. Old snapshots remain visible while warming the cache."""
     info = db.bar_info(market.code)
@@ -590,9 +621,15 @@ def update_panel(
             db.write_bars_many(market.code, updates)
             counts["incremental"] += len(updates)
             client.report(market.code, "bars", start + len(batch) - len(needed), total)
+    attempts = {}
     if network_budget is not None and len(needed) > network_budget:
+        ledger = db.get("history_attempts", market.code) or {}
+        if ledger.get("day") == str(day):
+            attempts = {s: n for s, n in ledger["failures"].items() if s in rows}
         counts["deferred"] = len(needed) - network_budget
-        needed = needed[:network_budget]
+        needed = daily_queue(needed, rows, set(priority) | adjusted, verify, attempts)[
+            :network_budget
+        ]
     done = total - len(needed)
     client.report(market.code, "bars", done, total)
 
@@ -633,5 +670,12 @@ def update_panel(
         finally:
             for future in pending:
                 future.cancel()
+    if counts["deferred"] and needed:
+        for code in needed:
+            if code in errors:
+                attempts[code] = attempts.get(code, 0) + 1
+            else:
+                attempts.pop(code, None)
+        db.put("history_attempts", market.code, {"day": str(day), "failures": attempts})
     db.put("quote_errors", market.code, errors)
     return dict(counts)

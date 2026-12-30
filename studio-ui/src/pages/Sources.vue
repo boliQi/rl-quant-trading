@@ -20,6 +20,7 @@ import { dt, num, amount, safeLink } from '../format'
 import EmptyMarket from '../components/EmptyMarket.vue'
 import LibraryPanel from '../components/LibraryPanel.vue'
 import DailyAudit from '../components/DailyAudit.vue'
+import HistoryGaps from '../components/HistoryGaps.vue'
 import type { Mode, Source } from '../types'
 const auditing = ref(false)
 watch([market, () => active.value?.id], () => {
@@ -167,7 +168,9 @@ function run() {
         <span>当期日线 {{ num(c.histories, 0) }} / {{ num(c.target, 0) }} 只</span>
         <span v-if="c.historyDepth?.['126'] != null">至少 126 日 {{ num(c.historyDepth['126'], 0) }} 只</span>
         <span v-if="c.pendingCloses" class="warn">待重新核价 {{ num(c.pendingCloses, 0) }} 只</span>
-        <span v-if="c.missingHistories" class="warn">缺日线 {{ num(c.missingHistories, 0) }} 只</span>
+        <span v-if="c.missingHistories && !c.historyGroups" class="warn">
+          缺日线 {{ num(c.missingHistories, 0) }} 只
+        </span>
         <span v-if="c.shortSession">半日市</span>
         <span v-if="c.dailyReview?.rated" class="warn">
           已评分中有 {{ num(c.dailyReview.rated, 0) }} 只日线字段存在差异
@@ -181,6 +184,7 @@ function run() {
         </button>
       </div>
       <DailyAudit v-if="auditing" />
+      <HistoryGaps :coverage="c" />
       <div class="stages">
         <button v-for="s in slots" :key="s.label" :disabled="!s.key" @click="openGroup(s.key)">
           <span class="between">
@@ -234,7 +238,7 @@ function run() {
         <button class="icon sm" aria-label="取消" @click="pending = undefined"><X /></button>
       </div>
       <p>
-        日常更新优先接续上一交易日，优先补充持仓、自选和跟踪中的股票。较大缺口可用「扩充日线」补齐。资讯和财报按各自缓存时间复用。
+        日常更新优先核对持仓、自选、跟踪和除权除息股票，再查收盘复核项。其余股票优先查字段齐全的报价，同日重试时轮换。较大缺口可用「扩充日线」逐股核对。
       </p>
       <div class="cadence between wrap" v-if="cadence && cycle">
         <div class="grow">

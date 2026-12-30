@@ -354,12 +354,19 @@ def supply(
             network_budget=limit,
             renew=renew,
             recheck=pending_rechecks(info, day, review),
+            priority=priority,
         )
         if mode == "inspect" and counters.get("skipped") and focus not in old:
             raise FeedError("未取得可交叉核对的日线，保留原结果")
         info = db.bar_info(m)
         db.put("panel", m, desired)
     pending = pending_rechecks(info, day, review)
+    # Bind outstanding rechecks to this snapshot. A new download may already
+    # be in progress when the user inspects the previous close.
+    if pending:
+        rows = rows.copy()
+        for s in pending.intersection(fresh):
+            rows[s] = {**rows[s], "pendingClose": True}
     eligible = {
         s: info[s]
         for s in fresh

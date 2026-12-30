@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { gapKeys, gapLabels, gapHints } from '../historyChecks'
 import {
   Search,
   TextSearch,
@@ -111,6 +112,8 @@ const depthOptions = [
   ['2520', '至少 2,520 日'],
   ['old', '2000 年前有记录'],
   ['empty', '暂无可核对日线'],
+  ['gaps', '当期日线待补'],
+  ...gapKeys.map((key) => [key, gapLabels[key]]),
 ]
 const showReasons = computed(() => ['unrated', 'traded', 'all'].includes(scope.value))
 const gate = computed(() => gateMetric(exclusion.value, active.value))
@@ -124,6 +127,8 @@ function chooseReason(value: string) {
 }
 function inWindow(row: Stock) {
   const n = row.historyDays || 0
+  if (depth.value === 'gaps') return !!row.historyGap
+  if (depth.value.startsWith('gap')) return row.historyGap === depth.value
   if (depth.value === 'empty') return !n
   if (depth.value === 'short') return n > 0 && n < 126
   if (depth.value === 'old') return !!row.historyStart && row.historyStart < 20000101
@@ -413,7 +418,7 @@ watch(
     }
     if (catalogLink.value) {
       const target = catalogLink.value
-      if (target.news) reset()
+      if (target.news || target.depth !== undefined) reset()
       chooseScope(target.group)
       if (target.periods || target.changes) {
         reset()
@@ -519,6 +524,7 @@ function download() {
       '除权除息日',
       '财报或会议日',
       '预计解禁日',
+      '当期日线缺口',
     ],
     filtered.value.map((r) => [
       r.market,
@@ -570,6 +576,7 @@ function download() {
       r.exDate?.day || '',
       r.reportDate?.day || '',
       r.unlockDate?.day || '',
+      r.historyGap ? gapLabels[r.historyGap] : '',
     ]),
   )
 }
@@ -579,8 +586,11 @@ function download() {
     <div v-if="periods" class="between wrap filter-caption">
       <span class="ellipsis">
         {{ scopes.find((p) => p.id === scope)?.t }}
-        <b>{{ num(matches.rows.length, 0) }}</b> 只
-        <template v-if="industry || group || query || criteria || sentence || chartRules || depth || exclusion">
+        <b>{{ num(matches.rows.length, 0) }}</b>
+        只
+        <template
+          v-if="industry || group || query || criteria || sentence || chartRules || depth || exclusion"
+        >
           · 已筛选
         </template>
       </span>
@@ -870,6 +880,13 @@ function download() {
           只 · 共 {{ num(active.coverage.chartBars, 0) }} 条
         </small>
       </div>
+      <small v-if="depth.startsWith('gap')" class="gap-help">
+        按
+        {{
+          active.asOf
+        }}
+        当天报有成交额、尚无可用研究日线的股票筛选。历史图表可显示更早记录。到数据中心「扩充日线」可重新核查。
+      </small>
       <EligibilityPanel
         v-if="showReasons && !loading"
         :rows="reasonRows"
@@ -966,7 +983,10 @@ function download() {
                 >
                   <b class="ellipsis">{{ r.name }}</b>
                   <small class="ellipsis">{{ r.symbol }} · {{ r.sector }}</small>
-                  <small v-if="historical && r.reason" class="compact-reason">{{ r.reason }}</small>
+                  <small v-if="historical && r.historyGap" class="gap-note" :title="gapHints[r.historyGap]">
+                    {{ gapLabels[r.historyGap] }}
+                  </small>
+                  <small v-else-if="historical && r.reason" class="compact-reason">{{ r.reason }}</small>
                 </button>
               </div>
             </td>
@@ -1324,6 +1344,17 @@ tr:hover .fixed-col {
 }
 .compact-reason {
   display: none;
+}
+.gap-help {
+  display: block;
+  margin-top: 7px;
+  line-height: 1.55;
+}
+.history-table .symbol .gap-note {
+  display: block;
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 1.45;
 }
 @media (max-width: 1450px) {
   .history-table :is(th, td):not(.fixed-col) {

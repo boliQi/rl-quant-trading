@@ -29,6 +29,7 @@ ACTIONS = {
     "sorting_reports": (0,),
     "sorting_sessions": (0,),
     "sorting_outcomes": (0,),
+    "rank_stability": (0,),
 }
 
 
@@ -340,6 +341,10 @@ def run(db, state, action, span, client, tick):
         notices(db, m, span, client, tick)
     elif action == "sorting":
         from .experiments import build
+
+        build(db, state, client, tick)
+    elif action == "rank_stability":
+        from .rank_stability import build
 
         build(db, state, client, tick)
     elif action == "sorting_reports":

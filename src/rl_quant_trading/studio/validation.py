@@ -53,7 +53,7 @@ def labels(p: Panel, f: Factors, horizon: int):
     return out, end
 
 
-def _train(p, f, target, end, split: int, horizon: int, *, since=20220101, anchor=None):
+def _training_window(p, f, target, end, split: int, horizon: int, *, since=20220101, anchor=None):
     """Fit only on labels that have matured before the split (including the exit)."""
     report = {"backend": "rule", "rows": 0, "lastLabel": None, "split": iso(split)}
     ready = (end < len(p.dates)) & (p.dates[np.minimum(end, len(p.dates) - 1)] < split)
@@ -78,27 +78,36 @@ def _train(p, f, target, end, split: int, horizon: int, *, since=20220101, ancho
     target_rank = ranks(y, usable)[usable]
     weights = np.broadcast_to(1 / np.maximum(1, usable.sum(axis=1))[:, None], y.shape)[usable]
     weights *= len(weights) / weights.sum()
-    model = LGBMRegressor(
-        n_estimators=70,
-        learning_rate=0.04,
-        num_leaves=12,
-        min_child_samples=80,
-        reg_lambda=3.0,
-        feature_fraction=0.85,
-        random_state=104 + horizon,
-        n_jobs=4,
-        verbosity=-1,
-        deterministic=True,
-        force_col_wise=True,
-    )
-    model.fit(data, target_rank, sample_weight=weights)
+
+    def fit(offset=0):
+        model = LGBMRegressor(
+            n_estimators=70,
+            learning_rate=0.04,
+            num_leaves=12,
+            min_child_samples=80,
+            reg_lambda=3.0,
+            feature_fraction=0.85,
+            random_state=104 + horizon + offset,
+            n_jobs=4,
+            verbosity=-1,
+            deterministic=True,
+            force_col_wise=True,
+        )
+        model.fit(data, target_rank, sample_weight=weights)
+        return model
+
     report.update(
         backend="lightgbm",
         rows=len(target_rank),
         sessions=len(samples),
         lastLabel=iso(p.dates[end[samples].max()]),
     )
-    return model, report
+    return fit, report
+
+
+def _train(p, f, target, end, split: int, horizon: int, *, since=20220101, anchor=None):
+    fit, report = _training_window(p, f, target, end, split, horizon, since=since, anchor=anchor)
+    return (fit() if fit is not None else None), report
 
 
 def _predict(model, f, rows):

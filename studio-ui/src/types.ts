@@ -44,6 +44,7 @@ export type LibraryAction =
   | 'sorting_reports'
   | 'sorting_sessions'
   | 'sorting_outcomes'
+  | 'rank_stability'
   | LibraryStudy
 export interface InventoryReport {
   id: number
@@ -394,7 +395,9 @@ export interface DailyAudit {
     source: string
   }>
 }
+export type HistoryGap = 'gapDaily' | 'gapQuote' | 'gapRange' | 'gapRecheck'
 export interface Coverage {
+  historyGroups?: Record<HistoryGap, number> | null
   dailyReview?: { changed: number; rated: number; incomplete: number }
   newsGroups?: Record<'rated' | 'traded', Record<'clear' | 'empty' | 'partial' | 'unchecked', number>>
   provisional?: boolean
@@ -646,6 +649,7 @@ export interface Stock {
   historyEnd?: number
   historyDays?: number
   historyFeed?: string
+  historyGap?: HistoryGap | null
   amount20?: Num
   r1y?: Num
   r3y?: Num

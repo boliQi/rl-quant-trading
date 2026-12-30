@@ -238,6 +238,12 @@ export const api = {
     request<{ report: import('./sorting').Results | null }>('sorting?m=' + m, undefined, signal).then(
       (r) => r.report,
     ),
+  rankStability: (m: Market, signal?: AbortSignal) =>
+    request<{ report: import('./rankStability').RankTrial | null }>(
+      'rank_stability?m=' + m,
+      undefined,
+      signal,
+    ).then((v) => v.report),
   sortingReports: (m: Market, signal?: AbortSignal) =>
     request<{ report: import('./sorting').FilingResults | null }>(
       'sorting_reports?m=' + m,

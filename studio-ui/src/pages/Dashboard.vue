@@ -418,10 +418,14 @@ function select(index: number) {
             </button>
             <button
               class="link"
-              @click="openGroup('rated', { changes: true })"
-              title="查看本期候选相对前期的名次变化"
+              @click="
+                lens === 'risk'
+                  ? inspectSorting(market, horizon, 'stability')
+                  : openGroup('rated', { changes: true })
+              "
+              :title="lens === 'risk' ? '对照同一批数据五次训练的名次变化' : '查看本期候选相对前期的名次变化'"
             >
-              排名变化
+              {{ lens === 'risk' ? '排名稳定' : '排名变化' }}
               <ChevronRight />
             </button>
             <button

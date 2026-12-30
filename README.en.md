@@ -31,6 +31,8 @@ Use **开盘核对** to check the original plan and its last pre-open publicatio
 
 **全池分组** compares the same rated securities in ten groups by composite and price rank. It retains pre-open positions even when a quote is missing. Inspect the overnight gap, first session and full holding period separately, with an optional industry adjustment. Only completed intervals with verified local data are shown.
 
+**排名稳定性** reruns both horizons on the same data and compares five fixed seeds for the tree model. Switch between the experimental blend and the selected composite. A stock's appearance count measures sensitivity to feature sampling. The published plan stays unchanged. **当期日线待补** separates pending close checks, missing quote fields, conflicting price ranges and outstanding daily bars. Each group links to the stock screener and CSV export.
+
 ## Repository Layout
 
 - `configs/portfolio/`: portfolio research configs for the new default workflow

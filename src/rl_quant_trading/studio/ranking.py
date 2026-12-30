@@ -33,6 +33,15 @@ def rounded(x, precision=5):
     return round(float(x), precision)
 
 
+def combined_score(parts, deductions, horizon):
+    """Score before alert screening, or replay a saved score including its later review."""
+    review = deductions.get("近期公告待复核", 0)
+    total = sum(val * WEIGHTS[horizon][key] / 100 for key, val in parts.items())
+    total -= sum(deductions.values()) - review
+    score = rounded(max(0, total), 1)
+    return round(max(0, score - review), 1) if review else score
+
+
 def benchmark(p: Panel) -> dict:
     series = p.index[:, 4]
     close = float(series[-1])
@@ -303,11 +312,8 @@ def analyse(p: Panel, f: Factors | LatestFactors, studies: dict[int, Study], row
                 blockers.append("中期趋势转弱")
             if row["sector"] == "未分类":
                 blockers.append("行业待确认")
-            total = sum(val * WEIGHTS[h][key] / 100 for key, val in parts.items()) - sum(
-                deductions.values()
-            )
             ratings[h][code] = {
-                "score": rounded(max(0, total), 1),
+                "score": combined_score(parts, deductions, h),
                 "comparison": comparison(studies[h].current, idx, studies[h].summary["selected"]),
                 "parts": parts,
                 "deductions": deductions,

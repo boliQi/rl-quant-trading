@@ -17,7 +17,7 @@ from .journal import follow_up, review
 from .markets import HORIZONS, MARKETS, UTC, VERSION, iso
 from .plans import allocate, defaults, expired, make_plan, preferences, size
 from .portfolio import overview
-from .prices import IDLE_REF, SOURCES, archive_matches, yahoo_symbol
+from .prices import IDLE_REF, SOURCES, archive_matches, quote_issue, yahoo_symbol
 from .preopen import checklist
 from .ranking import rounded
 from .store import Store
@@ -103,6 +103,39 @@ def paired_ranks(state):
     return {s: [first[s], second[s], short[s], long[s]] for s in a}
 
 
+def history_gap(snapshot, symbol):
+    """Use the frozen research denominator, independent of the long chart archive."""
+    row = snapshot["rows"][symbol]
+    q = row.get("quote") or {}
+    if (
+        "bars" not in snapshot
+        or symbol in snapshot["bars"]
+        or q.get("date") != snapshot.get("asOf")
+        or (q.get("amount") or 0) <= 0
+    ):
+        return None
+    if row.get("pendingClose"):
+        return "gapRecheck"
+    return quote_issue(q) or "gapDaily"
+
+
+def history_breakdown(snapshot):
+    counts = dict(gapDaily=0, gapQuote=0, gapRange=0, gapRecheck=0)
+    coverage = snapshot.get("coverage", {})
+    if "bars" not in snapshot or "missingHistories" not in coverage:
+        return None
+    for code in snapshot["rows"]:
+        bucket = history_gap(snapshot, code)
+        if bucket:
+            counts[bucket] += 1
+    if sum(counts.values()) != coverage["missingHistories"] or counts["gapRecheck"] != coverage.get(
+        "pendingCloses", 0
+    ):
+        # Old snapshots may only record a total for provisional prices.
+        return None
+    return counts
+
+
 def compact(snapshot, symbol):
     row = snapshot["rows"][symbol]
     q, rpt = row["quote"], row["report"]
@@ -131,6 +164,7 @@ def compact(snapshot, symbol):
         "period": rpt.get("period"),
         "amount20": stat.get("amount20"),
         **snapshot.get("windows", {}).get(symbol, {}),
+        "historyGap": history_gap(snapshot, symbol),
         **snapshot.get("technicals", {}).get(symbol, {}),
         "r5": stat.get("r5"),
         "r63": stat.get("r63"),
@@ -501,6 +535,7 @@ class Workspace:
         self.issuers = {}
         self.news_names = {}
         self.news_groups = {}
+        self.history_groups = {}
         self.revision = 0
 
     def state(self, m, *, required=True):
@@ -519,6 +554,7 @@ class Workspace:
                 self.issuers.pop(m, None)
                 self.news_names.pop(m, None)
                 self.news_groups.pop(m, None)
+                self.history_groups.pop(m, None)
             return self.cache[m]
 
     def related(self, snapshot, symbol):
@@ -636,7 +672,13 @@ class Workspace:
                 with self.lock:
                     if self.news_groups.get(m, (None,))[0] != data["id"]:
                         self.news_groups[m] = (data["id"], news_breakdown(data))
-                    view["coverage"] = {**data["coverage"], "newsGroups": self.news_groups[m][1]}
+                    if self.history_groups.get(m, (None,))[0] != data["id"]:
+                        self.history_groups[m] = (data["id"], history_breakdown(data))
+                    view["coverage"] = {
+                        **data["coverage"],
+                        "newsGroups": self.news_groups[m][1],
+                        "historyGroups": self.history_groups[m][1],
+                    }
                 # Older snapshots used the same price floors, without serialising them.
                 view["constraints"] = {"minPrice": market.min_price, **data["constraints"]}
                 positions = holdings.evaluate(data, prefs, self.db.holdings(m))
