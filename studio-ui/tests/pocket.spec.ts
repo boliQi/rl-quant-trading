@@ -1,4 +1,48 @@
 import { test, expect } from '@playwright/test'
+import { gate, type BriefReport } from '../src/pocket'
+
+test('time and quote checks take precedence over an unblocked simulation', () => {
+  const candidate = { entry: '2026-12-30', opening: '2026-12-30T09:30:00+08:00', blockers: [] }
+  const market = { stale: false, provisional: false }
+  const at = Date.parse(candidate.opening)
+  expect(gate(candidate, at - 1, market)).toBe('模拟候选')
+  expect(gate(candidate, at, market)).toBe('开盘已过')
+  expect(gate({ ...candidate, blockers: ['未满足'] }, at - 1, market)).toBe('仅观察')
+  expect(gate(candidate, at - 1, { stale: true })).toBe('待更新')
+  expect(gate(candidate, at - 1, { ...market, provisional: true })).toBe('待更新')
+  for (const opening of ['', '2026-12-30T09:30:00', '2026-12-31T09:30:00+08:00']) {
+    expect(gate({ ...candidate, opening }, at - 1, market)).toBe('时间待核')
+  }
+})
+
+test('unavailable ranks and report dates stay blank on a partial brief', async ({ page }) => {
+  await page.route('**/api/pocket', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const report: BriefReport = json.report
+    for (const market of report.markets) {
+      for (const group of Object.values(market.groups)) {
+        for (const note of group.items) {
+          delete note.position
+          delete note.financial
+          delete note.checks
+        }
+      }
+    }
+    await route.fulfill({ response, json })
+  })
+  await page.goto('/#/book/cn')
+  await page.getByRole('button', { name: '随身简报', exact: true }).click()
+  const preview = page.locator('.folio')
+  await preview.getByRole('button', { name: '对照', exact: true }).click()
+  const row = preview.locator('.brief-compare button').first()
+  await expect(row.locator(':scope > b')).toHaveText(['—', '—'])
+  await expect(row).toContainText('缺资料')
+  await row.click()
+  await expect(preview.locator('.checks')).toContainText('缺少可核对的财务资料')
+  await expect(preview.locator('.checks')).toContainText('当前无可匹配的双周期排名')
+  await expect(preview.locator('.run-list')).toHaveCount(0)
+})
 
 test('pocket preview, six sheets and one-time read-only delivery on loopback', async ({ page, browser }) => {
   const failures: string[] = []
@@ -43,9 +87,27 @@ test('pocket preview, six sheets and one-time read-only delivery on loopback', a
         'aria-pressed',
         'true',
       )
-      if (await phone.locator('.summary').count()) {
-        await phone.locator('.summary').first().click()
+      const cards = phone.locator('.summary')
+      const count = await cards.count()
+      if (count) {
+        await expect(phone.locator('.check-strip')).toContainText('有披露或公告日')
+        await phone.getByRole('button', { name: '对照', exact: true }).tap()
+        const rows = phone.locator('.brief-compare button')
+        await expect(rows).toHaveCount(count)
+        await expect(phone.locator('.cmp-head .chosen')).toHaveText(h.startsWith('短期') ? '5 日' : '63 日')
+        const index = Math.min(1, count - 1)
+        const symbol = await rows.nth(index).locator('small').first().innerText()
+        await rows.nth(index).tap()
+        await expect(cards.nth(index)).toHaveAttribute('aria-expanded', 'true')
+        await expect(cards.nth(index)).toContainText(symbol)
         await expect(phone.locator('.brief-detail')).toContainText('研究依据')
+        await expect(phone.locator('.checks .sources')).toContainText('公司公告')
+        await expect(phone.locator('.checks .sources')).toContainText('个股新闻')
+        await expect(phone.locator('.checks')).toContainText(/双周期综合排名|当前无可匹配的双周期排名/)
+        await phone.getByRole('button', { name: '返回对照', exact: true }).tap()
+        await expect(rows.nth(index)).toBeFocused()
+        await phone.getByRole('button', { name: '卡片', exact: true }).tap()
+        await cards.first().tap()
         const chart = phone.locator('.phone-chart')
         await expect(chart).toBeVisible()
         await chart.getByRole('button', { name: '20日', exact: true }).tap()

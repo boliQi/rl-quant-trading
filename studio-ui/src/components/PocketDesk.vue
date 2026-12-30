@@ -139,7 +139,9 @@ onBeforeUnmount(() => {
             随身简报
           </div>
           <h2>把收盘研究带到手机</h2>
-          <p>在手机上切换市场与周期，点开每只股票查看研究依据、观察价位和风险。快照领取后即可断开电脑。</p>
+          <p>
+            在手机上点「对照」看双周期排名，点公司查看财报日期、公告、新闻、观察价位和风险。领取后可断开电脑，数据更新后需重新领取。
+          </p>
           <small v-if="report">
             {{ timestamp(report.created) }} 生成 · {{ report.markets.length }} 个市场 · {{ count }} 张卡片
           </small>

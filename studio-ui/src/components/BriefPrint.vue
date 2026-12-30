@@ -48,7 +48,7 @@ const pages = computed(() =>
             <b class="company">{{ p.name }}</b>
             <small>{{ p.symbol }}</small>
             <strong>{{ px(p.price, m.market) }}</strong>
-            <span :class="{ paused: gate(p, now) !== '模拟候选' }">{{ gate(p, now) }}</span>
+            <span :class="{ paused: gate(p, now, m) !== '模拟候选' }">{{ gate(p, now, m) }}</span>
           </div>
           <div class="numbers">
             <span>

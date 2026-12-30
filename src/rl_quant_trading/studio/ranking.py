@@ -27,6 +27,11 @@ WEIGHTS = {
 }
 
 
+def report_age_limit(market: str) -> int:
+    """Maximum days from period end for the live score, independent of archive tests."""
+    return 245 if market == "hk" else 180
+
+
 def rounded(x, precision=5):
     if x is None or not math.isfinite(x):
         return None
@@ -250,9 +255,7 @@ def analyse(p: Panel, f: Factors | LatestFactors, studies: dict[int, Study], row
         period = report.get("period")
         current = bool(
             period
-            and 0
-            <= (day - date.fromisoformat(period)).days
-            <= (245 if p.market.code == "hk" else 180)
+            and 0 <= (day - date.fromisoformat(period)).days <= report_age_limit(p.market.code)
         )
         stat["currentReport"] = current
         stats[code] = stat

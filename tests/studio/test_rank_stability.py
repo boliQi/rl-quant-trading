@@ -129,7 +129,7 @@ def test_local_build_is_reproducible_and_can_be_reopened_only_for_matching_data(
 def test_change_while_running_does_not_replace_existing_report(store, monkeypatch):
     s = {"market": "cn", "id": 8}
     store.put(st.KEY, "cn", {"original": 1})
-    monkeypatch.setattr(st.experiments, "current_panel", lambda *_: None)
+    monkeypatch.setattr("rl_quant_trading.studio.experiments.current_panel", lambda *_: None)
     monkeypatch.setattr(st, "calculate", lambda *_: {"original": 2})
     with pytest.raises(FeedError, match="版本"):
         st.build(store, s, Client(), lambda *_: None)

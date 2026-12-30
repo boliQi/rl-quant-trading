@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import experiments, ranking, validation
+from . import ranking
 from .markets import HORIZONS, stamp
 from .net import FeedError
 
@@ -92,6 +92,8 @@ def project(state, h, symbols, valid, rule, trees):
 
 
 def period(state, p, f, h, client, tick, start):
+    from . import validation
+
     target, end = validation.labels(p, f, h)
     fit, training = validation._training_window(p, f, target, end, validation.TEST_START, h)
     if fit is None or training["lastLabel"] >= training["split"]:
@@ -120,6 +122,8 @@ def period(state, p, f, h, client, tick, start):
 
 
 def calculate(state, p, client, tick):
+    from . import experiments
+
     if state["coverage"].get("provisional") or not state.get("priceKey"):
         raise FeedError("请使用核对后的完整收盘版本")
     client.check()
@@ -141,6 +145,8 @@ def calculate(state, p, client, tick):
 
 
 def build(db, state, client, tick):
+    from . import experiments
+
     m = state["market"]
     client.check()
     tick("核对本期收盘数据", 0, 1, 1)
@@ -161,11 +167,13 @@ def read(db, state):
     m = state["market"]
     report = db.get(KEY, m)
     if (
-        not report
-        or report["snapshot"] != state["id"]
-        or report["asOf"] != state["asOf"]
-        or report["market"] != m
+        not isinstance(report, dict)
+        or report.get("snapshot") != state["id"]
+        or report.get("asOf") != state["asOf"]
+        or report.get("market") != m
+        or not report.get("priceKey")
         or report["priceKey"] != state.get("priceKey")
+        or not isinstance(report.get("periods"), dict)
         or state["coverage"].get("provisional")
     ):
         return None

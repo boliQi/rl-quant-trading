@@ -23,6 +23,8 @@ from rl_quant_trading.studio.server import Service
 db=Store(sys.argv[2])
 with Service(db,Path(sys.argv[2])) as service:
     assert len(service.view.home()['markets'])==3
+    from rl_quant_trading.studio import rank_stability
+    assert rank_stability.read(db, {'market':'cn'}) is None
 unexpected=(set(sys.modules)-before).intersection({'bs4','requests','pandas','sklearn','torch','lightgbm'})
 assert not unexpected,unexpected
 """

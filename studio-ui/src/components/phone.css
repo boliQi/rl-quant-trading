@@ -446,6 +446,63 @@ button[aria-expanded='true'] .badges i {
   font-size: 12px;
   margin: 19px 4px;
 }
+.check-strip {
+  display: grid;
+  grid-template-columns: .9fr 1.28fr 1.06fr;
+  margin-top: 12px;
+  align-items: center;
+  gap: 0;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  padding: 11px 0;
+  background: var(--sheet);
+  font-size: 12px;
+  text-align: center;
+  color: var(--soft-ink);
+}
+.check-strip span + span { border-left: 1px solid var(--stroke); }
+.check-strip b { display: block; color: var(--type); font-size: 16px; line-height: 1.4; margin-bottom: 2px; }
+.heading { margin-block: 12px 9px; align-items: center; }
+.read-mode { display: flex; align-items: center; padding: 2px; background: var(--stroke); border-radius: 9px; }
+.folio .read-mode button { font-size: 13px; font-weight: 600; color: var(--soft-ink); min-height: 34px; padding-inline: 15px; border-radius: 7px; }
+.folio button:focus-visible { outline: 2px solid var(--main); outline-offset: -3px; }
+.folio-head button:focus-visible { outline-color: white; }
+.folio button.summary { scroll-margin-block-start: 12px; }
+.brief-compare {
+  background: var(--sheet);
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  overflow: hidden;
+  scroll-margin-block: 12px;
+}
+.cmp-head,.folio .brief-compare button {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(45px,.48fr) minmax(45px,.48fr) minmax(67px,.64fr);
+  width: 100%;
+  padding: 10px 12px;
+  text-align: right;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.cmp-head { color: var(--soft-ink); font-size: 12px; font-weight: 550; }
+.brief-compare button, .brief-compare p { border-top: 1px solid var(--stroke); }
+.folio .brief-compare button { border-top:1px solid var(--stroke);min-height: 62px; }
+.cmp-head :first-child,.brief-compare button span:first-child { text-align: left; }
+.cmp-date { font-size: 13px; }
+.brief-compare small { display:block;line-height: 1.4; }
+.chosen {color:var(--main);font-weight:650;}
+.caution {color:var(--alert);}
+.folio .brief-compare p {padding:10px 12px; margin:0; font-size:12px; color:var(--soft-ink); }
+.fold-row { display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;margin-top:13px;}
+.fold-row .fold { border-radius:8px; background:var(--pale); }
+@media (max-width: 365px) {
+  .check-strip { font-size:11px; }
+  .check-strip b { font-size:15px; }
+  .cmp-head,.folio .brief-compare button { padding-inline: 9px;gap:3px; }
+  .folio .brief-compare button {font-size:13px;}
+  .folio .read-mode button { padding-inline: 11px; }
+}
 @media (max-width: 360px) {
   .paper {
     padding-inline: 8px;

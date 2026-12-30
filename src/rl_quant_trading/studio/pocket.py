@@ -6,9 +6,11 @@ from datetime import date, datetime, timedelta
 import math
 from urllib.parse import urlsplit
 
+from . import pocket_checks
 from .markets import CALENDAR_YEARS, HORIZONS, MARKETS, UTC, iso
 from .plans import allocate, defaults, expired
 from .prices import _agrees
+from .views import plan_references
 
 
 def _link(value):
@@ -84,13 +86,18 @@ def _places(data, plan):
     return {"total": total, "method": profile["method"], "places": places}
 
 
-def _card(view, data, plan, stale, now):
-    items = data["evidence"].get(plan["symbol"], {}).get("items", ())
-    leads = []
+def _card(view, data, plan, stale, now, position):
+    symbol = plan["symbol"]
+    reference = plan_references(data, symbol)
+    report = pocket_checks.financial(data, symbol, reference)
+    if report and report["noticeDay"]:
+        report["noticeUrl"] = _link(reference["report"]["resultsNotice"].get("url"))
+    leads, checks = [], {}
     for kind in ("filing", "news"):
-        first = next((i for i in items if i["kind"] == kind), None)
-        if first:
-            leads.append({**_lead(first), "kind": "公告" if kind == "filing" else "新闻"})
+        record = reference[kind]
+        checks[kind] = {k: record[k] for k in ("status", "count", "priority")}
+        if record["lead"]:
+            leads.append({**_lead(record["lead"]), "kind": "公告" if kind == "filing" else "新闻"})
     if plan.get("policy"):
         leads.append({**_lead(plan["policy"][0]), "kind": "政策"})
     blocked = list(plan["blockers"])
@@ -128,6 +135,9 @@ def _card(view, data, plan, stale, now):
         "spark": [round(v / last[0], 5) for v in last] if last and min(last) > 0 else [],
         "closes": closes,
         "comparison": _places(data, plan),
+        "position": position,
+        "checks": checks,
+        "financial": report,
         "reason": plan["reason"][:3],
         "blockers": blocked,
         "warnings": plan["warnings"],
@@ -173,6 +183,7 @@ def snapshot(view, now=None):
         if not state:
             continue
         baskets = allocate(state, defaults(), now)
+        positions = pocket_checks.positions(view.db, state, baskets)
         provisional = bool(state["coverage"].get("provisional"))
         stale = str(mk.completed(now)) != state["asOf"] or provisional
         index = state["index"]
@@ -182,7 +193,10 @@ def snapshot(view, now=None):
             basket = baskets[h]
             groups[h] = {
                 "notes": basket["diagnostic"]["notes"],
-                "items": [_card(view, state, p, stale, now) for p in basket["items"][:5]],
+                "items": [
+                    _card(view, state, p, stale, now, positions[h].get(p["symbol"]))
+                    for p in basket["items"][:5]
+                ],
             }
         markets.append(
             {

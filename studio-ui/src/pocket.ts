@@ -7,7 +7,34 @@ export interface Lead {
   title: string
   url: string
 }
+export interface EvidenceCount {
+  status: 'checked' | 'partial' | 'unchecked'
+  count: number
+  priority: boolean
+}
+export interface BriefFinancial {
+  period: string
+  age: number
+  limit: number
+  recent: boolean
+  basis: 'published' | 'notice' | 'observed' | 'unknown'
+  published: string | null
+  noticeDay: string | null
+  noticeUrl?: string
+  observed: string | null
+  kind: string | null
+  source: string
+  salesYoY: Num
+  profitYoY: Num
+}
+export interface BriefPosition {
+  ranks: [number, number]
+  trials: { live: boolean; places: number[] } | null
+}
 export interface Note {
+  checks?: { filing: EvidenceCount; news: EvidenceCount }
+  financial?: BriefFinancial | null
+  position?: BriefPosition | null
   name: string
   symbol: string
   sector: string
@@ -97,7 +124,15 @@ export function trace(values: number[]) {
     )
     .join(' ')
 }
-export function gate(p: Note, now: number) {
-  if (now >= Date.parse(p.opening)) return '开盘已过'
+export function gate(
+  p: Pick<Note, 'opening' | 'entry' | 'blockers'>,
+  now: number,
+  market: Pick<BriefMarket, 'stale' | 'provisional'>,
+) {
+  if (market.stale || market.provisional) return '待更新'
+  const at = Date.parse(p.opening)
+  if (!Number.isFinite(at) || !/(Z|[+-]\d\d:\d\d)$/.test(p.opening) || p.opening.slice(0, 10) !== p.entry)
+    return '时间待核'
+  if (now >= at) return '开盘已过'
   return p.blockers.length ? '仅观察' : '模拟候选'
 }
