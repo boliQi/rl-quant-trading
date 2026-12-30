@@ -18,7 +18,11 @@ type Changes = Record<Leg, number>
 type Good = Changes & { adjusted: boolean; verified: boolean; reason?: never }
 type Move = Good | { reason: Problem }
 export type Series = { name: string; values: Move[] }
-export type Instrument = Series & { symbol: string; source: string | null }
+export type Instrument = Series & {
+  symbol: string
+  source: string | null
+  impact?: import('./marketImpact').Fit
+}
 export type SessionData = {
   id: number
   market: Market
@@ -57,7 +61,7 @@ export function validate(data: SessionData, market: Market, version: number, sym
     data.items.length !== symbols.length ||
     data.items.some((v, i) => v.symbol !== symbols[i]) ||
     len < 2 ||
-    len > 121 ||
+    len > 127 ||
     data.days.some((d, i) => i && d <= data.days[i - 1]) ||
     [data.index, ...data.items].some(
       (s) =>

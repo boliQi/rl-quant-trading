@@ -7,9 +7,71 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+import numpy as np
+
 from . import session_trial as trial
-from .markets import MARKETS
+from .markets import MARKETS, iso
 from .store import Store
+
+
+def replay(
+    p,
+    ranks,
+    wide,
+    *,
+    histories,
+    section,
+    configuration,
+    funds=None,
+    receipts=None,
+    step=None,
+    observe=None,
+    check=None,
+):
+    """Use exactly the same eligibility, trading limits and complete offsets across trials."""
+    out = {}
+    for h, reference in ranks.items():
+        if step:
+            step(h, None, 0)
+        boards, by_day, extra, counts = histories(p, h, reference, wide, check=check)
+        if observe:
+            observe(h, by_day, extra, counts)
+        limits = trial.opening_limits(p, h, boards)
+        bands = trial.lr.TradingBands(p)
+        saved = {}
+        periods = out[str(h)] = {}
+        for key, cut in trial.rt.cuts(wide).items():
+            eligible = np.flatnonzero((p.dates >= cut) & (counts[:, 0] > 0))
+            if not len(eligible) or eligible[0] + 2 * h > len(p.dates):
+                raise ValueError("可比较的完整起点不足")
+            first = int(eligible[0])
+            pool = section(h, by_day, extra, counts, first)
+            rows = []
+            for t in range(first, first + h):
+                if step:
+                    step(h, key, t - first)
+                if t not in saved:
+                    saved[t] = trial.phase(
+                        p,
+                        h,
+                        boards,
+                        limits,
+                        bands,
+                        t,
+                        funds,
+                        receipts or {"base": None},
+                        check=check,
+                    )
+                rows.append(saved[t])
+            periods[key] = {"pool": pool, "offsets": rows}
+    return {
+        "market": p.market.code,
+        "configuration": configuration,
+        "wide": wide,
+        "through": iso(p.dates[-1]),
+        "columns": list(trial.rank_controls.STATISTICS),
+        "windows": out,
+    }
 
 
 def run(argv, description, evaluate):

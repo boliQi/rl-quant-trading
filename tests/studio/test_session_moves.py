@@ -40,7 +40,7 @@ def seed_move(store):
                 "quote": {"price": 59, "amount": 120, "date": DAYS[-1], "open": 56, "prev": 57},
             }
         },
-        "bars": {"TEST": {"source": "yahoo"}},
+        "bars": {"TEST": store.bar_info("us")["TEST"]},
     }
     snapshot["id"] = store.publish(snapshot, [])
     return snapshot
@@ -124,6 +124,21 @@ def test_daily_differences_provisional_and_earlier_snapshot_disputes(store):
     assert vals()[0] == {"reason": "conflict"}
     store.put(mv.QUOTES, "us", {"TEST": [57, 56, 58]}, DAYS[-1])
     assert vals()[-1] == {"reason": "conflict"}
+
+
+def test_session_analysis_rejects_replaced_bars_even_when_last_close_matches(store):
+    state = seed_move(store)
+    with pytest.raises(ValueError, match="标识"):
+        incomplete = {**state, "bars": {"TEST": {"source": "yahoo"}}}
+        mv.read(store, incomplete, ["TEST"], state["id"])
+    other = prices()
+    other[1, 1] += 1
+    # Keep the quote, source and count. The fetch identity must still agree.
+    store.write_bars("us", "TEST", "yahoo", other)
+    with store.db() as con:
+        con.execute("UPDATE bars SET fetched='later' WHERE market='us' AND symbol='TEST'")
+    with pytest.raises(ValueError, match="未对齐"):
+        mv.read(store, state, ["TEST"], state["id"])
 
 
 def test_read_never_mixes_versions_or_unknown_names(store):

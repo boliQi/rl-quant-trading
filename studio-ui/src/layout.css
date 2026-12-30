@@ -653,45 +653,246 @@
     white-space: normal;
   }
 }
-@media (min-width: 901px) and (max-height: 760px) {
-  .content {
-    padding-top: 14px;
-    gap: 14px;
+.home-density {
+  display: none;
+}
+@media (min-width: 901px) {
+  .home-density {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    color: var(--sub);
   }
-  .content .markets .market-card {
-    padding-block: 11px;
+  .home-density select {
+    appearance: none;
+    border: 1px solid transparent;
+    height: 36px;
+    min-width: 94px;
+    border-radius: 8px;
+    text-align: center;
+    padding: 0 21px 0 27px;
+    cursor: pointer;
+    color: inherit;
+    background: var(--surface);
+    font-size: 12.5px;
+    font-weight: 520;
   }
-  .markets .market-card .idx-body {
-    margin-top: 7px;
-    min-height: 50px;
+  .home-density select:hover,
+  .home-density select:focus-visible {
+    background: var(--flat);
+    border-color: var(--edge);
   }
-  .markets .market-card .idx-chart {
-    height: 48px;
+  .home-density svg {
+    pointer-events: none;
+    position: absolute;
+    left: 7px;
+    width: 16px;
   }
-  .top-grid .plan-board .card-heading {
-    padding-block: 10px 8px;
-    min-height: 56px;
+  .home-density svg:last-child {
+    left: auto;
+    right: 6px;
+    width: 13px;
   }
-  .top-grid .plan-board .board-strip {
-    padding-bottom: 9px;
+  .shell.home-fit.fixed-fit {
+    --desk-scale: 2px;
   }
-  .top-grid .plan-board .candidate {
-    min-height: 55px;
+}
+@media (min-width: 901px) and (max-width: 1240px) {
+  .app-head:has(.home-density) .header-date {
+    display: none;
   }
-  .top-grid .plan-board .board-foot {
-    min-height: 37px;
-    padding-block: 8px;
+  .app-head:has(.home-density) .head-actions {
+    gap: 7px;
   }
-  .top-grid .plan-board .test-note {
-    margin-bottom: 12px;
+}
+@media (min-width: 981px) and (max-height: 990px) {
+  .sidebar .logo {
+    margin-block: clamp(9px, calc(8vh - 44px), 20px) clamp(11px, calc(10vh - 56px), 22px);
+  }
+  .sidebar .nav-group {
+    margin-bottom: clamp(8px, calc(7vh - 42px), 17px);
+  }
+  .sidebar .nav-link {
+    min-height: clamp(34px, calc(6vh - 8px), 40px);
+    margin-block: 2px;
+  }
+  .sidebar .version-row {
+    margin-top: 5px;
     padding-block: 9px;
   }
-  .top-grid .plan-preview {
-    gap: 10px;
-    padding-block: 15px;
+}
+@media (min-width: 981px) and (min-height: 846px) and (max-height: 954px) {
+  .sidebar .sidebar-data {
+    padding: 10px 13px;
+    margin-bottom: 8px;
   }
-  .top-grid .plan-preview .preview-graph {
-    min-height: 106px;
+  .sidebar .side-total {
+    font-size: 19px;
+    margin-block: 5px;
+  }
+}
+@media (min-width: 981px) and (min-height: 846px) and (max-height: 899px) {
+  .sidebar .nav-group {
+    margin-bottom: 12px;
+  }
+  .sidebar .nav-link {
+    min-height: 38px;
+  }
+}
+/* Preserve all five candidate rows, the time stamp, and the caution at notebook heights. */
+@media (min-width: 901px) {
+  .shell.home-fit {
+    --desk-scale: clamp(0px, calc(6vh - 43.2px), 12px);
+    --head-h: calc(54px + var(--desk-scale));
+  }
+  .home-fit .content:has(> .top-grid) {
+    --space: calc(12px + var(--desk-scale) * 0.6);
+    padding-top: var(--space);
+  }
+  .home-fit .content .markets .market-card {
+    padding-block: calc(8px + var(--desk-scale) * 0.42);
+  }
+  .home-fit .markets .market-card .idx-body {
+    margin-top: calc(4px + var(--desk-scale) * 0.33);
+    min-height: 46px;
+  }
+  .home-fit .idx-body .price {
+    font-size: clamp(23px, 1.8vw, 28px);
+  }
+  .home-fit .markets .idx-body .idx-move {
+    margin-top: calc(1px + var(--desk-scale) * 0.33);
+  }
+  .home-fit .markets .market-card .idx-chart {
+    height: 46px;
+  }
+  .home-fit .markets .market-card .idx-breadth {
+    margin-top: calc(5px + var(--desk-scale) * 0.33);
+  }
+  .home-fit .top-grid .plan-board .card-heading {
+    padding-block: calc(7px + var(--desk-scale) * 0.55) calc(5px + var(--desk-scale) * 0.5);
+    min-height: 50px;
+  }
+  .home-fit .top-grid .plan-board .board-strip {
+    padding-bottom: calc(6px + var(--desk-scale) * 0.58);
+  }
+  .home-fit .top-grid .plan-board .test-note {
+    padding-block: calc(5px + var(--desk-scale) * 0.4);
+    margin-bottom: calc(4px + var(--desk-scale) * 0.5);
+  }
+  .home-fit .plan-board .lens-bar,
+  .home-fit .plan-board .lens-tabs button {
+    min-height: calc(32px + var(--desk-scale) * 0.6);
+  }
+  .home-fit .candidate-table .headings {
+    min-height: calc(29px + var(--desk-scale) * 0.5);
+  }
+  .home-fit .top-grid .plan-board .candidate {
+    min-height: calc(48px + var(--desk-scale) * 1.4);
+  }
+  .home-fit .plan-board .board-foot {
+    min-height: 38px;
+  }
+  .home-fit .top-grid .plan-board .board-foot .rows:not(.open-summary) {
+    gap: 9px;
+  }
+  .home-fit .top-grid .board-links .link {
+    gap: 1px;
+  }
+  .home-fit .plan-board .across {
+    margin-block: 0 calc(8px + var(--desk-scale) * 0.4);
+  }
+  .home-fit .top-grid .plan-preview {
+    gap: calc(8px + var(--desk-scale) * 0.4);
+    padding-block: calc(12px + var(--desk-scale) * 0.55);
+  }
+  .home-fit .top-grid .plan-preview .preview-graph {
+    min-height: 123px;
+    margin-bottom: 0;
+  }
+  .home-fit .top-grid .plan-preview .levels {
+    padding-block: calc(7px + var(--desk-scale) * 0.5);
+  }
+  .top-grid .board-foot .board-links {
+    display: flex;
+    gap: 0;
+    flex-wrap: nowrap;
+    flex: 1 1 405px;
+    max-width: 580px;
+    min-width: 0;
+    padding: 1px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--flat);
+  }
+  .top-grid .plan-board .board-links .link {
+    flex: 1;
+    justify-content: center;
+    position: relative;
+    color: var(--sub);
+    padding: 5px 4px;
+    min-height: 28px;
+    border-radius: 6px;
+    font-weight: 530;
+  }
+  .top-grid .plan-board .board-links .link:last-child {
+    color: var(--brand);
+    flex: 1.4;
+  }
+  .top-grid .plan-board .board-links .link:not(:last-child) svg {
+    display: none;
+  }
+  .top-grid .plan-board .board-links .link + .link:before {
+    content: '';
+    display: block;
+    position: absolute;
+    left: 0;
+    top: 25%;
+    height: 50%;
+    width: 1px;
+    background: var(--edge);
+  }
+  .top-grid .plan-board .board-links .link:hover,
+  .top-grid .plan-board .board-links .link:focus-visible {
+    background: var(--brand-faint);
+    color: var(--brand);
+    text-decoration: none;
+  }
+  .top-grid .board-foot .rows:not(.open-summary) {
+    flex-shrink: 0;
+  }
+  .top-grid .plan-board .board-foot {
+    padding-block: 6px 8px;
+    gap: 6px 12px;
+  }
+  .top-grid .plan-board .across {
+    padding-block: 2px;
+  }
+  .plan-board .board-foot .board-links .link:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1100px) {
+  .home-fit .plan-board .board-strip {
+    padding-inline: 12px;
+    gap: 6px;
+  }
+  .home-fit .plan-board .budget-name > span {
+    display: none;
+  }
+  .home-fit .plan-board .board-strip .rows {
+    gap: 5px;
+  }
+}
+@media (min-width: 901px) and (max-height: 715px) {
+  .home-fit .content:has(> .top-grid) {
+    --space: 9px;
+  }
+  .home-fit .top-grid .plan-board .candidate {
+    min-height: 46px;
+  }
+  .home-fit .top-grid .plan-board .across {
+    margin-bottom: 5px;
   }
 }
 

@@ -11,13 +11,14 @@ import math
 
 import numpy as np
 
+from .market_component import WINDOW, describe
 from .markets import CALENDAR_YEARS, MARKETS, date_id
 from .prices import opening_price
 from .rank_groups import QUOTES
 from .store import unpack
 from .views import _price_window
 
-MAX_DAYS = 120
+MAX_DAYS = WINDOW
 MAX_NAMES = 10
 
 
@@ -169,7 +170,7 @@ def read(db, state, symbols, version):
     results = []
     for symbol in symbols:
         row = state["rows"][symbol]
-        bars, source = _price_window(db, state, symbol, full=False)
+        bars, source = _price_window(db, state, symbol, full=False, require_snapshot=True)
         q = row.get("quote") or {}
         blocked = {}
         if provisional:
@@ -190,7 +191,15 @@ def read(db, state, symbols, version):
             else:
                 refs[symbol][through] = live
         rows = series(m, days, bars, refs[symbol], listed=row.get("listed"), excluded=blocked)
-        results.append({"symbol": symbol, "name": row["name"], "source": source, "values": rows})
+        results.append(
+            {
+                "symbol": symbol,
+                "name": row["name"],
+                "source": source,
+                "values": rows,
+                "impact": describe(rows, benchmark),
+            }
+        )
     if db.latest(m, version_only=True) != version:
         raise ValueError("行情已更新，请重新打开涨跌拆解")
     return {

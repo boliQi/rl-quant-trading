@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 from . import activity_trial as activity, rank_trial_cli, session_trial as trial
 from .external_trial import _identity
-from .markets import HORIZONS, iso
+from .markets import HORIZONS
 
 LAGS = (1, 5)
 MIN_COMMON = 20
@@ -160,55 +160,25 @@ def section(h, values, extra, counts, first):
 
 
 def run(p, ranks, wide, *, funds=None, receipts=None, step=None, observe=None, check=None):
-    out = {}
-    for h, reference in ranks.items():
-        if step:
-            step(h, None, 0)
-        boards, by_day, extra, counts = histories(p, h, reference, wide, check=check)
-        if observe:
-            observe(h, by_day, extra, counts)
-        limits = trial.opening_limits(p, h, boards)
-        bands = trial.lr.TradingBands(p)
-        saved = {}
-        periods = out[str(h)] = {}
-        for key, cut in trial.rt.cuts(wide).items():
-            eligible = np.flatnonzero((p.dates >= cut) & (counts[:, 0] > 0))
-            if not len(eligible) or eligible[0] + 2 * h > len(p.dates):
-                raise ValueError("可比较的完整起点不足")
-            first = int(eligible[0])
-            pool = section(h, by_day, extra, counts, first)
-            rows = []
-            for t in range(first, first + h):
-                if step:
-                    step(h, key, t - first)
-                if t not in saved:
-                    saved[t] = trial.phase(
-                        p,
-                        h,
-                        boards,
-                        limits,
-                        bands,
-                        t,
-                        funds,
-                        receipts or {"base": None},
-                        check=check,
-                    )
-                rows.append(saved[t])
-            periods[key] = {"pool": pool, "offsets": rows}
-    return {
-        "market": p.market.code,
-        "configuration": {
+    return rank_trial_cli.replay(
+        p,
+        ranks,
+        wide,
+        histories=histories,
+        section=section,
+        configuration={
             "lags": list(LAGS),
             "weight": 1 / WEIGHT_DENOMINATOR,
             "minimumShared": MIN_COMMON,
             "minimumFraction": 0.5,
             "methods": list(METHODS),
         },
-        "wide": wide,
-        "through": iso(p.dates[-1]),
-        "columns": list(trial.rank_controls.STATISTICS),
-        "windows": out,
-    }
+        funds=funds,
+        receipts=receipts,
+        step=step,
+        observe=observe,
+        check=check,
+    )
 
 
 def evaluate(p, member, *, funds=None, receipts=None, progress=None, check=None):

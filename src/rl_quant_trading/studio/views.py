@@ -263,7 +263,7 @@ def _earlier_benchmark(db, market, current, through):
     return np.vstack([old[old[:, 0] < current[0, 0]], current])
 
 
-def _price_window(db: Store, data, symbol, *, full):
+def _price_window(db: Store, data, symbol, *, full, require_snapshot=False):
     """Choose a verified chart without admitting a stale close into research."""
     m = data["market"]
     row = data.get("rows", {}).get(symbol, {})
@@ -275,7 +275,14 @@ def _price_window(db: Store, data, symbol, *, full):
     if not meta and not archive_only:
         return None, None
     source = meta["source"] if meta else None
-    bars = None if archive_only else db.series(m, symbol)
+    # Current OHLC and volume can be replaced before the next publication.
+    # Read the exact generation for attribution, even if the last close agrees.
+    expected = meta if require_snapshot and meta else None
+    if expected and not {"last_day", "count", "source", "fetched"}.issubset(expected):
+        raise ValueError("缺少本期日线标识，请在更新后重试")
+    bars = None if archive_only else db.series(m, symbol, expected=expected)
+    if expected and bars is None:
+        raise ValueError("日线与本期行情未对齐，请在更新后重试")
     if bars is None and not archive_only:
         return None, None
     through = int(data["asOf"].replace("-", ""))

@@ -1,20 +1,31 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, defineAsyncComponent } from 'vue'
 import { ArrowDownToLine, ChevronDown, ChevronRight, Info, LoaderCircle, TriangleAlert } from '@lucide/vue'
 import { api } from '../api'
 import { csv } from '../data'
 import { message } from '../state'
 import { labels, pct, tone, shortDate } from '../format'
-import type { Market } from '../types'
+import type { Market, Horizon } from '../types'
+import type { Window } from '../marketImpact'
 import { profile, validate, legs, segments, type SessionData, type Totals } from '../sessionMoves'
 import MoveChart from './MoveChart.vue'
 
-const props = defineProps<{ m: Market; version: number; symbols: string[]; selected: string; asOf: string }>()
+const MarketImpact = defineAsyncComponent(() => import('./MarketImpact.vue'))
+const lens = ref<'parts' | 'impact'>('parts')
+const props = defineProps<{
+  m: Market
+  version: number
+  symbols: string[]
+  selected: string
+  asOf: string
+  h: Horizon
+}>()
 defineEmits<{ study: [] }>()
 const data = shallowRef<SessionData>()
 const error = ref('')
 const attempt = ref(0)
 const n = ref(60)
+const span = ref<Window>(props.h === '5' ? 5 : 63)
 const index = ref(true)
 const chosen = ref(props.selected)
 const daily = ref(false)
@@ -129,139 +140,172 @@ function download() {
     正在匹配本机日线
   </div>
   <template v-else>
-    <div class="tools between wrap">
-      <div role="group" aria-label="涨跌拆解区间" class="days">
-        <button v-for="k in horizons" :key="k" :aria-pressed="n === k" @click="n = k">{{ k }} 日</button>
-      </div>
-      <div class="rows actions">
-        <label>
-          <input type="checkbox" v-model="index" />
-          对比{{ data.index.name }}
-        </label>
-        <button class="btn" @click="download">
-          <ArrowDownToLine />
-          导出逐日
-        </button>
-      </div>
+    <div class="mode" role="group" aria-label="拆解方式">
+      <button :aria-pressed="lens === 'parts'" @click="lens = 'parts'">隔夜与日内</button>
+      <button :aria-pressed="lens === 'impact'" @click="lens = 'impact'">大盘影响</button>
     </div>
+    <MarketImpact v-if="lens === 'impact'" v-model:symbol="chosen" v-model:days="span" :data="data" />
+    <template v-else>
+      <div class="tools between wrap">
+        <div role="group" aria-label="涨跌拆解区间" class="days">
+          <button v-for="k in horizons" :key="k" :aria-pressed="n === k" @click="n = k">{{ k }} 日</button>
+        </div>
+        <div class="rows actions">
+          <label>
+            <input type="checkbox" v-model="index" />
+            对比{{ data.index.name }}
+          </label>
+          <button class="btn" @click="download">
+            <ArrowDownToLine />
+            导出逐日
+          </button>
+        </div>
+      </div>
 
-    <div class="move-layout" :class="{ one: overview.length === 1 }">
-      <div class="overview">
-        <div class="headline between">
-          <h3>{{ overview.length > 1 ? '候选股' : '个股' }}区间涨跌</h3>
-          <small>{{ shortDate(current.history[0].day) }} – {{ shortDate(data.asOf) }}</small>
-        </div>
-        <div class="move-line fields">
-          <span>股票</span>
-          <span v-for="k in legs" :key="k">{{ segments[k] }}</span>
-          <span>配对日</span>
-        </div>
-        <button
-          v-for="r in overview"
-          :key="r.item.symbol"
-          :aria-pressed="chosen === r.item.symbol"
-          :title="r.item.name + ' · ' + r.item.symbol + ' · 可比 ' + r.count + ' / ' + n + ' 日'"
-          @click="chosen = r.item.symbol"
-          class="move-line stock"
-        >
-          <span class="name">
-            <b class="ellipsis">{{ r.item.name }}</b>
-            <small class="ellipsis">{{ r.item.symbol }}</small>
-          </span>
-          <span v-for="k in legs" :key="k" :class="[k, tone(r.accumulated?.[k])]">
-            {{ pct(r.accumulated?.[k]) }}
-          </span>
-          <span :class="{ warn: !r.full }">
-            {{ r.count }}
-            <small v-if="!r.full">/{{ n }}</small>
-          </span>
-        </button>
-        <p class="sub" v-if="hasMissing">
-          每只股票只累计相邻且有效的交易日，覆盖不足 90% 时留空。各股有效日期可能不同。
-        </p>
-        <div v-if="overview.length === 1" class="terms">
-          <div>
-            <strong>隔夜</strong>
-            <span>前一交易日收盘至当日开盘</span>
+      <div class="move-layout" :class="{ one: overview.length === 1 }">
+        <div class="overview">
+          <div class="headline between">
+            <h3>{{ overview.length > 1 ? '候选股' : '个股' }}区间涨跌</h3>
+            <small>{{ shortDate(current.history[0].day) }} – {{ shortDate(data.asOf) }}</small>
           </div>
-          <div>
-            <strong>日内</strong>
-            <span>当日开盘至当日收盘</span>
+          <div class="move-line fields">
+            <span>股票</span>
+            <span v-for="k in legs" :key="k">{{ segments[k] }}</span>
+            <span>配对日</span>
           </div>
-          <div>
-            <strong>合计</strong>
-            <span>两段按复利合并的涨跌</span>
+          <button
+            v-for="r in overview"
+            :key="r.item.symbol"
+            :aria-pressed="chosen === r.item.symbol"
+            :title="r.item.name + ' · ' + r.item.symbol + ' · 可比 ' + r.count + ' / ' + n + ' 日'"
+            @click="chosen = r.item.symbol"
+            class="move-line stock"
+          >
+            <span class="name">
+              <b class="ellipsis">{{ r.item.name }}</b>
+              <small class="ellipsis">{{ r.item.symbol }}</small>
+            </span>
+            <span v-for="k in legs" :key="k" :class="[k, tone(r.accumulated?.[k])]">
+              {{ pct(r.accumulated?.[k]) }}
+            </span>
+            <span :class="{ warn: !r.full }">
+              {{ r.count }}
+              <small v-if="!r.full">/{{ n }}</small>
+            </span>
+          </button>
+          <p class="sub" v-if="hasMissing">
+            每只股票只累计相邻且有效的交易日，覆盖不足 90% 时留空。各股有效日期可能不同。
+          </p>
+          <div v-if="overview.length === 1" class="terms">
+            <div>
+              <strong>隔夜</strong>
+              <span>前一交易日收盘至当日开盘</span>
+            </div>
+            <div>
+              <strong>日内</strong>
+              <span>当日开盘至当日收盘</span>
+            </div>
+            <div>
+              <strong>合计</strong>
+              <span>两段按复利合并的涨跌</span>
+            </div>
           </div>
         </div>
+        <section class="history">
+          <div class="between wrap title">
+            <h3 class="ellipsis">{{ current.item.name }}</h3>
+            <small>{{ current.item.symbol }} · {{ current.item.source || '暂无日线' }}</small>
+          </div>
+          <MoveChart :series="current" :index="data.index.name" :show-index="index" />
+          <div class="after">
+            <p v-if="insight">{{ insight }}</p>
+            <p v-if="!current.full" class="warn">
+              {{ current.count }} / {{ n }} 日可配对{{ issues ? '，' + issues : '' }}。{{
+                current.covered ? '只累计可比日，不含浅色空档。' : '缺少完整区间或覆盖不足，仅显示逐日变化。'
+              }}
+            </p>
+            <p v-if="index && current.comparable < current.count" class="warn">
+              部分配对日缺少指数，指数累计留空。
+            </p>
+          </div>
+        </section>
       </div>
-      <section class="history">
-        <div class="between wrap title">
-          <h3 class="ellipsis">{{ current.item.name }}</h3>
-          <small>{{ current.item.symbol }} · {{ current.item.source || '暂无日线' }}</small>
-        </div>
-        <MoveChart :series="current" :index="data.index.name" :show-index="index" />
-        <div class="after">
-          <p v-if="insight">{{ insight }}</p>
-          <p v-if="!current.full" class="warn">
-            {{ current.count }} / {{ n }} 日可配对{{ issues ? '，' + issues : '' }}。{{
-              current.covered ? '只累计可比日，不含浅色空档。' : '缺少完整区间或覆盖不足，仅显示逐日变化。'
-            }}
-          </p>
-          <p v-if="index && current.comparable < current.count" class="warn">
-            部分配对日缺少指数，指数累计留空。
-          </p>
-        </div>
-      </section>
-    </div>
-    <div class="details between wrap">
-      <span>
-        可比 {{ current.count }} 日 · 复权变化 {{ current.adjusted }} 日 · 另有开盘和收盘报价可核对
-        {{ current.checked }} 日
-      </span>
-      <button class="link" :aria-expanded="daily" @click="daily = !daily">
-        {{ daily ? '收起' : '查看' }}逐日明细
-        <ChevronDown :class="{ turn: daily }" />
-      </button>
-    </div>
-    <div class="table-box" role="region" tabindex="0" aria-label="逐日涨跌拆解" v-if="daily">
-      <table>
-        <thead>
-          <tr>
-            <th>当日</th>
-            <th>昨收日期</th>
-            <th>隔夜</th>
-            <th>日内</th>
-            <th>合计</th>
-            <th>{{ data.index.name }}</th>
-            <th>说明</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in facts" :key="r.day">
-            <th>{{ r.day }}</th>
-            <td>{{ shortDate(r.previous) }}</td>
-            <td v-for="k in legs" :key="k" :class="tone(r.daily?.[k])">{{ pct(r.daily?.[k]) }}</td>
-            <td>{{ pct(r.daily?.index) }}</td>
-            <td :class="{ warn: !r.daily }">{{ r.note || '—' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <footer>
-      <p>
-        <Info />
+      <div class="details between wrap">
         <span>
-          隔夜按昨收至今开，日内按今开至今收。两段按复利合并。个股采用日线复权口径，指数为价格变化。历史涨跌未扣费用，当天开盘前的跳空不计入当日开盘买入后的收益。
+          可比 {{ current.count }} 日 · 复权变化 {{ current.adjusted }} 日 · 另有开盘和收盘报价可核对
+          {{ current.checked }} 日
         </span>
-      </p>
-      <button class="link" @click="$emit('study')">
-        查看时段检验
-        <ChevronRight />
-      </button>
-    </footer>
+        <button class="link" :aria-expanded="daily" @click="daily = !daily">
+          {{ daily ? '收起' : '查看' }}逐日明细
+          <ChevronDown :class="{ turn: daily }" />
+        </button>
+      </div>
+      <div class="table-box" role="region" tabindex="0" aria-label="逐日涨跌拆解" v-if="daily">
+        <table>
+          <thead>
+            <tr>
+              <th>当日</th>
+              <th>昨收日期</th>
+              <th>隔夜</th>
+              <th>日内</th>
+              <th>合计</th>
+              <th>{{ data.index.name }}</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in facts" :key="r.day">
+              <th>{{ r.day }}</th>
+              <td>{{ shortDate(r.previous) }}</td>
+              <td v-for="k in legs" :key="k" :class="tone(r.daily?.[k])">{{ pct(r.daily?.[k]) }}</td>
+              <td>{{ pct(r.daily?.index) }}</td>
+              <td :class="{ warn: !r.daily }">{{ r.note || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <footer>
+        <p>
+          <Info />
+          <span>
+            隔夜按昨收至今开，日内按今开至今收。两段按复利合并。个股采用日线复权口径，指数为价格变化。历史涨跌未扣费用，当天开盘前的跳空不计入当日开盘买入后的收益。
+          </span>
+        </p>
+        <button class="link" @click="$emit('study')">
+          查看时段检验
+          <ChevronRight />
+        </button>
+      </footer>
+    </template>
   </template>
 </template>
 <style scoped>
+.mode {
+  display: flex;
+  gap: 21px;
+  align-items: center;
+  border-bottom: 1px solid var(--edge);
+  margin: 0 0 12px;
+}
+.mode button {
+  position: relative;
+  padding: 3px 2px 10px;
+  font-weight: 560;
+  color: var(--sub);
+  font-size: 13px;
+}
+.mode button[aria-pressed='true'] {
+  color: var(--brand);
+}
+.mode button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: currentColor;
+}
 .tools {
   gap: 8px;
   background: var(--flat);

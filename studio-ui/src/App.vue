@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   LayoutDashboard,
+  Rows3,
   BellRing,
   Star,
   ScanSearch,
@@ -113,6 +114,18 @@ const groups = [
 ] as const
 const noTabs: Page[] = ['home', 'book', 'settings', 'watch', 'journal', 'terminal']
 const noDataOK: Page[] = ['home', 'book', 'settings', 'sources', 'watch', 'journal', 'terminal']
+const notebook = window.matchMedia('(min-width: 901px) and (max-height: 924px)')
+const fitWindow = ref(notebook.matches)
+function readSize() {
+  fitWindow.value = notebook.matches
+}
+const savedDensity = localStorage.getItem('homeDensity')
+const density = ref(savedDensity === 'compact' || savedDensity === 'roomy' ? savedDensity : 'auto')
+const fitHome = computed(
+  () =>
+    page.value === 'home' && (density.value === 'compact' || (density.value === 'auto' && fitWindow.value)),
+)
+watch(density, (value) => localStorage.setItem('homeDensity', value))
 const menuRoot = ref<HTMLElement>()
 const total = computed(() => markets.reduce((n, m) => n + (home.value?.markets[m].coverage?.traded || 0), 0))
 const dateStamp = computed(() =>
@@ -179,11 +192,13 @@ function toggleNav() {
   else collapsed.value = !collapsed.value
 }
 onMounted(() => {
+  notebook.addEventListener('change', readSize)
   document.addEventListener('keydown', keydown)
   document.addEventListener('click', outside)
   boot()
 })
 onUnmounted(() => {
+  notebook.removeEventListener('change', readSize)
   document.removeEventListener('keydown', keydown)
   document.removeEventListener('click', outside)
   release()
@@ -195,7 +210,10 @@ function showSources(m: Market) {
 </script>
 
 <template>
-  <div class="shell" :class="{ collapsed, 'nav-open': showNav }">
+  <div
+    class="shell"
+    :class="{ collapsed, 'nav-open': showNav, 'home-fit': fitHome, 'fixed-fit': density === 'compact' }"
+  >
     <div v-if="showNav" class="nav-mask" @click="showNav = false"></div>
     <aside class="sidebar">
       <button class="logo" aria-label="知衡投研首页" @click="go('home')">
@@ -353,6 +371,15 @@ function showSources(m: Market) {
             <BellRing />
             <b>{{ unreadRules > 99 ? '99+' : unreadRules }}</b>
           </button>
+          <label v-if="page === 'home'" class="home-density" title="首页布局 · 自动模式按窗口高度调整间距">
+            <Rows3 aria-hidden="true" />
+            <select v-model="density" aria-label="首页布局">
+              <option value="auto">自适应</option>
+              <option value="compact">紧凑</option>
+              <option value="roomy">宽松</option>
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </label>
           <button
             class="icon theme-btn"
             :title="dark ? '切换浅色' : '切换深色'"

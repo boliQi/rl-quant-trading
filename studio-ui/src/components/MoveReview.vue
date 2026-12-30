@@ -34,7 +34,7 @@ watch(
   <button
     class="link move-trigger"
     aria-haspopup="dialog"
-    title="按昨收、开盘和收盘拆分近期涨跌"
+    title="拆分隔夜与日内涨跌，查看大盘影响"
     @click="open"
   >
     涨跌拆解
@@ -64,6 +64,7 @@ watch(
           <button aria-label="关闭涨跌拆解" class="dismiss" @click="dialog?.close()"><X /></button>
         </header>
         <MovePanel
+          :h="h"
           :m="m"
           :version="version"
           :symbols="symbols"
