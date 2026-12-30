@@ -11,7 +11,7 @@ import { profile, validate, legs, segments, type SessionData, type Totals } from
 import MoveChart from './MoveChart.vue'
 
 const MarketImpact = defineAsyncComponent(() => import('./MarketImpact.vue'))
-const lens = ref<'parts' | 'impact'>('parts')
+const BasketTrial = defineAsyncComponent(() => import('./BasketTrial.vue'))
 const props = defineProps<{
   m: Market
   version: number
@@ -19,7 +19,11 @@ const props = defineProps<{
   selected: string
   asOf: string
   h: Horizon
+  trial?: boolean
 }>()
+const lens = ref<'parts' | 'impact' | 'basket'>(
+  props.trial && props.symbols.length === 5 ? 'basket' : 'parts',
+)
 defineEmits<{ study: [] }>()
 const data = shallowRef<SessionData>()
 const error = ref('')
@@ -143,8 +147,12 @@ function download() {
     <div class="mode" role="group" aria-label="拆解方式">
       <button :aria-pressed="lens === 'parts'" @click="lens = 'parts'">隔夜与日内</button>
       <button :aria-pressed="lens === 'impact'" @click="lens = 'impact'">大盘影响</button>
+      <button v-if="data.items.length === 5" :aria-pressed="lens === 'basket'" @click="lens = 'basket'">
+        五股试算
+      </button>
     </div>
     <MarketImpact v-if="lens === 'impact'" v-model:symbol="chosen" v-model:days="span" :data="data" />
+    <BasketTrial v-else-if="lens === 'basket'" :data="data" />
     <template v-else>
       <div class="tools between wrap">
         <div role="group" aria-label="涨跌拆解区间" class="days">

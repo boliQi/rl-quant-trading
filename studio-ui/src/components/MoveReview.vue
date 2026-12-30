@@ -12,6 +12,7 @@ const props = defineProps<{
   selected: string
   h: Horizon
   asOf: string
+  trial?: boolean
 }>()
 const visible = ref(false)
 const dialog = ref<HTMLDialogElement>()
@@ -34,10 +35,12 @@ watch(
   <button
     class="link move-trigger"
     aria-haspopup="dialog"
-    title="拆分隔夜与日内涨跌，查看大盘影响"
+    :title="
+      symbols.length === 5 ? '拆分涨跌、查看大盘影响、试算五股分配' : '拆分隔夜与日内涨跌，查看大盘影响'
+    "
     @click="open"
   >
-    涨跌拆解
+    {{ trial ? '五股试算' : '涨跌拆解' }}
     <ChevronRight />
   </button>
   <Teleport to="body">
@@ -70,6 +73,7 @@ watch(
           :symbols="symbols"
           :selected="selected"
           :as-of="asOf"
+          :trial="trial"
           @study="research"
         />
       </div>

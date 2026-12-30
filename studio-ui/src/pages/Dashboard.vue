@@ -433,6 +433,7 @@ function select(index: number) {
             </button>
             <MoveReview
               v-if="plan"
+              :trial="lens === 'risk' && basket.items.length === 5"
               :m="market"
               :h="horizon"
               :version="version"

@@ -30,6 +30,7 @@ export type SessionData = {
   days: string[]
   items: Instrument[]
   index: Series
+  basket?: import('./basketRisk').Basket | null
 }
 export type Totals = Changes & { index: number | null }
 type Step = {

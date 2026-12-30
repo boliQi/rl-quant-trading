@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 
+from .basket_risk import describe as basket_presets
 from .market_component import WINDOW, describe
 from .markets import CALENDAR_YEARS, MARKETS, date_id
 from .prices import opening_price
@@ -209,4 +210,5 @@ def read(db, state, symbols, version):
         "days": days,
         "index": {"name": market.index_name, "values": benchmark},
         "items": results,
+        "basket": basket_presets(results),
     }
