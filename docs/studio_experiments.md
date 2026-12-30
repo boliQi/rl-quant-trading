@@ -491,6 +491,14 @@ python -m rl_quant_trading.studio.basket_trial --market hk --wide --output artif
 
 在本地使用下方的 `entry_spacing` 命令可重算。每次仅写指定的一份 JSON 文件。按市场和股票范围选择需要的命令。结果中的 `offsets` 保留单笔原终点，`whole` 使用共同起止，`middle` 剔除等待期，重复窗口用 `sameAs` 指向已有结果。起点编号在 JSON 中从 0 开始，`cash` 表示期末未退出持仓折零后的剩余本金比例。
 
+### 限定第一笔在同一天投入
+
+循环日历有时会把一笔资金排在单笔对照之前。用 `--same-start` 在同一个结果里追加 `sameStart`，要求各方案的第一次计划开盘相同。相邻分批向后排 1 日或 1、2 日，间隔分批向后排 2 日或 21、42 日。跨到第二轮时新建初始账户，待投入的资金没有之前的盈亏或滞留仓位。
+
+每个起点从自己的首笔信号日开始，截止日相同。中段从各自的起算日向后、共同截止日向前裁去 4 或 62 日。保留加压费用，重新计算相同的判断条件。`scheduled` 是计划日期，遇到缺少信号、无法买入等情况仍可能保留现金。没有足够日期完成对照时给出 `short`。这项追加比较同时改变了投入时点和部分年化分母，各方案全体平均净值也不再必然相同。
+
+追加检查中，63 日仍有 11 个窗口相比单笔缩小年化跨度、减轻回撤及最差日损失，年化中位数有 7 个提高。全部条件通过数从 5 降到 4，变化来自 A 股 2025 年起按固定池回看。该窗口内单笔、相邻和间隔分批加压年化中位数依次为 11.071%、10.778% 和 11.036%。与单笔逐起点配对，间隔分批只在 27 个起点提高年化，46 个起点减轻回撤。5 日仍无窗口通过。
+
 ## 本地重现
 
 在工作台「历史验证 → 排序对照」执行本机重算。需要本地历史成分、个股日线、基准及对应披露档案。没有历史档案时可单独检查当前池。源站补录、退市资料、历史证券映射和调整因子变化都可能改变结果，仓库不分发原始行情和个人账户。
@@ -503,7 +511,7 @@ python -m rl_quant_trading.studio.annual_selection --market cn --complete-years 
 python -m rl_quant_trading.studio.holding_periods --market hk --output artifacts/hk-intervals.json
 python -m rl_quant_trading.studio.selection_audit --market us --output artifacts/us-selection.json
 python -m rl_quant_trading.studio.diversification --market us --wide --output artifacts/us-pairs.json
-python -m rl_quant_trading.studio.entry_spacing --market cn --output artifacts/cn-spacing.json
+python -m rl_quant_trading.studio.entry_spacing --market cn --same-start --output artifacts/cn-spacing.json
 python -m rl_quant_trading.studio.entry_spacing --market hk --wide --output artifacts/hk-spacing-wide.json
 python -m rl_quant_trading.studio.entry_spacing --market us --settlements --output artifacts/us-spacing.json
 python -m rl_quant_trading.studio.exit_review --market cn --output artifacts/cn-exits.json

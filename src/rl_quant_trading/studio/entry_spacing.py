@@ -183,7 +183,65 @@ def compare(dates, paths, cash, groups):
     return output
 
 
-def study(p, h, ranks, wide, *, receipts=None, observe=None, progress=None):
+def _same_start(p, h, first, ranks, bands, receipts, curves, terminal):
+    """Pair the dates of the first trade. No part of the budget gets an earlier start."""
+    dates = p.dates[first:]
+    if len(dates) < 3 * h:
+        return {"reason": "short", "passed": None}
+    n = 2 if h == 5 else 3
+    offsets = {
+        "single": [0],
+        "adjacent": list(range(n)),
+        "spaced": [j * (h // n) for j in range(n)],
+    }
+    # Starts in the second round must start with cash, never with accrued profits
+    # or unliquidated positions from an earlier, hypothetical holding period.
+    paths = list(curves[:, 1])
+    funds = list(terminal[:, 1])
+    for j in range(h, h + offsets["spaced"][-1]):
+        history, free, _ = _account(p, h, first, first + j, ranks, bands, receipts)
+        paths.append(history[1])
+        funds.append(free[1])
+    output = {"offsets": offsets}
+    tests = []
+    for window, trim in [("whole", 0), ("middle", h - 1)]:
+        end = len(dates) - trim
+        starts = []
+        rows = {key: [] for key in offsets}
+        for j in range(h):
+            begin = j + trim
+            length = lr.calendar_days(dates[begin], dates[end - 1])
+            starts.append(
+                {
+                    "entry": iso(dates[j + 1]),
+                    "start": iso(dates[begin]),
+                    "days": length,
+                    "scheduled": {
+                        k: [iso(dates[j + shift + 1]) for shift in shifts]
+                        for k, shifts in offsets.items()
+                    },
+                }
+            )
+            for key, steps in offsets.items():
+                ids = [j + shift for shift in steps]
+                values = np.mean([paths[i][begin:end] for i in ids], axis=0, keepdims=True)
+                cash = None if trim else np.array([np.mean([funds[i] for i in ids])])
+                rows[key].append(_measure(values, length, cash)[0])
+        stats = {k: summary(v) for k, v in rows.items()}
+        checks = {k: _beats(stats["spaced"], stats[k]) for k in ("single", "adjacent")}
+        tests.extend(checks.values())
+        output[window] = {
+            "end": iso(dates[end - 1]),
+            "starts": starts,
+            "stress": rows,
+            "summary": stats,
+            "checks": checks,
+        }
+    output["passed"] = None if None in tests else all(tests)
+    return output
+
+
+def study(p, h, ranks, wide, *, receipts=None, observe=None, progress=None, same_start=False):
     groups = schedules(h)
     bands = lr.TradingBands(p)
     collection = {}
@@ -211,6 +269,10 @@ def study(p, h, ranks, wide, *, receipts=None, observe=None, progress=None):
             **segments,
             "passed": None if None in checks else all(checks),
         }
+        if same_start:
+            collection[name]["sameStart"] = _same_start(
+                p, h, first, ranks, bands, receipts, curves, terminal
+            )
         if observe:
             observe(name, dates, curves, terminal)
     return {
@@ -226,6 +288,9 @@ def main():
     cli.add_argument("--wide", action="store_true", help="按当前股票池回看")
     cli.add_argument("--settlements", action="store_true", help="美股历史并购到账额外对照")
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument(
+        "--same-start", action="store_true", help="额外检验首笔同一天投入，后续只向后排"
+    )
     args = cli.parse_args()
     if args.output.exists():
         cli.error("请提供新的结果文件名")
@@ -244,7 +309,15 @@ def main():
         "extraBps": round(lr.STRESS * 10000),
         "ledgers": {
             key: {
-                str(h): study(p, h, orders[h], args.wide, receipts=receipts, progress=print)
+                str(h): study(
+                    p,
+                    h,
+                    orders[h],
+                    args.wide,
+                    receipts=receipts,
+                    progress=print,
+                    same_start=args.same_start,
+                )
                 for h in HORIZONS
             }
             for key, receipts in ledgers.items()

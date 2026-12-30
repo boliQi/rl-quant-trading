@@ -179,3 +179,45 @@ def test_cli_never_overwrites_files_or_uses_merger_terms_for_the_wrong_pool(tmp_
     with pytest.raises(SystemExit):
         es.main()
     assert path.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("h", [5, 63])
+def test_first_trade_same_for_all_policies_and_later_starts_are_real_cash_accounts(h, monkeypatch):
+    p, ranks = example()
+    monkeypatch.setattr(es.rank_timing, "cuts", lambda wide: {"only": 0})
+    normal = es.study(p, h, ranks, True)["windows"]["only"]
+    extra = es.study(p, h, ranks, True, same_start=True)["windows"]["only"]
+    result = extra.pop("sameStart")
+    assert normal == extra
+    shifts = (0, 2) if h == 5 else (0, 21, 42)
+    assert result["offsets"]["spaced"] == list(shifts)
+    bands = lr.TradingBands(p)
+    for i in (0, h - 1):
+        t = min(ranks) + i
+        opening = result["whole"]["starts"][i]["scheduled"]
+        assert opening["single"][0] == opening["spaced"][0] == opening["adjacent"][0]
+        assert opening["spaced"] == [iso(p.dates[t + j + 1]) for j in shifts]
+        paths = [es._account(p, h, t, t + j, ranks, bands, None) for j in shifts]
+        values = np.mean([r[0][1] for r in paths], axis=0)
+        terminal = np.mean([r[1][1] for r in paths])
+        row = result["whole"]["stress"]["spaced"][i]
+        assert row["terminal"] == pytest.approx(values[-1])
+        assert row["cash"] == pytest.approx(terminal)
+        assert row["drawdown"] == pytest.approx(lr.drawdown(values))
+        assert result["middle"]["stress"]["spaced"][i]["terminal"] == pytest.approx(
+            values[-h] / values[h - 1]
+        )
+    assert json.loads(json.dumps(result, allow_nan=False)) == result
+
+
+def test_same_start_has_no_result_when_late_accounts_cannot_complete(monkeypatch):
+    p, _ = example()
+    monkeypatch.setattr(es.rank_timing, "cuts", lambda wide: {"only": 0})
+    ranks = {len(p.dates) - 145: np.arange(5)}
+    result = es.study(p, 63, ranks, True, same_start=True)["windows"]["only"]
+    assert result["sameStart"] == {"reason": "short", "passed": None}
+    assert len(result["offsets"]) == 63
+    ranks = {len(p.dates) - 60: np.arange(5)}
+    short = es.study(p, 5, ranks, True, same_start=True)["windows"]["only"]["sameStart"]
+    assert short["passed"] is None and "annual" not in short["middle"]["summary"]["spaced"]
+    assert short["whole"]["checks"] == {"single": None, "adjacent": None}
